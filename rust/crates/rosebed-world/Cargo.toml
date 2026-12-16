@@ -1,0 +1,8 @@
+[package]
+name = "rosebed-world"
+description = "Rust port of rosebed's central in-memory World (src/world/World.zig)."
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+rosebed-core = { path = "../rosebed-core" }

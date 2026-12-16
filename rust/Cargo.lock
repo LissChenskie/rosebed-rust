@@ -241,6 +241,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rosebed-world"
+version = "0.1.0"
+dependencies = [
+ "rosebed-core",
+]
+
+[[package]]
 name = "rosebed-worldgen"
 version = "0.1.0"
 dependencies = [

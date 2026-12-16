@@ -210,4 +210,4 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/world/tile.zig` | 3,6 | not started |
 | `src/world/tnt.zig` | 2,8 | not started |
 | `src/world/Weather.zig` | 4,4 | done |
-| `src/world/World.zig` | 79,4 | not started |
+| `src/world/World.zig` | 79,4 | done |
