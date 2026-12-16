@@ -471,11 +471,15 @@ name = "rosebed-entity-render"
 version = "0.1.0"
 dependencies = [
  "rosebed-atlas",
+ "rosebed-block",
+ "rosebed-chunk",
  "rosebed-core",
  "rosebed-held-item",
+ "rosebed-item",
  "rosebed-mob-model",
  "rosebed-render-core",
  "rosebed-render-gl",
+ "rosebed-world",
 ]
 
 [[package]]
@@ -939,6 +943,7 @@ dependencies = [
  "rosebed-core",
  "rosebed-gl",
  "rosebed-item",
+ "rosebed-sdl3",
  "rosebed-weather-render",
 ]
 

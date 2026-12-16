@@ -5,114 +5,28 @@
 //! [`Atlas::claim_tile`], and it can build a mip chain that averages colour by
 //! coverage so cut-out edges never darken.
 //!
-//! The original talks to the generated `gl` OpenGL bindings and to `sdl3` for
-//! PNG decoding. Both are external dependencies that are not ported yet, so
-//! each is replaced by the smallest local shim for exactly what this file
-//! uses, marked `PORT-STUB:`: the GL entry points sit behind the [`Gl`]
-//! trait and PNG loading behind [`SurfaceSource`].
+//! The GL entry points come from the workspace [`rosebed_gl`] crate ([`Gl`]
+//! plus [`rosebed_gl::constants`]) and the anaglyph tint from
+//! [`rosebed_weather_render::anaglyph`]. The SDL surface stays a thin local
+//! adapter over [`rosebed_sdl3::surface::PixelFormat`]: the real
+//! `rosebed_sdl3::surface::Surface` is gated behind rosebed-sdl3's `runtime`
+//! feature, which links native SDL3, while the test build uses `no-link`.
 
 use std::sync::OnceLock;
+
+use rosebed_gl::constants::{
+    CLAMP_TO_EDGE, EXTENSIONS, LINEAR, MAX_TEXTURE_MAX_ANISOTROPY_EXT, NEAREST,
+    NEAREST_MIPMAP_LINEAR, NUM_EXTENSIONS, REPEAT, RGBA, RGBA8, TEXTURE_2D, TEXTURE_MAG_FILTER,
+    TEXTURE_MAX_ANISOTROPY_EXT, TEXTURE_MAX_LEVEL, TEXTURE_MIN_FILTER, TEXTURE_WRAP_S,
+    TEXTURE_WRAP_T, UNSIGNED_BYTE,
+};
+use rosebed_gl::{GLenum, GLint, GLsizei, GLuint, Gl};
+use rosebed_sdl3::surface::PixelFormat;
+use rosebed_weather_render::anaglyph;
 
 pub const TILES_PER_ROW: usize = 16;
 pub const TILE_PIXELS: usize = 16;
 pub const TILE_COUNT: usize = TILES_PER_ROW * TILES_PER_ROW;
-
-/// `gl.uint`: GLuint.
-pub type GlUint = u32;
-/// `gl.int`: GLint.
-pub type GlInt = i32;
-/// `gl.sizei`: GLsizei.
-pub type GlSizei = i32;
-/// `gl.@"enum"`: GLenum.
-pub type GlEnum = u32;
-
-/// `gl.TEXTURE_2D`.
-pub const TEXTURE_2D: GlEnum = 0x0DE1;
-/// `gl.TEXTURE_MAG_FILTER`.
-pub const TEXTURE_MAG_FILTER: GlEnum = 0x2800;
-/// `gl.TEXTURE_MIN_FILTER`.
-pub const TEXTURE_MIN_FILTER: GlEnum = 0x2801;
-/// `gl.TEXTURE_WRAP_S`.
-pub const TEXTURE_WRAP_S: GlEnum = 0x2802;
-/// `gl.TEXTURE_WRAP_T`.
-pub const TEXTURE_WRAP_T: GlEnum = 0x2803;
-/// `gl.NEAREST`.
-pub const NEAREST: GlInt = 0x2600;
-/// `gl.LINEAR`.
-pub const LINEAR: GlInt = 0x2601;
-/// `gl.NEAREST_MIPMAP_LINEAR`.
-pub const NEAREST_MIPMAP_LINEAR: GlInt = 0x2702;
-/// `gl.REPEAT`.
-pub const REPEAT: GlInt = 0x2901;
-/// `gl.CLAMP_TO_EDGE`.
-pub const CLAMP_TO_EDGE: GlInt = 0x812F;
-/// `gl.RGBA8`.
-pub const RGBA8: GlInt = 0x8058;
-/// `gl.RGBA`.
-pub const RGBA: GlEnum = 0x1908;
-/// `gl.UNSIGNED_BYTE`.
-pub const UNSIGNED_BYTE: GlEnum = 0x1401;
-/// `gl.TEXTURE_MAX_LEVEL`.
-pub const TEXTURE_MAX_LEVEL: GlEnum = 0x813D;
-/// `gl.NUM_EXTENSIONS`.
-pub const NUM_EXTENSIONS: GlEnum = 0x821D;
-/// `gl.EXTENSIONS`.
-pub const EXTENSIONS: GlEnum = 0x1F03;
-
-/// `texture_max_anisotropy` from `Atlas.zig`
-/// (`GL_TEXTURE_MAX_ANISOTROPY`).
-pub const TEXTURE_MAX_ANISOTROPY: GlEnum = 0x84FE;
-/// `max_texture_max_anisotropy` from `Atlas.zig`
-/// (`GL_MAX_TEXTURE_MAX_ANISOTROPY`).
-pub const MAX_TEXTURE_MAX_ANISOTROPY: GlEnum = 0x84FF;
-
-// PORT-STUB: the `gl` OpenGL bindings are external and not ported. This trait
-// extracts exactly the GL entry points `Atlas.zig` calls, with the same names
-// in snake_case. A real implementation arrives with the Rust gl crate.
-pub trait Gl {
-    /// `glGenTextures`.
-    fn gen_textures(&mut self, textures: &mut [GlUint]);
-    /// `glDeleteTextures`.
-    fn delete_textures(&mut self, textures: &[GlUint]);
-    /// `glBindTexture`.
-    fn bind_texture(&mut self, target: GlEnum, texture: GlUint);
-    /// `glTexParameteri`.
-    fn tex_parameter_i(&mut self, target: GlEnum, pname: GlEnum, param: GlInt);
-    /// `glTexParameterf`.
-    fn tex_parameter_f(&mut self, target: GlEnum, pname: GlEnum, param: f32);
-    /// `glTexImage2D`. A `None` pixel pointer is the original's `null`.
-    fn tex_image_2d(
-        &mut self,
-        target: GlEnum,
-        level: GlInt,
-        internal_format: GlInt,
-        width: GlSizei,
-        height: GlSizei,
-        border: GlInt,
-        format: GlEnum,
-        ty: GlEnum,
-        pixels: Option<&[u8]>,
-    );
-    /// `glTexSubImage2D`.
-    fn tex_sub_image_2d(
-        &mut self,
-        target: GlEnum,
-        level: GlInt,
-        xoffset: GlInt,
-        yoffset: GlInt,
-        width: GlSizei,
-        height: GlSizei,
-        format: GlEnum,
-        ty: GlEnum,
-        pixels: &[u8],
-    );
-    /// `glGetIntegerv`.
-    fn get_integer_v(&mut self, pname: GlEnum, params: &mut GlInt);
-    /// `glGetFloatv`.
-    fn get_float_v(&mut self, pname: GlEnum, params: &mut f32);
-    /// `glGetStringi`. The real binding returns a NUL-terminated C string.
-    fn get_string_i(&mut self, name: GlEnum, index: GlUint) -> Option<String>;
-}
 
 /// `std.bit_set.Static(tile_count)`: a fixed 256-bit set, one bit per tile.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -160,7 +74,7 @@ impl TileSet {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Atlas {
-    pub texture: GlUint,
+    pub texture: GLuint,
     pub free_tiles: TileSet,
     pub mip_levels: u8,
 }
@@ -191,7 +105,10 @@ pub struct Uv {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AtlasError {
     SurfaceNotAccessible,
-    /// PORT-STUB: the sdl3 PNG decoder is not ported yet.
+    /// The surface is not in the RGBA32 layout the atlas uploads.
+    UnsupportedPixelFormat,
+    /// PORT-STUB: PNG decoding needs `rosebed_sdl3::surface::Surface`, which is
+    /// gated behind rosebed-sdl3's `runtime` feature (native SDL3 linking).
     PngDecodeUnavailable,
 }
 
@@ -199,148 +116,110 @@ impl std::fmt::Display for AtlasError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             AtlasError::SurfaceNotAccessible => f.write_str("surface not accessible"),
-            AtlasError::PngDecodeUnavailable => f.write_str("png decoding is not ported yet"),
+            AtlasError::UnsupportedPixelFormat => f.write_str("unsupported pixel format"),
+            AtlasError::PngDecodeUnavailable => {
+                f.write_str("png decoding requires the sdl3 runtime feature")
+            }
         }
     }
 }
 
 impl std::error::Error for AtlasError {}
 
-// PORT-STUB: minimal `sdl3.surface` shim, extracted from the `sdl3`
-// bindings. `Atlas.zig` reads a PNG from memory, converts it to
-// ARRAY_RGBA32 and queries width/height/pixels. The real binding is an
-// external dependency that must become a Rust crate later.
-pub mod sdl3 {
-    pub mod surface {
-        use super::super::AtlasError;
+// PORT-STUB: `rosebed_sdl3::surface::Surface` only exists with rosebed-sdl3's
+// `runtime` feature, which calls into native SDL3; the workspace test build
+// keeps the default `no-link` feature, so the real handle cannot be
+// constructed or linked here. This adapter keeps exactly the decoded RGBA32
+// surface the atlas consumes (the format type is already the sdl3 crate's);
+// replace it with `Surface` once the app enables `runtime` plus a linking
+// feature.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Surface {
+    width: u32,
+    height: u32,
+    pixels: Vec<u8>,
+}
 
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub enum PixelFormat {
-            /// `SDL_PIXELFORMAT_ARRAY_RGBA32`.
-            ArrayRgba32,
-        }
-
-        #[derive(Clone, Debug, Default, PartialEq, Eq)]
-        pub struct Surface {
-            width: u32,
-            height: u32,
-            pixels: Vec<u8>,
-        }
-
-        impl Surface {
-            /// `Surface.initFromPngIo(try .initFromConstMem(data), true)`.
-            ///
-            /// PORT-STUB: PNG decoding lives in the external sdl3 binding, so
-            /// this reports [`AtlasError::PngDecodeUnavailable`] until it is
-            /// ported. [`Surface::from_rgba32`] feeds already-decoded pixels
-            /// through the rest of the pipeline for now.
-            pub fn init_from_png_io(data: &[u8]) -> Result<Surface, AtlasError> {
-                let _ = data;
-                Err(AtlasError::PngDecodeUnavailable)
-            }
-
-            /// An already-converted ARRAY_RGBA32 surface: the shape
-            /// `initFromPngIo` + `convertFormat(.array_rgba_32)` produces.
-            pub fn from_rgba32(width: u32, height: u32, pixels: Vec<u8>) -> Surface {
-                assert_eq!(
-                    pixels.len(),
-                    width as usize * height as usize * 4,
-                    "rgba32 surface size"
-                );
-                Surface {
-                    width,
-                    height,
-                    pixels,
-                }
-            }
-
-            /// `Surface.convertFormat(.array_rgba_32)`.
-            pub fn convert_format(
-                &self,
-                format: PixelFormat,
-            ) -> Result<Surface, AtlasError> {
-                match format {
-                    PixelFormat::ArrayRgba32 => Ok(self.clone()),
-                }
-            }
-
-            /// `Surface.getWidth`.
-            pub fn get_width(&self) -> u32 {
-                self.width
-            }
-
-            /// `Surface.getHeight`.
-            pub fn get_height(&self) -> u32 {
-                self.height
-            }
-
-            /// `Surface.getPixels`. The binding hands back a mutable slice
-            /// because callers such as the anaglyph tint rewrite it in place.
-            pub fn get_pixels(&mut self) -> Option<&mut [u8]> {
-                Some(&mut self.pixels)
-            }
-
-            /// `Surface.deinit`: the pixels are owned and freed on drop.
-            pub fn deinit(self) {}
+impl Surface {
+    /// An already-converted RGBA32 surface: the shape
+    /// `initFromPngIo` + `convertFormat(.array_rgba_32)` produces.
+    pub fn from_rgba32(width: u32, height: u32, pixels: Vec<u8>) -> Surface {
+        assert_eq!(
+            pixels.len(),
+            width as usize * height as usize * 4,
+            "rgba32 surface size"
+        );
+        Surface {
+            width,
+            height,
+            pixels,
         }
     }
+
+    /// `Surface.convertFormat(.array_rgba_32)`.
+    pub fn convert_format(&self, format: PixelFormat) -> Result<Surface, AtlasError> {
+        if format == PixelFormat::RGBA32 {
+            Ok(self.clone())
+        } else {
+            Err(AtlasError::UnsupportedPixelFormat)
+        }
+    }
+
+    /// `Surface.getWidth`.
+    pub fn get_width(&self) -> u32 {
+        self.width
+    }
+
+    /// `Surface.getHeight`.
+    pub fn get_height(&self) -> u32 {
+        self.height
+    }
+
+    /// `Surface.getPixels`. The binding hands back a mutable slice because
+    /// callers such as the anaglyph tint rewrite it in place.
+    pub fn get_pixels(&mut self) -> Option<&mut [u8]> {
+        Some(&mut self.pixels)
+    }
+
+    /// `Surface.deinit`: the pixels are owned and freed on drop.
+    pub fn deinit(self) {}
 }
 
-// PORT-STUB: stand-in for `sdl3.surface.Surface.initFromPngIo`. The real
-// binding decodes PNG bytes; until it is ported, callers inject an
-// implementation.
+/// `Surface.initFromPngIo(try .initFromConstMem(data), true)`.
+// PORT-STUB: PNG decoding lives behind rosebed-sdl3's `runtime` feature, so
+// the no-link build reports [`AtlasError::PngDecodeUnavailable`];
+// [`Surface::from_rgba32`] feeds already-decoded pixels through the pipeline.
+pub fn init_from_png_io(data: &[u8]) -> Result<Surface, AtlasError> {
+    let _ = data;
+    Err(AtlasError::PngDecodeUnavailable)
+}
+
+// PORT-STUB: stand-in for `Surface.initFromPngIo` on the real sdl3 surface.
+// PNG decoding needs rosebed-sdl3's `runtime` feature; until the app enables
+// it, callers inject an implementation.
 pub trait SurfaceSource {
-    fn init_from_png_io(&mut self, data: &[u8]) -> Result<sdl3::surface::Surface, AtlasError>;
+    fn init_from_png_io(&mut self, data: &[u8]) -> Result<Surface, AtlasError>;
 }
 
-/// The default source: the sdl3 shim above, which cannot decode PNG yet.
+/// The default source: the adapter above, which cannot decode PNG yet.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Sdl3SurfaceSource;
 
 impl SurfaceSource for Sdl3SurfaceSource {
-    fn init_from_png_io(&mut self, data: &[u8]) -> Result<sdl3::surface::Surface, AtlasError> {
-        sdl3::surface::Surface::init_from_png_io(data)
+    fn init_from_png_io(&mut self, data: &[u8]) -> Result<Surface, AtlasError> {
+        init_from_png_io(data)
     }
 }
 
-// PORT-STUB: minimal stand-in for `src/render/anaglyph.zig`. `Atlas.zig` only
-// uses `pixels`, which tints every RGBA pixel in place; the rest of anaglyph
-// (projection/view shifts, colour masks) is not needed here.
-pub mod anaglyph {
-    pub fn tint(enabled: bool, rgb: [u8; 3]) -> [u8; 3] {
-        if !enabled {
-            return rgb;
-        }
-        let [r, g, b] = rgb.map(u32::from);
-        [
-            ((r * 30 + g * 59 + b * 11) / 100) as u8,
-            ((r * 30 + g * 70) / 100) as u8,
-            ((r * 30 + b * 70) / 100) as u8,
-        ]
-    }
-
-    pub fn pixels(enabled: bool, rgba: &mut [u8]) {
-        if !enabled {
-            return;
-        }
-        let mut offset: usize = 0;
-        while offset + 4 <= rgba.len() {
-            let tinted = tint(true, [rgba[offset], rgba[offset + 1], rgba[offset + 2]]);
-            rgba[offset..offset + 3].copy_from_slice(&tinted);
-            offset += 4;
-        }
-    }
-}
-
-/// `@intCast` to `GlInt`: Zig panics when the value does not fit, so mirror
+/// `@intCast` to `GLint`: Zig panics when the value does not fit, so mirror
 /// that instead of Rust's truncating `as`.
-fn gl_int(value: usize) -> GlInt {
-    GlInt::try_from(value).expect("integer cast truncated bits")
+fn gl_int(value: usize) -> GLint {
+    GLint::try_from(value).expect("integer cast truncated bits")
 }
 
-/// `@intCast` to `GlSizei`.
-fn gl_sizei(value: usize) -> GlSizei {
-    GlSizei::try_from(value).expect("integer cast truncated bits")
+/// `@intCast` to `GLsizei`.
+fn gl_sizei(value: usize) -> GLsizei {
+    GLsizei::try_from(value).expect("integer cast truncated bits")
 }
 
 pub fn load(
@@ -400,7 +279,7 @@ fn build_mips(
 ) -> Result<(), AtlasError> {
     // `defer surface.deinit()` / `defer converted.deinit()` become drops.
     let surface = surfaces.init_from_png_io(data)?;
-    let mut converted = surface.convert_format(sdl3::surface::PixelFormat::ArrayRgba32)?;
+    let mut converted = surface.convert_format(PixelFormat::RGBA32)?;
     let width = converted.get_width() as usize;
     let height = converted.get_height() as usize;
     let pixels = converted
@@ -412,7 +291,7 @@ fn build_mips(
     gl.tex_parameter_i(
         TEXTURE_2D,
         TEXTURE_MAX_LEVEL,
-        GlInt::from(atlas.mip_levels),
+        GLint::from(atlas.mip_levels),
     );
     for level in 1..=atlas.mip_levels as usize {
         let w = gl_sizei(width >> level);
@@ -420,7 +299,7 @@ fn build_mips(
         gl.tex_image_2d(
             TEXTURE_2D,
             gl_int(level),
-            RGBA8,
+            RGBA8 as GLint,
             w,
             h,
             0,
@@ -526,7 +405,7 @@ pub fn upload_mips(
         h /= 2;
         gl.tex_sub_image_2d(
             TEXTURE_2D,
-            GlInt::from(level),
+            GLint::from(level),
             gl_int(x >> level),
             gl_int(y >> level),
             gl_sizei(w),
@@ -547,10 +426,10 @@ fn max_anisotropy(gl: &mut dyn Gl) -> f32 {
         return *limit;
     }
     let mut supported = false;
-    let mut count: GlInt = 0;
-    gl.get_integer_v(NUM_EXTENSIONS, &mut count);
+    let mut count: GLint = 0;
+    gl.get_integerv(NUM_EXTENSIONS, std::slice::from_mut(&mut count));
     for index in 0..count.max(0) as usize {
-        let Some(name) = gl.get_string_i(EXTENSIONS, index as GlUint) else {
+        let Some(name) = gl.get_string_i(EXTENSIONS, index as GLuint) else {
             continue;
         };
         if name.ends_with("texture_filter_anisotropic") {
@@ -559,7 +438,10 @@ fn max_anisotropy(gl: &mut dyn Gl) -> f32 {
     }
     let mut limit: f32 = 1.0;
     if supported {
-        gl.get_float_v(MAX_TEXTURE_MAX_ANISOTROPY, &mut limit);
+        gl.get_floatv(
+            MAX_TEXTURE_MAX_ANISOTROPY_EXT,
+            std::slice::from_mut(&mut limit),
+        );
     }
     *ANISOTROPY_LIMIT.get_or_init(|| limit.max(1.0))
 }
@@ -574,13 +456,17 @@ impl Atlas {
         gl.tex_parameter_i(
             TEXTURE_2D,
             TEXTURE_MIN_FILTER,
-            if mipmaps { NEAREST_MIPMAP_LINEAR } else { NEAREST },
+            if mipmaps {
+                NEAREST_MIPMAP_LINEAR
+            } else {
+                NEAREST
+            } as GLint,
         );
         let limit = max_anisotropy(gl);
         if limit > 1.0 {
             gl.tex_parameter_f(
                 TEXTURE_2D,
-                TEXTURE_MAX_ANISOTROPY,
+                TEXTURE_MAX_ANISOTROPY_EXT,
                 if mipmaps {
                     filtering.anisotropy.min(limit)
                 } else {
@@ -638,32 +524,32 @@ fn load_wrapped(
     gl: &mut dyn Gl,
     surfaces: &mut dyn SurfaceSource,
     data: &[u8],
-    wrap: GlInt,
-    filter: GlInt,
+    wrap: GLenum,
+    filter: GLenum,
     desaturate: bool,
 ) -> Result<Atlas, AtlasError> {
     // `defer surface.deinit()` / `defer converted.deinit()` become drops.
     let surface = surfaces.init_from_png_io(data)?;
-    let mut converted = surface.convert_format(sdl3::surface::PixelFormat::ArrayRgba32)?;
+    let mut converted = surface.convert_format(PixelFormat::RGBA32)?;
 
-    let width = GlSizei::try_from(converted.get_width()).expect("integer cast truncated bits");
-    let height = GlSizei::try_from(converted.get_height()).expect("integer cast truncated bits");
+    let width = GLsizei::try_from(converted.get_width()).expect("integer cast truncated bits");
+    let height = GLsizei::try_from(converted.get_height()).expect("integer cast truncated bits");
     let pixels = converted
         .get_pixels()
         .ok_or(AtlasError::SurfaceNotAccessible)?;
     anaglyph::pixels(desaturate, pixels);
 
-    let mut texture: GlUint = 0;
+    let mut texture: GLuint = 0;
     gl.gen_textures(std::slice::from_mut(&mut texture));
     gl.bind_texture(TEXTURE_2D, texture);
-    gl.tex_parameter_i(TEXTURE_2D, TEXTURE_MIN_FILTER, filter);
-    gl.tex_parameter_i(TEXTURE_2D, TEXTURE_MAG_FILTER, filter);
-    gl.tex_parameter_i(TEXTURE_2D, TEXTURE_WRAP_S, wrap);
-    gl.tex_parameter_i(TEXTURE_2D, TEXTURE_WRAP_T, wrap);
+    gl.tex_parameter_i(TEXTURE_2D, TEXTURE_MIN_FILTER, filter as GLint);
+    gl.tex_parameter_i(TEXTURE_2D, TEXTURE_MAG_FILTER, filter as GLint);
+    gl.tex_parameter_i(TEXTURE_2D, TEXTURE_WRAP_S, wrap as GLint);
+    gl.tex_parameter_i(TEXTURE_2D, TEXTURE_WRAP_T, wrap as GLint);
     gl.tex_image_2d(
         TEXTURE_2D,
         0,
-        RGBA8,
+        RGBA8 as GLint,
         width,
         height,
         0,
@@ -722,12 +608,28 @@ fn paint_tile(buffer: &mut [u8], index: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rosebed_gl::constants::{
+        TEXTURE_2D, TEXTURE_MAG_FILTER, TEXTURE_MIN_FILTER, TEXTURE_WRAP_S, TEXTURE_WRAP_T,
+    };
+    use rosebed_gl::{GLenum, GLfloat, GLint, GLsizei, GLuint, Gl, NullGl};
 
-    /// Records the GL calls the atlas makes. The anisotropy queries are not
-    /// exercised by these tests, so they are unreachable: `ANISOTROPY_LIMIT`
-    /// is process-wide and a test must not poison it for the others.
+    // The ported test expressions keep the atlas's original alias spelling.
+    type GlUint = GLuint;
+    type GlInt = GLint;
+    type GlSizei = GLsizei;
+    type GlEnum = GLenum;
+    // `texParameteri` takes the tokens as GLint, so the recorded parameters are
+    // compared in that type.
+    const NEAREST: GLint = rosebed_gl::constants::NEAREST as GLint;
+    const CLAMP_TO_EDGE: GLint = rosebed_gl::constants::CLAMP_TO_EDGE as GLint;
+
+    /// Records the GL calls the atlas makes and delegates everything else to
+    /// [`NullGl`]. The anisotropy queries are not exercised by these tests, so
+    /// they are unreachable: `ANISOTROPY_LIMIT` is process-wide and a test must
+    /// not poison it for the others.
     #[derive(Default)]
     struct MockGl {
+        null: NullGl,
         next_texture: GlUint,
         bound: Vec<GlUint>,
         int_params: Vec<(GlEnum, GlEnum, GlInt)>,
@@ -746,6 +648,7 @@ mod tests {
     }
 
     impl Gl for MockGl {
+        // --- the calls the atlas makes, recorded ---------------------------
         fn gen_textures(&mut self, textures: &mut [GlUint]) {
             for texture in textures {
                 *texture = self.next_texture;
@@ -757,7 +660,8 @@ mod tests {
             self.deleted.extend_from_slice(textures);
         }
 
-        fn bind_texture(&mut self, _target: GlEnum, texture: GlUint) {
+        fn bind_texture(&mut self, target: GlEnum, texture: GlUint) {
+            self.null.bind_texture(target, texture);
             self.bound.push(texture);
         }
 
@@ -765,7 +669,7 @@ mod tests {
             self.int_params.push((target, pname, param));
         }
 
-        fn tex_parameter_f(&mut self, _target: GlEnum, _pname: GlEnum, _param: f32) {
+        fn tex_parameter_f(&mut self, _target: GlEnum, _pname: GlEnum, _param: GLfloat) {
             unreachable!("apply_filtering is not exercised here")
         }
 
@@ -789,8 +693,8 @@ mod tests {
             &mut self,
             _target: GlEnum,
             level: GlInt,
-            _xoffset: GlInt,
-            _yoffset: GlInt,
+            _x_offset: GlInt,
+            _y_offset: GlInt,
             width: GlSizei,
             height: GlSizei,
             _format: GlEnum,
@@ -801,29 +705,174 @@ mod tests {
                 .push((level, width, height, pixels.to_vec()));
         }
 
-        fn get_integer_v(&mut self, _pname: GlEnum, _params: &mut GlInt) {
+        fn get_integerv(&mut self, _pname: GlEnum, _data: &mut [GlInt]) {
             unreachable!("anisotropy is not queried here")
         }
 
-        fn get_float_v(&mut self, _pname: GlEnum, _params: &mut f32) {
+        fn get_floatv(&mut self, _pname: GlEnum, _data: &mut [GLfloat]) {
             unreachable!("anisotropy is not queried here")
         }
 
         fn get_string_i(&mut self, _name: GlEnum, _index: GlUint) -> Option<String> {
             unreachable!("anisotropy is not queried here")
         }
+
+        // --- the rest of the trait: no-ops the tests never reach ----------
+        fn enable(&mut self, cap: GLenum) { self.null.enable(cap) }
+        fn disable(&mut self, cap: GLenum) { self.null.disable(cap) }
+        fn blend_func(&mut self, sfactor: GLenum, dfactor: GLenum) {
+            self.null.blend_func(sfactor, dfactor)
+        }
+        fn depth_func(&mut self, func: GLenum) { self.null.depth_func(func) }
+        fn depth_mask(&mut self, flag: rosebed_gl::GLboolean) { self.null.depth_mask(flag) }
+        fn color_mask(
+            &mut self,
+            red: rosebed_gl::GLboolean,
+            green: rosebed_gl::GLboolean,
+            blue: rosebed_gl::GLboolean,
+            alpha: rosebed_gl::GLboolean,
+        ) {
+            self.null.color_mask(red, green, blue, alpha)
+        }
+        fn line_width(&mut self, width: GLfloat) { self.null.line_width(width) }
+        fn polygon_offset(&mut self, factor: GLfloat, units: GLfloat) {
+            self.null.polygon_offset(factor, units)
+        }
+        fn scissor(&mut self, x: GLint, y: GLint, width: GLsizei, height: GLsizei) {
+            self.null.scissor(x, y, width, height)
+        }
+        fn viewport(&mut self, x: GLint, y: GLint, width: GLsizei, height: GLsizei) {
+            self.null.viewport(x, y, width, height)
+        }
+        fn clear_color(&mut self, red: GLfloat, green: GLfloat, blue: GLfloat, alpha: GLfloat) {
+            self.null.clear_color(red, green, blue, alpha)
+        }
+        fn clear(&mut self, mask: rosebed_gl::GLbitfield) { self.null.clear(mask) }
+        fn pixel_store_i(&mut self, pname: GLenum, param: GLint) {
+            self.null.pixel_store_i(pname, param)
+        }
+        fn active_texture(&mut self, texture: GLenum) { self.null.active_texture(texture) }
+        fn read_pixels(
+            &mut self,
+            x: GLint,
+            y: GLint,
+            width: GLsizei,
+            height: GLsizei,
+            format: GLenum,
+            ty: GLenum,
+            pixels: &mut [u8],
+        ) {
+            self.null.read_pixels(x, y, width, height, format, ty, pixels)
+        }
+        fn gen_buffers(&mut self, buffers: &mut [GlUint]) { self.null.gen_buffers(buffers) }
+        fn delete_buffers(&mut self, buffers: &[GlUint]) { self.null.delete_buffers(buffers) }
+        fn bind_buffer(&mut self, target: GLenum, buffer: GlUint) {
+            self.null.bind_buffer(target, buffer)
+        }
+        fn buffer_data(&mut self, target: GLenum, data: &[u8], usage: GLenum) {
+            self.null.buffer_data(target, data, usage)
+        }
+        fn gen_vertex_arrays(&mut self, arrays: &mut [GlUint]) {
+            self.null.gen_vertex_arrays(arrays)
+        }
+        fn delete_vertex_arrays(&mut self, arrays: &[GlUint]) {
+            self.null.delete_vertex_arrays(arrays)
+        }
+        fn bind_vertex_array(&mut self, array: GlUint) {
+            self.null.bind_vertex_array(array)
+        }
+        fn enable_vertex_attrib_array(&mut self, index: GlUint) {
+            self.null.enable_vertex_attrib_array(index)
+        }
+        fn vertex_attrib_pointer(
+            &mut self,
+            index: GlUint,
+            size: GLint,
+            ty: GLenum,
+            normalized: rosebed_gl::GLboolean,
+            stride: GLsizei,
+            offset: usize,
+        ) {
+            self.null
+                .vertex_attrib_pointer(index, size, ty, normalized, stride, offset)
+        }
+        fn draw_elements(&mut self, mode: GLenum, count: GLsizei, ty: GLenum, offset: usize) {
+            self.null.draw_elements(mode, count, ty, offset)
+        }
+        fn gen_queries(&mut self, ids: &mut [GlUint]) { self.null.gen_queries(ids) }
+        fn delete_queries(&mut self, ids: &[GlUint]) { self.null.delete_queries(ids) }
+        fn begin_query(&mut self, target: GLenum, id: GlUint) {
+            self.null.begin_query(target, id)
+        }
+        fn end_query(&mut self, target: GLenum) { self.null.end_query(target) }
+        fn get_query_object_uiv(&mut self, id: GlUint, pname: GLenum, params: &mut GlUint) {
+            self.null.get_query_object_uiv(id, pname, params)
+        }
+        fn create_shader(&mut self, kind: GLenum) -> GlUint { self.null.create_shader(kind) }
+        fn shader_source(&mut self, shader: GlUint, source: &str) {
+            self.null.shader_source(shader, source)
+        }
+        fn compile_shader(&mut self, shader: GlUint) { self.null.compile_shader(shader) }
+        fn get_shader_iv(&mut self, shader: GlUint, pname: GLenum, params: &mut GlInt) {
+            self.null.get_shader_iv(shader, pname, params)
+        }
+        fn get_shader_info_log(&mut self, shader: GlUint, log: &mut [u8]) -> GLsizei {
+            self.null.get_shader_info_log(shader, log)
+        }
+        fn delete_shader(&mut self, shader: GlUint) { self.null.delete_shader(shader) }
+        fn create_program(&mut self) -> GlUint { self.null.create_program() }
+        fn attach_shader(&mut self, program: GlUint, shader: GlUint) {
+            self.null.attach_shader(program, shader)
+        }
+        fn link_program(&mut self, program: GlUint) { self.null.link_program(program) }
+        fn get_program_iv(&mut self, program: GlUint, pname: GLenum, params: &mut GlInt) {
+            self.null.get_program_iv(program, pname, params)
+        }
+        fn get_program_info_log(&mut self, program: GlUint, log: &mut [u8]) -> GLsizei {
+            self.null.get_program_info_log(program, log)
+        }
+        fn get_uniform_location(&mut self, program: GlUint, name: &str) -> GLint {
+            self.null.get_uniform_location(program, name)
+        }
+        fn use_program(&mut self, program: GlUint) { self.null.use_program(program) }
+        fn delete_program(&mut self, program: GlUint) { self.null.delete_program(program) }
+        fn uniform_1f(&mut self, location: GLint, v0: GLfloat) {
+            self.null.uniform_1f(location, v0)
+        }
+        fn uniform_1i(&mut self, location: GLint, v0: GLint) {
+            self.null.uniform_1i(location, v0)
+        }
+        fn uniform_3f(&mut self, location: GLint, v0: GLfloat, v1: GLfloat, v2: GLfloat) {
+            self.null.uniform_3f(location, v0, v1, v2)
+        }
+        fn uniform_4f(
+            &mut self,
+            location: GLint,
+            v0: GLfloat,
+            v1: GLfloat,
+            v2: GLfloat,
+            v3: GLfloat,
+        ) {
+            self.null.uniform_4f(location, v0, v1, v2, v3)
+        }
+        fn uniform_matrix_4fv(
+            &mut self,
+            location: GLint,
+            count: GLsizei,
+            transpose: rosebed_gl::GLboolean,
+            value: &[GLfloat],
+        ) {
+            self.null.uniform_matrix_4fv(location, count, transpose, value)
+        }
     }
 
     /// Hands out one pre-decoded surface in place of PNG decoding.
     struct MemorySource {
-        surface: Option<sdl3::surface::Surface>,
+        surface: Option<Surface>,
     }
 
     impl SurfaceSource for MemorySource {
-        fn init_from_png_io(
-            &mut self,
-            _data: &[u8],
-        ) -> Result<sdl3::surface::Surface, AtlasError> {
+        fn init_from_png_io(&mut self, _data: &[u8]) -> Result<Surface, AtlasError> {
             self.surface.take().ok_or(AtlasError::PngDecodeUnavailable)
         }
     }
@@ -954,7 +1003,7 @@ mod tests {
         let side = TILES_PER_ROW * TILE_PIXELS;
         let pixels = vec![0u8; side * side * 4];
         let mut surfaces = MemorySource {
-            surface: Some(sdl3::surface::Surface::from_rgba32(
+            surface: Some(Surface::from_rgba32(
                 side as u32,
                 side as u32,
                 pixels.clone(),
