@@ -392,7 +392,11 @@ dependencies = [
 name = "rosebed-entities"
 version = "0.1.0"
 dependencies = [
+ "rosebed-achievements",
+ "rosebed-block",
  "rosebed-core",
+ "rosebed-inventory",
+ "rosebed-item",
 ]
 
 [[package]]
@@ -418,7 +422,15 @@ dependencies = [
 name = "rosebed-entity-fx"
 version = "0.1.0"
 dependencies = [
+ "rosebed-block",
+ "rosebed-chunk",
  "rosebed-core",
+ "rosebed-entity",
+ "rosebed-game-physics",
+ "rosebed-inventory",
+ "rosebed-item",
+ "rosebed-player",
+ "rosebed-world",
 ]
 
 [[package]]
@@ -670,7 +682,15 @@ dependencies = [
 name = "rosebed-projectiles"
 version = "0.1.0"
 dependencies = [
+ "rosebed-block",
+ "rosebed-chunk",
  "rosebed-core",
+ "rosebed-entity",
+ "rosebed-entity-nbt",
+ "rosebed-game-physics",
+ "rosebed-item",
+ "rosebed-player",
+ "rosebed-world",
 ]
 
 [[package]]
@@ -842,7 +862,10 @@ dependencies = [
 name = "rosebed-vehicles"
 version = "0.1.0"
 dependencies = [
+ "rosebed-block",
  "rosebed-core",
+ "rosebed-item",
+ "rosebed-player",
 ]
 
 [[package]]

@@ -3,8 +3,7 @@
 use rosebed_core::math::Vec3;
 use rosebed_core::math::util::sqrt_f;
 use rosebed_core::world::JavaRandom;
-
-use crate::shim::entity::Entity;
+use rosebed_entity::entity::Entity;
 
 pub const SPREAD_SCALE: f32 = 0.0075;
 pub const DRAG: f32 = 0.99;

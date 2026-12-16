@@ -2,11 +2,11 @@
 
 use rosebed_core::math::Vec3;
 use rosebed_core::world::JavaRandom;
+use rosebed_entity::entity::{Entity, Id, NO_ID};
+use rosebed_game_physics::raycast::{self, Hit};
+use rosebed_world::world::World;
 
 use crate::projectile::{self, BubbleTrail, ProjectileBody};
-use crate::shim::entity::{Entity, Id};
-use crate::shim::raycast::{self, Hit};
-use crate::shim::world::World;
 
 #[derive(Clone, Debug)]
 pub struct Fireball {
@@ -47,7 +47,7 @@ impl Fireball {
             prev_yaw: 0.0,
             prev_pitch: 0.0,
             acceleration: Vec3::ZERO,
-            shooter: crate::shim::entity::NO_ID,
+            shooter: NO_ID,
             ticks_in_air: 0,
             dead: false,
         }
@@ -177,9 +177,10 @@ impl Fireball {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shim::block::Block;
-    use crate::shim::world::testing::flat_world;
-    use crate::shim::world::{Chunk, World};
+    use rosebed_block::block::Block;
+    use rosebed_chunk::chunk::WIDTH;
+
+    use crate::testing::flat_world;
 
     fn approx(expected: f64, actual: f64, eps: f64) {
         assert!(
@@ -263,7 +264,7 @@ mod tests {
         let mut w = flat_world(1);
         w.get_chunk_mut(0, 0)
             .unwrap()
-            .set_block(12, 5, 8, Block::Stone);
+            .set_block(12, 5, 8, Block::stone);
 
         let mut ball = Fireball::new(Entity::init(Vec3::new(8.5, 5.5, 8.5), SIZE, SIZE));
         ball.base.motion = Vec3::new(4.0, 0.0, 0.0);
@@ -282,11 +283,11 @@ mod tests {
 
         {
             let chunk = w.get_chunk_mut(0, 0).unwrap();
-            for x in 0..Chunk::WIDTH as u32 {
-                for z in 0..Chunk::WIDTH as u32 {
+            for x in 0..WIDTH as u32 {
+                for z in 0..WIDTH as u32 {
                     let mut y: u32 = 1;
                     while y < 8 {
-                        chunk.set_block(x, y, z, Block::StationaryWater);
+                        chunk.set_block(x, y, z, Block::stationary_water);
                         y += 1;
                     }
                 }

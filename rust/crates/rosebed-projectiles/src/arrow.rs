@@ -2,18 +2,18 @@
 
 use std::f32::consts::PI;
 
+use rosebed_block::block::Block;
 use rosebed_core::math::Vec3;
 use rosebed_core::math::util::{cos, sin, sqrt_f};
 use rosebed_core::world::JavaRandom;
 use rosebed_core::world::block_pos::BlockPos;
+use rosebed_entity::entity::{Entity, Id, NO_ID};
+use rosebed_entity_nbt::entity_nbt;
+use rosebed_game_physics::raycast::{self, Hit};
+use rosebed_player::player::Player;
+use rosebed_world::world::World;
 
 use crate::projectile::{self, BubbleTrail, ProjectileBody};
-use crate::shim::block::Block;
-use crate::shim::entity::{Entity, Id, NO_ID};
-use crate::shim::entity_nbt;
-use crate::shim::player::Player;
-use crate::shim::raycast::{self, Hit};
-use crate::shim::world::World;
 
 #[derive(Clone, Debug)]
 pub struct Arrow {
@@ -63,7 +63,7 @@ impl Arrow {
             prev_yaw: 0.0,
             prev_pitch: 0.0,
             tile: [-1, -1, -1],
-            in_tile: Block::Air,
+            in_tile: Block::air,
             in_tile_metadata: 0,
             in_ground: false,
             from_player: false,
@@ -311,7 +311,7 @@ impl Arrow {
                 self.tile[1] as i16,
                 self.tile[2] as i16,
             ],
-            in_tile: self.in_tile as u8,
+            in_tile: self.in_tile.id(),
             in_data: self.in_tile_metadata,
             shake: self.shake.max(0) as u8,
             in_ground: self.in_ground,
@@ -331,7 +331,7 @@ pub fn from_record(record: entity_nbt::Arrow) -> Arrow {
         record.tile[1] as i32,
         record.tile[2] as i32,
     ];
-    arrow.in_tile = Block::from_backing_int(record.in_tile);
+    arrow.in_tile = Block::from_id(record.in_tile);
     arrow.in_tile_metadata = record.in_data & 0x0F;
     arrow.in_ground = record.in_ground;
     arrow.from_player = record.from_player;
@@ -344,10 +344,9 @@ pub fn from_record(record: entity_nbt::Arrow) -> Arrow {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shim::block::Block;
-    use crate::shim::player::EYE_HEIGHT;
-    use crate::shim::world::World;
-    use crate::shim::world::testing::flat_world;
+    use rosebed_player::player::EYE_HEIGHT;
+
+    use crate::testing::flat_world;
 
     fn approx(expected: f64, actual: f64, eps: f64) {
         assert!(
@@ -428,7 +427,7 @@ mod tests {
         let mut w = flat_world(1);
         w.get_chunk_mut(0, 0)
             .unwrap()
-            .set_block(10, 5, 8, Block::Stone);
+            .set_block(10, 5, 8, Block::stone);
 
         let mut rand = JavaRandom::new(3);
         let mut arrow = Arrow::new(Entity::init(Vec3::new(8.5, 5.5, 8.5), SIZE, SIZE));
@@ -443,7 +442,7 @@ mod tests {
 
         assert!(arrow.in_ground);
         assert_eq!(SHAKE_TICKS, arrow.shake);
-        assert_eq!(Block::Stone, arrow.in_tile);
+        assert_eq!(Block::stone, arrow.in_tile);
         approx(10.0 - 0.05, arrow.base.position.x, 1.0e-6);
     }
 
@@ -452,7 +451,7 @@ mod tests {
         let mut w = flat_world(1);
         w.get_chunk_mut(0, 0)
             .unwrap()
-            .set_block(9, 5, 8, Block::TallGrass);
+            .set_block(9, 5, 8, Block::tall_grass);
 
         let mut arrow = Arrow::new(Entity::init(Vec3::new(8.5, 5.5, 8.5), SIZE, SIZE));
         arrow.base.motion = Vec3::new(1.0, 0.0, 0.0);
@@ -465,7 +464,7 @@ mod tests {
         let mut w = flat_world(1);
         w.get_chunk_mut(0, 0)
             .unwrap()
-            .set_block(10, 5, 8, Block::Stone);
+            .set_block(10, 5, 8, Block::stone);
 
         let mut rand = JavaRandom::new(3);
         let mut arrow = Arrow::new(Entity::init(Vec3::new(8.5, 5.5, 8.5), SIZE, SIZE));
@@ -480,7 +479,7 @@ mod tests {
 
         w.get_chunk_mut(0, 0)
             .unwrap()
-            .set_block(10, 5, 8, Block::Air);
+            .set_block(10, 5, 8, Block::air);
         assert!(arrow.settle(&w, &mut rand));
         assert!(!arrow.in_ground);
         assert_eq!(0, arrow.ticks_in_ground);
@@ -529,7 +528,7 @@ mod tests {
             let chunk = w.get_chunk_mut(0, 0).unwrap();
             for y in 1..6u32 {
                 for x in 6..12u32 {
-                    chunk.set_block(x, y, 8, Block::StationaryWater);
+                    chunk.set_block(x, y, 8, Block::stationary_water);
                 }
             }
         }

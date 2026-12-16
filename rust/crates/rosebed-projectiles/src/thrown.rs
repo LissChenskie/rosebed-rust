@@ -5,13 +5,13 @@ use std::f32::consts::PI;
 use rosebed_core::math::Vec3;
 use rosebed_core::math::util::{cos, sin};
 use rosebed_core::world::JavaRandom;
+use rosebed_entity::entity::{Entity, Id, NO_ID};
+use rosebed_game_physics::raycast::{self, Hit};
+use rosebed_item::item::Item;
+use rosebed_player::player::Player;
+use rosebed_world::world::World;
 
 use crate::projectile::{self, BubbleTrail, ProjectileBody};
-use crate::shim::entity::{Entity, Id, NO_ID};
-use crate::shim::item::Item;
-use crate::shim::player::Player;
-use crate::shim::raycast::{self, Hit};
-use crate::shim::world::World;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -22,8 +22,8 @@ pub enum Kind {
 impl Kind {
     pub fn item(self) -> Item {
         match self {
-            Kind::Egg => Item::Egg,
-            Kind::Snowball => Item::Snowball,
+            Kind::Egg => Item::egg,
+            Kind::Snowball => Item::snowball,
         }
     }
 }
@@ -204,10 +204,10 @@ impl Thrown {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shim::block::Block;
-    use crate::shim::player::EYE_HEIGHT;
-    use crate::shim::world::World;
-    use crate::shim::world::testing::flat_world;
+    use rosebed_block::block::Block;
+    use rosebed_player::player::EYE_HEIGHT;
+
+    use crate::testing::flat_world;
 
     fn approx(expected: f64, actual: f64, eps: f64) {
         assert!(
@@ -263,7 +263,7 @@ mod tests {
         let mut w = flat_world(1);
         w.get_chunk_mut(0, 0)
             .unwrap()
-            .set_block(10, 5, 8, Block::Stone);
+            .set_block(10, 5, 8, Block::stone);
 
         let mut egg = Thrown::new(
             Kind::Egg,
@@ -283,7 +283,7 @@ mod tests {
             let chunk = w.get_chunk_mut(0, 0).unwrap();
             for y in 1..6u32 {
                 for x in 6..12u32 {
-                    chunk.set_block(x, y, 8, Block::StationaryWater);
+                    chunk.set_block(x, y, 8, Block::stationary_water);
                 }
             }
         }
