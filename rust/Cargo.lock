@@ -793,6 +793,7 @@ dependencies = [
  "rosebed-chunk",
  "rosebed-core",
  "rosebed-decorate",
+ "rosebed-nether",
  "rosebed-worldgen",
  "rosebed-worldgen-features",
 ]
