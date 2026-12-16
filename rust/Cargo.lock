@@ -730,13 +730,14 @@ dependencies = [
  "rosebed-core",
  "rosebed-entities-misc",
  "rosebed-entity",
+ "rosebed-entity-fx",
  "rosebed-gameplay",
  "rosebed-inventory",
  "rosebed-item",
- "rosebed-map",
  "rosebed-net",
  "rosebed-player",
  "rosebed-stats",
+ "rosebed-terrain",
  "rosebed-world",
 ]
 

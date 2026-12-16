@@ -10,7 +10,8 @@ use rosebed_core::math::Vec3;
 use rosebed_core::world::block_pos::BlockPos;
 use rosebed_net::packet;
 
-use crate::shims::game::RemoteBody;
+use crate::shims::game::{HasBase, PlaceBody, RemoteBody};
+use crate::shims::world::DimensionExt;
 use crate::shims::{assets, game, world};
 use crate::Result;
 
@@ -129,6 +130,28 @@ pub const MAIN_START: usize = 9;
 pub const HOTBAR_START: usize = 36;
 
 pub const HURT_FLASH_TICKS: i32 = 10;
+
+/// A mutable window slot: the crafting grids and tile entities hold the
+/// world's `Stack`, while the player's inventory holds `rosebed-inventory`'s.
+enum SlotTarget<'a> {
+    World(&'a mut Option<world::Stack>),
+    Inventory(&'a mut Option<game::InventoryStack>),
+}
+
+impl SlotTarget<'_> {
+    fn assign(&mut self, stack: Option<world::Stack>) {
+        match self {
+            SlotTarget::World(slot) => **slot = stack,
+            SlotTarget::Inventory(slot) => {
+                **slot = stack.map(|held| game::InventoryStack {
+                    id: game::InventoryId::from_numeric(held.id.numeric()),
+                    count: held.count,
+                    meta: held.meta,
+                });
+            }
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct Opened {
@@ -438,10 +461,15 @@ impl Connection {
                 } else if animate == packet::Animation::WAKE_UP {
                     if id == self.entity_id {
                         if let Some(occupant) = level.occupants.first_mut() {
-                            occupant.player.wake_up(&mut level.world_map, false, false)?;
+                            occupant
+                                .player
+                                .wake_up(&mut level.world_map, false, false)
+                                .map_err(|_| std::io::Error::other("could not wake player"))?;
                         }
                     } else if let Some(peer) = self.peers.iter_mut().find(|peer| peer.id == id) {
-                        peer.player.wake_up(&mut level.world_map, false, false)?;
+                        peer.player
+                            .wake_up(&mut level.world_map, false, false)
+                            .map_err(|_| std::io::Error::other("could not wake player"))?;
                     }
                 }
             }
@@ -506,6 +534,10 @@ impl Connection {
                 self.awarded.push(Awarded { stat, amount });
             }
             packet::Packet::PlayNoteBlock { x, y, z, instrument, pitch } => {
+                let Some(instrument) = world::note_instrument_from_backing_int(instrument)
+                else {
+                    return Ok(());
+                };
                 level.world_map.play_note_at(BlockPos::new(x, y as i32, z), instrument, pitch)
             }
             packet::Packet::Explosion { x, y, z, radius, broken } => {
@@ -541,7 +573,7 @@ impl Connection {
                 self.chat.push(line);
             }
             packet::Packet::MapData { kind, map_id, data } => {
-                if kind != world::Item::MAP {
+                if kind != world::Item::map.raw() as i16 {
                     return Ok(());
                 }
                 let map = level.world_map.map_data(map_id);
@@ -739,11 +771,11 @@ impl Connection {
         let Some(peer) = self.peer_by_id(entity_id) else {
             return;
         };
-        let worn: Option<world::Stack> = if item_id < 0 {
+        let worn: Option<game::InventoryStack> = if item_id < 0 {
             None
         } else {
-            Some(world::Stack {
-                id: world::Id::from_numeric(item_id),
+            Some(game::InventoryStack {
+                id: game::InventoryId::from_numeric(item_id),
                 count: 1,
                 meta: damage as u16,
             })
@@ -781,29 +813,47 @@ impl Connection {
             return;
         }
 
+        if status == packet::EntityStatus::WOLF_SHAKE {
+            if entities.mob_by_id(id).is_some_and(|entry| entry.type_id == game::mob::WOLF) {
+                // PORT-STUB: `Wolf` is not ported as its own type, so the shake
+                // animation state is kept beside the base `Animal`.
+                entities.wolf_shake.insert(
+                    id,
+                    game::WolfShake { shaking: true, running: false, time: 0.0, prev_time: 0.0 },
+                );
+            }
+            return;
+        }
+
         let Some(entry) = entities.mob_by_id(id) else {
             return;
         };
         if status == packet::EntityStatus::HURT {
             entry.animal.hurt_time = HURT_FLASH_TICKS;
             entry.animal.limb_swing_amount = 1.5;
-            let sound = entry.animal.hurt_sound;
-            entry.animal.play_damage_sound(world_map, sound);
+            if let Some(sound) = entry.animal.hurt_sound {
+                let pitch =
+                    (world_map.rand.next_float() - world_map.rand.next_float()) * 0.2 + 1.0;
+                world_map.play_sound_effect(
+                    entry.animal.base.position,
+                    sound,
+                    entry.animal.sound_volume,
+                    pitch,
+                );
+            }
         } else if status == packet::EntityStatus::DEATH {
-            let sound = entry.animal.death_sound;
-            entry.animal.play_damage_sound(world_map, sound);
+            if let Some(sound) = entry.animal.death_sound {
+                let pitch =
+                    (world_map.rand.next_float() - world_map.rand.next_float()) * 0.2 + 1.0;
+                world_map.play_sound_effect(
+                    entry.animal.base.position,
+                    sound,
+                    entry.animal.sound_volume,
+                    pitch,
+                );
+            }
             entry.animal.health = 0;
             entry.animal.death_time = 1;
-        } else if status == packet::EntityStatus::WOLF_SHAKE {
-            if entry.type_id == game::mob::WOLF {
-                // PORT-STUB: `Wolf` embeds `Animal` and is recovered with
-                // `@fieldParentPtr` in the original; the shim keeps the shake
-                // fields on the animal itself.
-                entry.animal.shaking = true;
-                entry.animal.shake_running = false;
-                entry.animal.shake_time = 0.0;
-                entry.animal.prev_shake_time = 0.0;
-            }
         }
     }
 
@@ -894,15 +944,15 @@ impl Connection {
         size_z: u8,
         compressed: &[u8],
     ) {
-        let width = world::Chunk::WIDTH as i32;
+        let width = world::CHUNK_WIDTH as i32;
         let coord = world::ChunkCoord {
             x: x.div_euclid(width),
             z: z.div_euclid(width),
         };
 
-        if size_x as usize != world::Chunk::WIDTH
-            || size_z as usize != world::Chunk::WIDTH
-            || size_y as usize != world::Chunk::HEIGHT
+        if size_x as usize != world::CHUNK_WIDTH
+            || size_z as usize != world::CHUNK_WIDTH
+            || size_y as usize != world::CHUNK_HEIGHT
         {
             return self.map_chunk_box(level, coord, x, y, z, size_x, size_y, size_z, compressed);
         }
@@ -928,7 +978,7 @@ impl Connection {
         size_z: u8,
         compressed: &[u8],
     ) {
-        let width = world::Chunk::WIDTH as i32;
+        let width = world::CHUNK_WIDTH as i32;
         let Some(chunk) = level.world_map.get_chunk_mut(coord.x, coord.z) else {
             return;
         };
@@ -969,7 +1019,7 @@ impl Connection {
         metadata: u8,
     ) {
         let pos = BlockPos::new(x, y as i32, z);
-        level.world_map.set_block(pos, world::Block::from_backing_int(block));
+        level.world_map.set_block(pos, world::Block::from_id(block));
         level.world_map.set_block_metadata(pos, metadata & 0x0f);
         level.world_map.mark_changed(pos);
     }
@@ -983,7 +1033,7 @@ impl Connection {
         types: &[u8],
         metadata: &[u8],
     ) {
-        let width = world::Chunk::WIDTH as i32;
+        let width = world::CHUNK_WIDTH as i32;
         for ((packed_xz, block), meta) in coordinates.iter().zip(types).zip(metadata) {
             let raw: u16 = *packed_xz as u16;
             let local_x: i32 = ((raw >> 12) & 0x0f) as i32;
@@ -1007,7 +1057,7 @@ impl Connection {
         self.send(&packet::Packet::PlayerLookMove {
             x: player.base.position.x,
             y: player.base.position.y,
-            stance: player.base.position.y + game::Player::EYE_HEIGHT,
+            stance: player.base.position.y + game::PLAYER_EYE_HEIGHT,
             z: player.base.position.z,
             yaw: player.yaw,
             pitch: player.pitch,
@@ -1098,7 +1148,7 @@ impl Connection {
         level: &mut game::Level,
         slot: usize,
         store: usize,
-    ) -> Option<&mut Option<world::Stack>> {
+    ) -> Option<SlotTarget<'_>> {
         if level.occupants.is_empty() {
             return None;
         }
@@ -1107,10 +1157,14 @@ impl Connection {
         let offset = slot - store;
         let main_rows = game::INVENTORY_SIZE - game::HOTBAR_SIZE;
         if offset < main_rows {
-            return Some(&mut player.inventory.slots[game::HOTBAR_SIZE + offset]);
+            return Some(SlotTarget::Inventory(
+                &mut player.inventory.slots[game::HOTBAR_SIZE + offset],
+            ));
         }
         if offset < game::INVENTORY_SIZE {
-            return Some(&mut player.inventory.slots[offset - main_rows]);
+            return Some(SlotTarget::Inventory(
+                &mut player.inventory.slots[offset - main_rows],
+            ));
         }
         None
     }
@@ -1120,13 +1174,13 @@ impl Connection {
         level: &'a mut game::Level,
         open: Opened,
         slot: usize,
-    ) -> Option<&'a mut Option<world::Stack>> {
+    ) -> Option<SlotTarget<'a>> {
         match open.kind {
             packet::Window::WORKBENCH => {
                 if slot == CRAFT_RESULT_SLOT {
                     return None;
                 }
-                Some(&mut self.workbench[slot - CRAFT_INPUT_START])
+                Some(SlotTarget::World(&mut self.workbench[slot - CRAFT_INPUT_START]))
             }
             packet::Window::FURNACE => {
                 let fire = level.world_map.furnace_at(BlockPos::new(
@@ -1135,9 +1189,9 @@ impl Connection {
                     open.at[2],
                 ))?;
                 match slot {
-                    0 => Some(&mut fire.input),
-                    1 => Some(&mut fire.fuel),
-                    2 => Some(&mut fire.output),
+                    0 => Some(SlotTarget::World(&mut fire.input)),
+                    1 => Some(SlotTarget::World(&mut fire.fuel)),
+                    2 => Some(SlotTarget::World(&mut fire.output)),
                     _ => None,
                 }
             }
@@ -1147,25 +1201,25 @@ impl Connection {
                     open.at[1],
                     open.at[2],
                 ))?;
-                Some(trap.slot(slot))
+                Some(SlotTarget::World(trap.slot(slot)))
             }
             packet::Window::CHEST => {
                 if open.cart != game::NO_ID {
                     let cart = level.entities.minecart_by_id(open.cart)?;
-                    return Some(cart.slot(slot));
+                    return Some(SlotTarget::World(cart.slot(slot)));
                 }
                 let pair = level.world_map.chest_pair_at(BlockPos::new(
                     open.at[0],
                     open.at[1],
                     open.at[2],
                 ));
-                let half = if slot < world::chest::SLOT_COUNT {
+                let half = if slot < world::chest::slot_count {
                     pair.upper
                 } else {
                     pair.lower?
                 };
                 let box_ = level.world_map.chest_at(half)?;
-                Some(box_.slot(slot % world::chest::SLOT_COUNT))
+                Some(SlotTarget::World(box_.slot(slot % world::chest::slot_count)))
             }
             _ => None,
         }
@@ -1175,7 +1229,7 @@ impl Connection {
         &'a mut self,
         level: &'a mut game::Level,
         slot: usize,
-    ) -> Option<&'a mut Option<world::Stack>> {
+    ) -> Option<SlotTarget<'a>> {
         if let Some(open) = self.opened {
             if slot < open.store {
                 return self.store_slot(level, open, slot);
@@ -1187,7 +1241,7 @@ impl Connection {
             return None;
         }
         if slot < ARMOR_START {
-            return Some(&mut self.crafting[slot - CRAFT_INPUT_START]);
+            return Some(SlotTarget::World(&mut self.crafting[slot - CRAFT_INPUT_START]));
         }
 
         if level.occupants.is_empty() {
@@ -1196,13 +1250,15 @@ impl Connection {
         let player = &mut level.occupants[0].player;
 
         if slot < MAIN_START {
-            return Some(&mut player.inventory.armor[slot - ARMOR_START]);
+            return Some(SlotTarget::Inventory(&mut player.inventory.armor[slot - ARMOR_START]));
         }
         if slot < HOTBAR_START {
-            return Some(&mut player.inventory.slots[slot]);
+            return Some(SlotTarget::Inventory(&mut player.inventory.slots[slot]));
         }
         if slot < PLAYER_WINDOW_SLOTS {
-            return Some(&mut player.inventory.slots[slot - HOTBAR_START]);
+            return Some(SlotTarget::Inventory(
+                &mut player.inventory.slots[slot - HOTBAR_START],
+            ));
         }
         None
     }
@@ -1282,10 +1338,10 @@ impl Connection {
         if window_id != self.open_window_id() || slot < 0 {
             return;
         }
-        let Some(target) = self.window_slot(level, slot as usize) else {
+        let Some(mut target) = self.window_slot(level, slot as usize) else {
             return;
         };
-        *target = game::wire::from_stack(stack);
+        target.assign(game::wire::from_stack(stack));
     }
 
     fn show_blast(
@@ -1333,12 +1389,12 @@ impl Connection {
             level
                 .entities
                 .particles
-                .push(game::Particle::spawn_explode(cell, drift, rand));
+                .push(game::particle::spawn_explode(cell, drift, rand));
             let rand = &mut level.world_map.rand;
             level
                 .entities
                 .particles
-                .push(game::Particle::spawn_smoke(cell, drift, rand));
+                .push(game::particle::spawn_smoke(cell, drift, rand));
         }
     }
 
@@ -1576,12 +1632,12 @@ fn spawn_painting(
 ) {
     level.entities.remove_by_id(id);
 
-    let Some(art) = game::Painting::Art::by_title(title) else {
+    let Some(art) = game::painting::Art::by_title(title) else {
         return;
     };
     let facing: u8 = (direction as u32 & 0x3) as u8;
 
-    let mut hung = game::Painting::place([x, y, z], facing, art);
+    let mut hung = game::painting::Painting::place([x, y, z], facing, art);
     hung.id = id;
     level.entities.paintings.push(hung);
 }
@@ -1672,9 +1728,9 @@ fn spawn_vehicle(
         }
         packet::Vehicle::FALLING_SAND | packet::Vehicle::FALLING_GRAVEL => {
             let block = if kind == packet::Vehicle::FALLING_SAND {
-                world::Block::SAND
+                world::Block::sand
             } else {
-                world::Block::GRAVEL
+                world::Block::gravel
             };
             let mut falling = game::FallingBlock::spawn(Vec3::ZERO, block);
             falling.base.id = id;
@@ -1756,11 +1812,11 @@ impl<'a> Body<'a> {
     }
 
     fn yaw(&self) -> f32 {
-        over_body!(self, it => it.body_yaw().unwrap_or(0.0))
+        over_body!(self, it => it.yaw().unwrap_or(0.0))
     }
 
     fn pitch(&self) -> f32 {
-        over_body!(self, it => it.body_pitch().unwrap_or(0.0))
+        over_body!(self, it => it.pitch().unwrap_or(0.0))
     }
 
     /// `Body.increments`: how many easing steps a body gets per update.
@@ -1816,17 +1872,21 @@ impl<'a> Body<'a> {
         };
         over_body!(self, it => {
             it.base_mut().position = position;
-            it.set_yaw_pitch(yaw, pitch);
+            it.set_yaw(yaw);
+            it.set_pitch(pitch);
         })
     }
 
     fn place(&mut self, x: i32, y: i32, z: i32, facing: f32, tilt: f32) {
-        over_body!(self, it => {
-            let base = it.base_mut();
+        {
+            let base = self.base_mut();
             base.remote = Some(game::Remote::at(x, y, z));
             base.position = base.remote.as_ref().unwrap().position;
             base.prev_position = base.position;
-            it.set_yaw_pitch(facing, tilt);
+        }
+        over_body!(self, it => {
+            it.set_yaw(facing);
+            it.set_pitch(tilt);
             it.set_prev_yaw_pitch(facing, tilt);
             it.set_render_yaw_pair(facing);
         })
@@ -1840,7 +1900,7 @@ mod tests {
     const TESTING_USERNAME: &str = "Tester";
 
     fn test_level() -> game::Level {
-        game::Level::init(world::Generator::init(world::Dimension::Overworld, 1))
+        game::Level::init(world::Generator::new(world::Dimension::Overworld, 1))
     }
 
     fn drain(connection: &mut Connection, out: &mut Vec<packet::Packet>) {
@@ -1971,9 +2031,9 @@ mod tests {
         connection.state = State::Playing;
 
         let mut source = world::Chunk::init(2, -3);
-        for x in 0..world::Chunk::WIDTH as u32 {
-            for z in 0..world::Chunk::WIDTH as u32 {
-                source.set_block(x, 40, z, world::Block::STONE);
+        for x in 0..world::CHUNK_WIDTH as u32 {
+            for z in 0..world::CHUNK_WIDTH as u32 {
+                source.set_block(x, 40, z, world::Block::stone);
                 source.set_sky_light(x, 41, z, 15);
             }
         }
@@ -1993,12 +2053,12 @@ mod tests {
                 &mut level,
                 TESTING_USERNAME,
                 packet::Packet::MapChunk {
-                    x: 2 * world::Chunk::WIDTH as i32,
+                    x: 2 * world::CHUNK_WIDTH as i32,
                     y: 0,
-                    z: -3 * world::Chunk::WIDTH as i32,
-                    size_x: world::Chunk::WIDTH as u8,
-                    size_y: world::Chunk::HEIGHT as u8,
-                    size_z: world::Chunk::WIDTH as u8,
+                    z: -3 * world::CHUNK_WIDTH as i32,
+                    size_x: world::CHUNK_WIDTH as u8,
+                    size_y: world::CHUNK_HEIGHT as u8,
+                    size_z: world::CHUNK_WIDTH as u8,
                     compressed,
                 },
             )
@@ -2007,7 +2067,7 @@ mod tests {
         assert_eq!(1, connection.loaded_chunks);
         assert!(level.world_map.is_decorated(2, -3));
         assert_eq!(
-            world::Block::STONE,
+            world::Block::stone,
             level.world_map.get_block(BlockPos::new(2 * 16 + 5, 40, -3 * 16 + 5))
         );
         assert_eq!(
@@ -2111,15 +2171,15 @@ mod tests {
         connection.state = State::Playing;
 
         let chunk = level.world_map.create_chunk(2, -3);
-        chunk.set_block(5, 40, 6, world::Block::STONE);
-        chunk.set_block(5, 41, 6, world::Block::DIRT);
+        chunk.set_block(5, 40, 6, world::Block::stone);
+        chunk.set_block(5, 41, 6, world::Block::dirt);
         chunk.set_block_metadata(5, 41, 6, 3);
 
         let payload_box = world::chunk_payload::Box { x: 5, y: 40, z: 6, size_x: 1, size_y: 2, size_z: 1 };
         let compressed = world::chunk_payload::compress_box(chunk, payload_box).unwrap();
 
-        chunk.set_block(5, 40, 6, world::Block::AIR);
-        chunk.set_block(5, 41, 6, world::Block::AIR);
+        chunk.set_block(5, 40, 6, world::Block::air);
+        chunk.set_block(5, 41, 6, world::Block::air);
         chunk.set_block_metadata(5, 41, 6, 0);
 
         let before = connection.loaded_chunks;
@@ -2128,9 +2188,9 @@ mod tests {
                 &mut level,
                 TESTING_USERNAME,
                 packet::Packet::MapChunk {
-                    x: 2 * world::Chunk::WIDTH as i32 + 5,
+                    x: 2 * world::CHUNK_WIDTH as i32 + 5,
                     y: 40,
-                    z: -3 * world::Chunk::WIDTH as i32 + 6,
+                    z: -3 * world::CHUNK_WIDTH as i32 + 6,
                     size_x: 1,
                     size_y: 2,
                     size_z: 1,
@@ -2140,11 +2200,11 @@ mod tests {
             .unwrap();
 
         assert_eq!(
-            world::Block::STONE,
+            world::Block::stone,
             level.world_map.get_block(BlockPos::new(2 * 16 + 5, 40, -3 * 16 + 6))
         );
         assert_eq!(
-            world::Block::DIRT,
+            world::Block::dirt,
             level.world_map.get_block(BlockPos::new(2 * 16 + 5, 41, -3 * 16 + 6))
         );
         assert_eq!(
@@ -2166,9 +2226,9 @@ mod tests {
                 &mut level,
                 TESTING_USERNAME,
                 packet::Packet::MapChunk {
-                    x: 40 * world::Chunk::WIDTH as i32,
+                    x: 40 * world::CHUNK_WIDTH as i32,
                     y: 40,
-                    z: 40 * world::Chunk::WIDTH as i32,
+                    z: 40 * world::CHUNK_WIDTH as i32,
                     size_x: 1,
                     size_y: 2,
                     size_z: 1,
@@ -2196,14 +2256,14 @@ mod tests {
                     x: 5,
                     y: 70,
                     z: 6,
-                    block: world::Block::PLANKS.backing_int(),
+                    block: world::Block::planks.id(),
                     metadata: 3,
                 },
             )
             .unwrap();
 
         assert_eq!(
-            world::Block::PLANKS,
+            world::Block::planks,
             level.world_map.get_block(BlockPos::new(5, 70, 6))
         );
         assert_eq!(
@@ -2233,8 +2293,8 @@ mod tests {
                     chunk_z: 1,
                     coordinates: vec![packed_a, packed_b],
                     types: vec![
-                        world::Block::STONE.backing_int(),
-                        world::Block::GLASS.backing_int(),
+                        world::Block::stone.id(),
+                        world::Block::glass.id(),
                     ],
                     metadata: vec![0, 2],
                 },
@@ -2242,11 +2302,11 @@ mod tests {
             .unwrap();
 
         assert_eq!(
-            world::Block::STONE,
+            world::Block::stone,
             level.world_map.get_block(BlockPos::new(16 + 3, 64, 16 + 9))
         );
         assert_eq!(
-            world::Block::GLASS,
+            world::Block::glass,
             level.world_map.get_block(BlockPos::new(16 + 15, 100, 16 + 0))
         );
         assert_eq!(
@@ -2271,7 +2331,7 @@ mod tests {
                 TESTING_USERNAME,
                 packet::Packet::PlayerLookMove {
                     x: 12.5,
-                    y: 70.0 + game::Player::EYE_HEIGHT,
+                    y: 70.0 + game::PLAYER_EYE_HEIGHT,
                     stance: 70.0,
                     z: -8.25,
                     yaw: 33.0,
@@ -2296,7 +2356,7 @@ mod tests {
         match &sent[0] {
             packet::Packet::PlayerLookMove { y, stance, .. } => {
                 assert!((*y - 70.0).abs() < 1.0e-9);
-                assert!((*stance - (70.0 + game::Player::EYE_HEIGHT)).abs() < 1.0e-9);
+                assert!((*stance - (70.0 + game::PLAYER_EYE_HEIGHT)).abs() < 1.0e-9);
             }
             other => panic!("unexpected packet {:?}", other.id()),
         }
