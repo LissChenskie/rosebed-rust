@@ -1,0 +1,13 @@
+﻿[package]
+name = "rosebed-server-main"
+description = "Rust port of rosebed's dedicated server entry point (src/server/main.zig)."
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+autobins = false
+
+[dependencies]
+rosebed-core = { path = "../rosebed-core" }
+rosebed-net = { path = "../rosebed-net" }
+rosebed-server = { path = "../rosebed-server" }
+

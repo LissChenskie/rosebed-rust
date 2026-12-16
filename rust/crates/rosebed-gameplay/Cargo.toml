@@ -1,0 +1,9 @@
+﻿[package]
+name = "rosebed-gameplay"
+description = "Rust port of rosebed's game/explosion.zig and game/interact.zig."
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+rosebed-core = { path = "../rosebed-core" }
+

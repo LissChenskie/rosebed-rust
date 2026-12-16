@@ -293,6 +293,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rosebed-gameplay"
+version = "0.1.0"
+dependencies = [
+ "rosebed-core",
+]
+
+[[package]]
 name = "rosebed-gui"
 version = "0.1.0"
 dependencies = [
@@ -399,6 +406,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rosebed-player"
+version = "0.1.0"
+dependencies = [
+ "rosebed-core",
+]
+
+[[package]]
 name = "rosebed-projectiles"
 version = "0.1.0"
 dependencies = [
@@ -483,6 +497,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rosebed-server-main"
+version = "0.1.0"
+dependencies = [
+ "rosebed-core",
+ "rosebed-net",
+ "rosebed-server",
+]
+
+[[package]]
 name = "rosebed-settings"
 version = "0.1.0"
 dependencies = [
@@ -521,6 +544,13 @@ dependencies = [
 
 [[package]]
 name = "rosebed-tiles"
+version = "0.1.0"
+dependencies = [
+ "rosebed-core",
+]
+
+[[package]]
+name = "rosebed-tools"
 version = "0.1.0"
 dependencies = [
  "rosebed-core",

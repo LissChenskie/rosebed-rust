@@ -1,0 +1,11 @@
+﻿[package]
+name = "rosebed-tools"
+description = "Rust port of rosebed's developer tools (bench, fetch_assets, fetch_android_sdl, fetch_ios_sdl)."
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+repository = "https://github.com/LissChenskie/rosebed-rust"
+
+[dependencies]
+rosebed-core = { path = "../rosebed-core" }
+

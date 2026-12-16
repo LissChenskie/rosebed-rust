@@ -59,16 +59,16 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/game/entity/Thrown.zig` | 7,1 | done |
 | `src/game/entity/Wolf.zig` | 44,5 | not started |
 | `src/game/entity/Zombie.zig` | 13,4 | not started |
-| `src/game/explosion.zig` | 9,8 | not started |
+| `src/game/explosion.zig` | 9,8 | done |
 | `src/game/Freecam.zig` | 2,9 | done |
-| `src/game/interact.zig` | 18,9 | not started |
+| `src/game/interact.zig` | 18,9 | done |
 | `src/game/Inventory.zig` | 10,7 | done |
 | `src/game/Level.zig` | 36,6 | done |
 | `src/game/mob.zig` | 8,5 | not started |
 | `src/game/mob_spawner.zig` | 10,9 | not started |
 | `src/game/options_file.zig` | 13,3 | done |
 | `src/game/physics.zig` | 24,1 | done |
-| `src/game/Player.zig` | 72,6 | not started |
+| `src/game/Player.zig` | 72,6 | done |
 | `src/game/raycast.zig` | 8,1 | done |
 | `src/game/root.zig` | 3,4 | not started |
 | `src/game/Settings.zig` | 6,6 | done |
@@ -154,7 +154,7 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/render/underwater.zig` | 0,7 | done |
 | `src/render/weather.zig` | 7,6 | done |
 | `src/server/handshake_test.zig` | 72,1 | not started |
-| `src/server/main.zig` | 33 | not started |
+| `src/server/main.zig` | 33 | done |
 | `src/server/root.zig` | 0,2 | not started |
 | `src/server/Session.zig` | 100,1 | done |
 | `src/world/block.zig` | 124,4 | done |
