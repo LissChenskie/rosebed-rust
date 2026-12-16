@@ -64,15 +64,15 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/game/interact.zig` | 18,9 | done |
 | `src/game/Inventory.zig` | 10,7 | done |
 | `src/game/Level.zig` | 36,6 | done |
-| `src/game/mob.zig` | 8,5 | not started |
-| `src/game/mob_spawner.zig` | 10,9 | not started |
+| `src/game/mob.zig` | 8,5 | done |
+| `src/game/mob_spawner.zig` | 10,9 | done |
 | `src/game/options_file.zig` | 13,3 | done |
 | `src/game/physics.zig` | 24,1 | done |
 | `src/game/Player.zig` | 72,6 | done |
 | `src/game/raycast.zig` | 8,1 | done |
 | `src/game/root.zig` | 3,4 | n/a (module root) |
 | `src/game/Settings.zig` | 6,6 | done |
-| `src/game/spawner.zig` | 45,6 | not started |
+| `src/game/spawner.zig` | 45,6 | done |
 | `src/game/stats.zig` | 17,3 | done |
 | `src/game/stats_file.zig` | 10,7 | done |
 | `src/game/Window.zig` | 12,7 | done |

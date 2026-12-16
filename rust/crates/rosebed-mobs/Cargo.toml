@@ -1,0 +1,10 @@
+﻿[package]
+name = "rosebed-mobs"
+description = "Rust port of rosebed's mob registry, mob spawners and natural spawner (src/game/mob.zig, mob_spawner.zig, spawner.zig)."
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+
+[dependencies]
+rosebed-core = { path = "../rosebed-core" }
+

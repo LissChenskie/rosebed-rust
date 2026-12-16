@@ -374,6 +374,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rosebed-mobs"
+version = "0.1.0"
+dependencies = [
+ "rosebed-core",
+]
+
+[[package]]
 name = "rosebed-monster"
 version = "0.1.0"
 dependencies = [
