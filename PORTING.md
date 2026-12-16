@@ -186,7 +186,7 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/world/gen/SimplexOctaves.zig` | 3,3 | not started |
 | `src/world/gen/springs.zig` | 5,7 | not started |
 | `src/world/gen/TerrainGenerator.zig` | 23,7 | not started |
-| `src/world/item.zig` | 35,1 | not started |
+| `src/world/item.zig` | 35,1 | done |
 | `src/world/JavaRandom.zig` | 5,2 | done |
 | `src/world/jukebox.zig` | 5,3 | not started |
 | `src/world/leaf_decay.zig` | 7,8 | not started |
