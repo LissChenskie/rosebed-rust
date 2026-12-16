@@ -5,6 +5,7 @@ pub mod deflate;
 pub mod generation;
 pub mod java_random;
 pub mod nbt;
+pub mod region_file;
 pub mod weather;
 
 pub use java_random::JavaRandom;
