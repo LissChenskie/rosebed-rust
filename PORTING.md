@@ -197,9 +197,9 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/world/NibbleArray.zig` | 0,7 | done |
 | `src/world/note.zig` | 6,5 | done |
 | `src/world/pathfinder.zig` | 17 | done |
-| `src/world/piston.zig` | 24,9 | not started |
+| `src/world/piston.zig` | 24,9 | done |
 | `src/world/portal.zig` | 19,6 | done |
-| `src/world/rail.zig` | 13,4 | not started |
+| `src/world/rail.zig` | 13,4 | done |
 | `src/world/random_tick.zig` | 17,1 | done |
 | `src/world/redstone.zig` | 51,8 | done |
 | `src/world/RegionFile.zig` | 11,2 | done |

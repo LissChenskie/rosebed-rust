@@ -1,0 +1,10 @@
+﻿[package]
+name = "rosebed-piston-rail"
+description = "Rust port of rosebed's piston and rail logic (src/world/piston.zig, src/world/rail.zig)."
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+
+[dependencies]
+rosebed-core = { path = "../rosebed-core" }
+

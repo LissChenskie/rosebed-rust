@@ -385,6 +385,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rosebed-piston-rail"
+version = "0.1.0"
+dependencies = [
+ "rosebed-core",
+]
+
+[[package]]
 name = "rosebed-projectiles"
 version = "0.1.0"
 dependencies = [
