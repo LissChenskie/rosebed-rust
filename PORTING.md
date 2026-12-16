@@ -86,7 +86,7 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/net/packet.zig` | 79,3 | done |
 | `src/net/root.zig` | 0,1 | not started |
 | `src/net/websocket.zig` | 7 | done |
-| `src/remote/Connection.zig` | 58,5 | not started |
+| `src/remote/Connection.zig` | 58,5 | done |
 | `src/remote/root.zig` | 0,1 | not started |
 | `src/render/achievement_toast.zig` | 4,5 | not started |
 | `src/render/anaglyph.zig` | 2,2 | not started |

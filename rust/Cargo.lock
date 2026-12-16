@@ -209,6 +209,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rosebed-remote"
+version = "0.1.0"
+dependencies = [
+ "rosebed-core",
+ "rosebed-net",
+]
+
+[[package]]
 name = "rosebed-render-core"
 version = "0.1.0"
 dependencies = [
