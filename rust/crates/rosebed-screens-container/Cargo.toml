@@ -1,0 +1,13 @@
+﻿[package]
+name = "rosebed-screens-container"
+description = "Rust port of rosebed's container screens (chest, crafting, dispenser, furnace, inventory)."
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+repository = "https://github.com/LissChenskie/rosebed-rust"
+
+[dependencies]
+rosebed-core = { path = "../rosebed-core" }
+
+# Standalone crate: it lives under the rust workspace directory but is not a
+# member of that workspace.

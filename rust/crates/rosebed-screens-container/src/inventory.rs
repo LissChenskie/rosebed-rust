@@ -1,0 +1,298 @@
+//! Port of `src/render/screen/inventory.zig`.
+//!
+//! The player's inventory screen: crafting grid, armor column and the
+//! rotating player preview. `!void` becomes `()` because the shim mesh
+//! operations cannot fail.
+
+use rosebed_core::math::Mat4;
+
+use crate::container;
+use crate::shim::game;
+use crate::shim::gl;
+use crate::shim::gui::{self, Scaled};
+use crate::shim::item_lighting;
+use crate::shim::mesh_builder::MeshBuilder;
+use crate::shim::mob_model;
+use crate::shim::world;
+
+pub const GRID_SIZE: u8 = game::crafting::PLAYER_GRID_SIZE;
+const ARMOR_SIZE: usize = game::Inventory::ARMOR_SIZE;
+
+const LABEL_X: f32 = 86.0;
+const LABEL_Y: f32 = 16.0;
+
+const PREVIEW_ANCHOR_X: f32 = 51.0;
+const PREVIEW_ANCHOR_Y: f32 = 75.0;
+const PREVIEW_PITCH_ANCHOR_Y: f32 = 50.0;
+const PREVIEW_TRACKING_DIVISOR: f32 = 40.0;
+const PREVIEW_PIXELS_PER_METER: f32 = 30.0;
+const PREVIEW_DEPTH_SCALE: f32 = 0.5;
+
+const CRAFT_GRID_X: f32 = 88.0;
+const CRAFT_GRID_Y: f32 = 26.0;
+const CRAFT_RESULT_X: f32 = 144.0;
+const CRAFT_RESULT_Y: f32 = 36.0;
+const ARMOR_X: f32 = 8.0;
+const ARMOR_Y: f32 = 8.0;
+
+pub const SLOT_COUNT: usize =
+    1 + GRID_SIZE as usize * GRID_SIZE as usize + ARMOR_SIZE + container::PLAYER_SLOT_COUNT;
+
+pub fn slots() -> [container::Slot; SLOT_COUNT] {
+    let mut result: [container::Slot; SLOT_COUNT] = [container::Slot::default(); SLOT_COUNT];
+    let mut n: usize = 0;
+    result[n] = container::Slot {
+        x: CRAFT_RESULT_X,
+        y: CRAFT_RESULT_Y,
+        kind: container::SlotKind::CraftResult,
+        index: 0,
+    };
+    n += 1;
+    for row in 0..GRID_SIZE as usize {
+        for col in 0..GRID_SIZE as usize {
+            result[n] = container::Slot {
+                x: CRAFT_GRID_X + col as f32 * container::SLOT_PITCH,
+                y: CRAFT_GRID_Y + row as f32 * container::SLOT_PITCH,
+                kind: container::SlotKind::CraftInput,
+                index: col + row * GRID_SIZE as usize,
+            };
+            n += 1;
+        }
+    }
+    for piece in 0..ARMOR_SIZE {
+        result[n] = container::Slot {
+            x: ARMOR_X,
+            y: ARMOR_Y + piece as f32 * container::SLOT_PITCH,
+            kind: container::SlotKind::Armor,
+            index: piece,
+        };
+        n += 1;
+    }
+    container::append_player_slots(&mut result[n..]);
+    result
+}
+
+fn append_player_preview(
+    mesh: &mut MeshBuilder,
+    model: mob_model::Model,
+    visible: &[bool],
+    anchor_x: f32,
+    anchor_y: f32,
+    dx: f32,
+    dy: f32,
+    res: Scaled,
+) {
+    let body_yaw =
+        (dx / PREVIEW_TRACKING_DIVISOR).atan() * (20.0 * std::f32::consts::PI / 180.0);
+    let head_yaw =
+        (dx / PREVIEW_TRACKING_DIVISOR).atan() * (40.0 * std::f32::consts::PI / 180.0);
+    let pitch = -(dy / PREVIEW_TRACKING_DIVISOR).atan() * (20.0 * std::f32::consts::PI / 180.0);
+
+    let lit = item_lighting::Lit {
+        orient: item_lighting::orient_of(
+            Mat4::rotation_y(std::f32::consts::PI / 2.0).mul(Mat4::rotation_x(pitch)),
+        ),
+        ..item_lighting::Lit::default()
+    };
+
+    let start = mesh.vertices.len();
+    for (i, part) in model.parts.iter().enumerate() {
+        if !visible[i] {
+            continue;
+        }
+        let mut p = *part;
+        let mut yaw = body_yaw;
+        if i == model.head_index {
+            yaw = head_yaw;
+            p.rotate_x = pitch;
+        }
+        mob_model::append_part(
+            mesh,
+            p,
+            model.texture_width,
+            model.texture_height,
+            mob_model::Pose {
+                position: [0.0, 0.0, 0.0],
+                yaw,
+                lift: mob_model::LIVING_LIFT,
+                ..mob_model::Pose::default()
+            },
+            lit,
+        );
+    }
+
+    for v in &mut mesh.vertices[start..] {
+        let screen_x = anchor_x + v.x * PREVIEW_PIXELS_PER_METER;
+        let screen_y = anchor_y - v.y * PREVIEW_PIXELS_PER_METER;
+        let ndc = gui::to_ndc(screen_x, screen_y, res);
+        v.x = ndc[0];
+        v.y = ndc[1];
+        v.z = -v.z * PREVIEW_DEPTH_SCALE;
+    }
+}
+
+fn worn_armor(stack: Option<game::ItemStack>) -> Option<world::item::Armor> {
+    let worn = stack?;
+    match worn.id {
+        world::Id::Item(id) => id.armor(),
+        world::Id::Block(_) => None,
+    }
+}
+
+fn draw_preview(ui: &gui::Ui, player_model: mob_model::Model, inventory: &game::Inventory) {
+    let org = container::origin(ui.res, container::HEIGHT);
+
+    let anchor = [org[0] + PREVIEW_ANCHOR_X, org[1] + PREVIEW_ANCHOR_Y];
+    let dx = anchor[0] - ui.mouse_x / ui.res.factor;
+    let dy = (anchor[1] - PREVIEW_PITCH_ANCHOR_Y) - ui.mouse_y / ui.res.factor;
+
+    gl::clear(gl::DEPTH_BUFFER_BIT);
+    gl::enable(gl::DEPTH_TEST);
+
+    let mut preview = MeshBuilder::default();
+    let all_visible: [bool; mob_model::BIPED_PART_COUNT] = [true; mob_model::BIPED_PART_COUNT];
+    append_player_preview(
+        &mut preview,
+        player_model,
+        &all_visible,
+        anchor[0],
+        anchor[1],
+        dx,
+        dy,
+        ui.res,
+    );
+    gui::draw_textured_mesh(&preview, ui.shader, &ui.textures.char);
+    preview.deinit();
+
+    for stack in inventory.armor {
+        let Some(piece) = worn_armor(stack) else { continue };
+        let layer = mob_model::biped_armor(piece.slot);
+
+        let mut worn = MeshBuilder::default();
+        append_player_preview(
+            &mut worn,
+            layer.model,
+            &layer.visible,
+            anchor[0],
+            anchor[1],
+            dx,
+            dy,
+            ui.res,
+        );
+        gui::draw_textured_mesh(
+            &worn,
+            ui.shader,
+            &ui.textures.armor(piece.material, layer.second_texture),
+        );
+        worn.deinit();
+    }
+
+    gl::disable(gl::DEPTH_TEST);
+}
+
+pub fn draw(
+    ui: &gui::Ui,
+    player_model: mob_model::Model,
+    inventory: &game::Inventory,
+    crafting_grid: [Option<game::ItemStack>; GRID_SIZE as usize * GRID_SIZE as usize],
+    held: Option<game::ItemStack>,
+) {
+    container::begin();
+    container::draw_backdrop(ui, &ui.textures.inventory);
+    draw_preview(ui, player_model, inventory);
+
+    let craft_result = game::crafting::find_match(&crafting_grid, GRID_SIZE);
+    let layout = slots();
+    let mut stacks: [Option<game::ItemStack>; SLOT_COUNT] = [None; SLOT_COUNT];
+    for (slot, stack) in layout.iter().zip(stacks.iter_mut()) {
+        *stack = match slot.kind {
+            container::SlotKind::Inventory => inventory.slots[slot.index],
+            container::SlotKind::CraftInput => crafting_grid[slot.index],
+            container::SlotKind::CraftResult => craft_result,
+            container::SlotKind::Armor => inventory.armor[slot.index],
+            _ => unreachable!(),
+        };
+    }
+
+    container::draw_contents(
+        ui,
+        &layout,
+        &stacks,
+        &[container::Label {
+            text: "Crafting",
+            x: LABEL_X,
+            y: LABEL_Y,
+        }],
+        held,
+        container::HEIGHT,
+    );
+    container::end();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_armour_column_sits_where_container_player_puts_it_helmet_at_the_top() {
+        let layout = slots();
+        let mut found: usize = 0;
+        for slot in layout {
+            if slot.kind != container::SlotKind::Armor {
+                continue;
+            }
+            assert_eq!(8.0, slot.x);
+            assert_eq!(
+                8.0 + slot.index as f32 * container::SLOT_PITCH,
+                slot.y
+            );
+            found += 1;
+        }
+        assert_eq!(ARMOR_SIZE, found);
+        assert_eq!(world::item::ArmorSlot::Helmet as usize, layout[5].index);
+    }
+
+    #[test]
+    fn the_inventory_screens_slots_line_up_with_the_protocol_window_slot_for_slot() {
+        let mut grid: [Option<world::Stack>; game::Window::CRAFTING_GRID] =
+            [None; game::Window::CRAFTING_GRID];
+        let mut player = game::Inventory::default();
+
+        let mut window = game::Window::default();
+        window.add_grid(&mut grid, game::Window::CRAFTING_SIDE);
+        for piece in 0..game::Inventory::ARMOR_SIZE {
+            window.add(game::Slot {
+                stack: Some(&mut player.armor[piece] as *mut _),
+                kind: game::Kind::Armor,
+                armor: Some(world::item::ArmorSlot::from_backing_int(piece)),
+            });
+        }
+        window.add_player(&mut player);
+
+        let screen = slots();
+        assert_eq!(screen.len(), window.count);
+        for (index, slot) in screen.iter().enumerate() {
+            match slot.kind {
+                container::SlotKind::CraftResult => {
+                    assert_eq!(game::Kind::CraftResult, window.slots[index].kind)
+                }
+                container::SlotKind::CraftInput => {
+                    assert_eq!(&raw mut grid[slot.index], window.slots[index].stack.unwrap())
+                }
+                container::SlotKind::Armor => {
+                    assert_eq!(
+                        &raw mut player.armor[slot.index],
+                        window.slots[index].stack.unwrap()
+                    )
+                }
+                container::SlotKind::Inventory => {
+                    assert_eq!(
+                        &raw mut player.slots[slot.index],
+                        window.slots[index].stack.unwrap()
+                    )
+                }
+                _ => unreachable!(),
+            }
+        }
+    }
+}

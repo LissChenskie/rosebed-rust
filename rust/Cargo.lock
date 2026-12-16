@@ -418,6 +418,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rosebed-screens-container"
+version = "0.1.0"
+dependencies = [
+ "rosebed-core",
+]
+
+[[package]]
 name = "rosebed-screens-menu"
 version = "0.1.0"
 dependencies = [
