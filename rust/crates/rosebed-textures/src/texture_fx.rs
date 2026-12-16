@@ -3,37 +3,37 @@
 //! swirl, and the compass/clock dials - each simulated a frame at a time and
 //! rendered into an RGBA tile image.
 //!
-//! The GL upload at the bottom goes through the no-op [`crate::gl_shim`] and
-//! the sprite loading through the [`crate::sdl3_shim`], both unported
-//! dependencies; everything else is self-contained and mirrors the Zig
-//! operation for operation.
+//! The GL upload at the bottom goes through `rosebed-gl` and the sprite
+//! loading through the surface adapter `rosebed-atlas` exposes over
+//! `rosebed-sdl3`'s pixel format; everything else is self-contained and
+//! mirrors the Zig operation for operation.
 
+use rosebed_atlas::atlas::{self, Atlas};
+use rosebed_block::block::{Block, Side};
 use rosebed_core::math::util;
 use rosebed_core::world::JavaRandom;
-
-use crate::anaglyph_shim;
-use crate::atlas_shim::Atlas;
-use crate::gl_shim as gl;
-use crate::sdl3_shim::surface::{PixelFormat, Surface, SurfaceError};
-use crate::world_shim::block::{Block, Side};
+use rosebed_gl::constants as gl;
+use rosebed_gl::{GLint, GLsizei, Gl};
+use rosebed_sdl3::surface::PixelFormat;
+use rosebed_weather_render::anaglyph;
 
 const TILE: usize = 16;
 const CELLS: usize = TILE * TILE;
 
 fn water_still_tile() -> u8 {
-    Block::StationaryWater.face_textures().get(Side::Up)
+    Block::stationary_water.face_textures().get(Side::Up)
 }
 
 fn water_flow_tile() -> u8 {
-    Block::StationaryWater.face_textures().get(Side::North)
+    Block::stationary_water.face_textures().get(Side::North)
 }
 
 fn lava_still_tile() -> u8 {
-    Block::StationaryLava.face_textures().get(Side::Up)
+    Block::stationary_lava.face_textures().get(Side::Up)
 }
 
 fn lava_flow_tile() -> u8 {
-    Block::StationaryLava.face_textures().get(Side::North)
+    Block::stationary_lava.face_textures().get(Side::North)
 }
 
 fn wrapped(x: i32, y: i32) -> usize {
@@ -581,10 +581,11 @@ impl TextureFx {
         self.portal.tick();
     }
 
-    pub fn upload(&self, terrain: Atlas, items: Atlas, desaturate: bool) {
-        terrain.bind();
+    pub fn upload(&self, gl: &mut dyn Gl, terrain: Atlas, items: Atlas, desaturate: bool) {
+        terrain.bind(&mut *gl);
         let terrain_mips = terrain.mip_levels.min((TILE as usize).ilog2() as u8);
         upload_tile(
+            gl,
             &self.water.image,
             water_still_tile(),
             1,
@@ -592,6 +593,7 @@ impl TextureFx {
             terrain_mips,
         );
         upload_tile(
+            gl,
             &self.water_flow.image,
             water_flow_tile(),
             2,
@@ -599,6 +601,7 @@ impl TextureFx {
             terrain_mips,
         );
         upload_tile(
+            gl,
             &self.lava.image,
             lava_still_tile(),
             1,
@@ -606,44 +609,60 @@ impl TextureFx {
             terrain_mips,
         );
         upload_tile(
+            gl,
             &self.lava_flow.image,
             lava_flow_tile(),
             2,
             desaturate,
             terrain_mips,
         );
-        upload_tile(&self.flames.image, FIRE_TILE, 1, desaturate, terrain_mips);
         upload_tile(
-            &self.flames_back.image,
-            FIRE_TILE + crate::atlas_shim::TILES_PER_ROW as u8,
+            gl,
+            &self.flames.image,
+            FIRE_TILE,
             1,
             desaturate,
             terrain_mips,
         );
-        upload_tile(&self.portal.image, PORTAL_TILE, 1, desaturate, terrain_mips);
+        upload_tile(
+            gl,
+            &self.flames_back.image,
+            FIRE_TILE + atlas::TILES_PER_ROW as u8,
+            1,
+            desaturate,
+            terrain_mips,
+        );
+        upload_tile(
+            gl,
+            &self.portal.image,
+            PORTAL_TILE,
+            1,
+            desaturate,
+            terrain_mips,
+        );
 
-        items.bind();
-        upload_tile(&self.compass.image, COMPASS_TILE, 1, desaturate, 0);
-        upload_tile(&self.clock.image, CLOCK_TILE, 1, desaturate, 0);
+        items.bind(&mut *gl);
+        upload_tile(gl, &self.compass.image, COMPASS_TILE, 1, desaturate, 0);
+        upload_tile(gl, &self.clock.image, CLOCK_TILE, 1, desaturate, 0);
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LoadSpritesError {
-    Surface(SurfaceError),
+    Atlas(atlas::AtlasError),
     SurfaceNotAccessible,
 }
 
-impl From<SurfaceError> for LoadSpritesError {
-    fn from(err: SurfaceError) -> Self {
-        LoadSpritesError::Surface(err)
+impl From<atlas::AtlasError> for LoadSpritesError {
+    fn from(err: atlas::AtlasError) -> Self {
+        LoadSpritesError::Atlas(err)
     }
 }
 
 impl std::fmt::Display for LoadSpritesError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            LoadSpritesError::Surface(err) => err.fmt(f),
+            LoadSpritesError::Atlas(err) => err.fmt(f),
             LoadSpritesError::SurfaceNotAccessible => f.write_str("surface not accessible"),
         }
     }
@@ -652,16 +671,16 @@ impl std::fmt::Display for LoadSpritesError {
 impl std::error::Error for LoadSpritesError {}
 
 fn read_tile(png: &[u8], index: u8, out: &mut [u8; CELLS * 4]) -> Result<(), LoadSpritesError> {
-    let surface = Surface::init_from_png_io(png, true)?;
-    let converted = surface.convert_format(PixelFormat::ArrayRgba32)?;
+    let surface = atlas::init_from_png_io(png)?;
+    let mut converted = surface.convert_format(PixelFormat::RGBA32)?;
 
     let width = converted.get_width() as usize;
     let pixels = converted
         .get_pixels()
         .ok_or(LoadSpritesError::SurfaceNotAccessible)?;
 
-    let left = (index as usize % crate::atlas_shim::TILES_PER_ROW) * TILE;
-    let top = (index as usize / crate::atlas_shim::TILES_PER_ROW) * TILE;
+    let left = (index as usize % atlas::TILES_PER_ROW) * TILE;
+    let top = (index as usize / atlas::TILES_PER_ROW) * TILE;
     for row in 0..TILE {
         let source = ((top + row) * width + left) * 4;
         out[row * TILE * 4..][..TILE * 4].copy_from_slice(&pixels[source..][..TILE * 4]);
@@ -670,42 +689,42 @@ fn read_tile(png: &[u8], index: u8, out: &mut [u8; CELLS * 4]) -> Result<(), Loa
 }
 
 fn upload_tile(
+    gl: &mut dyn Gl,
     image: &[u8; CELLS * 4],
     index: u8,
-    span: gl::Int,
+    span: GLint,
     desaturate: bool,
     mip_levels: u8,
 ) {
     let mut converted = *image;
-    anaglyph_shim::pixels(desaturate, &mut converted);
+    anaglyph::pixels(desaturate, &mut converted);
 
-    let x: gl::Int =
-        (index as usize % crate::atlas_shim::TILES_PER_ROW) as gl::Int * TILE as gl::Int;
-    let y: gl::Int =
-        (index as usize / crate::atlas_shim::TILES_PER_ROW) as gl::Int * TILE as gl::Int;
-    let mut dx: gl::Int = 0;
+    let x: GLint = (index as usize % atlas::TILES_PER_ROW) as GLint * TILE as GLint;
+    let y: GLint = (index as usize / atlas::TILES_PER_ROW) as GLint * TILE as GLint;
+    let mut dx: GLint = 0;
     while dx < span {
-        let mut dy: gl::Int = 0;
+        let mut dy: GLint = 0;
         while dy < span {
-            gl::TexSubImage2D(
+            gl.tex_sub_image_2d(
                 gl::TEXTURE_2D,
                 0,
-                x + dx * TILE as gl::Int,
-                y + dy * TILE as gl::Int,
-                TILE as gl::Sizei,
-                TILE as gl::Sizei,
+                x + dx * TILE as GLint,
+                y + dy * TILE as GLint,
+                TILE as GLsizei,
+                TILE as GLsizei,
                 gl::RGBA,
                 gl::UNSIGNED_BYTE,
                 &converted,
             );
-            let mut scratch = [0u8; crate::atlas_shim::mip_scratch_bytes(TILE, TILE)];
-            crate::atlas_shim::upload_mips(
+            let mut scratch = vec![0u8; atlas::mip_scratch_bytes(TILE, TILE)];
+            atlas::upload_mips(
+                &mut *gl,
                 &mut scratch,
                 &converted,
                 TILE,
                 TILE,
-                (x + dx * TILE as gl::Int) as usize,
-                (y + dy * TILE as gl::Int) as usize,
+                (x + dx * TILE as GLint) as usize,
+                (y + dy * TILE as GLint) as usize,
                 mip_levels,
             );
             dy += 1;

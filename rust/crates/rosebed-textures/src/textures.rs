@@ -7,10 +7,12 @@
 //! [`textures!`] macro takes the field/resource table once and expands it into
 //! the struct, the loader and `resourceFor`.
 
+use rosebed_atlas::atlas::{self, Atlas, AtlasError};
+use rosebed_gl::Gl;
+use rosebed_item::item::ArmorMaterial;
+
 use crate::assets_shim as assets;
-use crate::atlas_shim::{Atlas, AtlasError};
 use crate::texture_pack;
-use crate::world_shim::item::ArmorMaterial;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Wrap {
@@ -93,17 +95,18 @@ macro_rules! textures {
 
             /// `Textures.load`.
             pub fn load(
+                gl: &mut dyn Gl,
                 archive: Option<&[u8]>,
                 desaturate: bool,
             ) -> Result<Textures, AtlasError> {
                 Ok(Textures {
-                    $($field: load_one(archive, $resource, desaturate)?,)*
+                    $($field: load_one(&mut *gl, archive, $resource, desaturate)?,)*
                 })
             }
 
             /// `Textures.deinit`.
-            pub fn deinit(self) {
-                $(self.$field.deinit();)*
+            pub fn deinit(self, gl: &mut dyn Gl) {
+                $(self.$field.deinit(&mut *gl);)*
             }
         }
     };
@@ -172,26 +175,33 @@ textures! {
     shadow: clamped(assets::misc::shadow_png),
 }
 
-fn atlas_from(bytes: &[u8], resource: Resource, desaturate: bool) -> Result<Atlas, AtlasError> {
+fn atlas_from(
+    gl: &mut dyn Gl,
+    bytes: &[u8],
+    resource: Resource,
+    desaturate: bool,
+) -> Result<Atlas, AtlasError> {
+    let mut surfaces = atlas::Sdl3SurfaceSource;
     if resource.filter == Filter::Blur {
-        return Atlas::load_blurred(bytes, desaturate);
+        return atlas::load_blurred(gl, &mut surfaces, bytes, desaturate);
     }
     if resource.filter == Filter::Mipmap {
-        return Atlas::load_mipmapped(bytes, desaturate);
+        return atlas::load_mipmapped(gl, &mut surfaces, bytes, desaturate);
     }
     match resource.wrap {
-        Wrap::Clamp => Atlas::load(bytes, desaturate),
-        Wrap::Repeat => Atlas::load_repeat(bytes, desaturate),
+        Wrap::Clamp => atlas::load(gl, &mut surfaces, bytes, desaturate),
+        Wrap::Repeat => atlas::load_repeat(gl, &mut surfaces, bytes, desaturate),
     }
 }
 
 fn load_one(
+    gl: &mut dyn Gl,
     archive: Option<&[u8]>,
     resource: Resource,
     desaturate: bool,
 ) -> Result<Atlas, AtlasError> {
     let Some(bytes) = archive else {
-        return atlas_from(resource.bytes, resource, desaturate);
+        return atlas_from(gl, resource.bytes, resource, desaturate);
     };
 
     let overridden = texture_pack::read_archive_entry(
@@ -201,11 +211,11 @@ fn load_one(
     )
     .unwrap_or(None);
     let Some(replacement) = overridden else {
-        return atlas_from(resource.bytes, resource, desaturate);
+        return atlas_from(gl, resource.bytes, resource, desaturate);
     };
 
-    atlas_from(&replacement, resource, desaturate)
-        .or_else(|_| atlas_from(resource.bytes, resource, desaturate))
+    atlas_from(&mut *gl, &replacement, resource, desaturate)
+        .or_else(|_| atlas_from(gl, resource.bytes, resource, desaturate))
 }
 
 impl Textures {
