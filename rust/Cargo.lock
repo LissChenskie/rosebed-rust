@@ -376,6 +376,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rosebed-entities"
+version = "0.1.0"
+dependencies = [
+ "rosebed-core",
+]
+
+[[package]]
 name = "rosebed-entities-misc"
 version = "0.1.0"
 dependencies = [
