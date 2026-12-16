@@ -29,7 +29,7 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/game/crafting.zig` | 36,1 | done |
 | `src/game/Entities.zig` | 204,2 | not started |
 | `src/game/Entity.zig` | 17 | done |
-| `src/game/entity/Animal.zig` | 52,3 | not started |
+| `src/game/entity/Animal.zig` | 52,3 | done |
 | `src/game/entity/Arrow.zig` | 15,5 | done |
 | `src/game/entity/Boat.zig` | 12 | done |
 | `src/game/entity/Chicken.zig` | 11,5 | done |

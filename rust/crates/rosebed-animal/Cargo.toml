@@ -1,0 +1,10 @@
+﻿[package]
+name = "rosebed-animal"
+version = "0.1.0"
+edition = "2024"
+description = "Rust port of rosebed's base Animal entity (src/game/entity/Animal.zig)."
+license = "GPL-3.0-only"
+
+[dependencies]
+rosebed-core = { path = "../rosebed-core" }
+

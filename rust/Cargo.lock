@@ -112,6 +112,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rosebed-animal"
+version = "0.1.0"
+dependencies = [
+ "rosebed-core",
+]
+
+[[package]]
 name = "rosebed-animals"
 version = "0.1.0"
 dependencies = [
