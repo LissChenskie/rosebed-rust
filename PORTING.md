@@ -43,7 +43,7 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/game/entity/ItemEntity.zig` | 8,1 | not started |
 | `src/game/entity/Lightning.zig` | 3,5 | not started |
 | `src/game/entity/Minecart.zig` | 27,7 | not started |
-| `src/game/entity/Monster.zig` | 10,8 | not started |
+| `src/game/entity/Monster.zig` | 10,8 | done |
 | `src/game/entity/Painting.zig` | 11,2 | not started |
 | `src/game/entity/Particle.zig` | 31,9 | not started |
 | `src/game/entity/PickupFx.zig` | 2,3 | not started |
