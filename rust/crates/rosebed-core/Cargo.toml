@@ -7,3 +7,6 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+base64 = "0.22"
+flate2 = "1"
+sha1 = "0.10"

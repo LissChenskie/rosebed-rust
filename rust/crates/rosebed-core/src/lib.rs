@@ -6,5 +6,7 @@
 //! generation noise. Every module mirrors the Zig original operation for
 //! operation so behavior stays bit-compatible where the original is exact.
 
+pub mod core;
 pub mod math;
+pub mod net;
 pub mod world;
