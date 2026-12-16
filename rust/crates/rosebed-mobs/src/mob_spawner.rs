@@ -44,7 +44,7 @@ pub struct Context<'a> {
 }
 
 pub fn tick_all(context: &mut Context<'_>) -> MobResult<()> {
-    for pos in context.world_map.mob_spawner_positions() {
+    for pos in context.world_map.mob_spawners.keys().copied().collect::<Vec<_>>() {
         let Some(mut state) = context.world_map.mob_spawner_at(pos).cloned() else {
             continue;
         };
@@ -220,7 +220,7 @@ impl Drop for SpawnGuard {
 mod tests {
     use super::*;
     use crate::shim::animal::PlayerView;
-    use crate::shim::world::{block::Block, light, testing, Chunk};
+    use crate::shim::world::{Block, WIDTH, light, testing};
     use crate::shim::GPA;
 
     fn spawner_world(_gpa: Gpa, mob_name: &str) -> MobResult<World> {
@@ -228,15 +228,15 @@ mod tests {
 
         {
             let chunk = w.get_chunk_mut(0, 0).unwrap();
-            for x in 0..Chunk::WIDTH {
-                for z in 0..Chunk::WIDTH {
-                    chunk.set_block(x, 8, z, Block::Stone);
+            for x in 0..WIDTH as u32 {
+                for z in 0..WIDTH as u32 {
+                    chunk.set_block(x, 8, z, Block::stone);
                 }
             }
         }
-        light::relight_chunk(_gpa, &mut w, 0, 0)?;
+        light::relight_chunk(&mut w, 0, 0);
 
-        w.set_block(BlockPos::new(8, 1, 8), Block::MobSpawner);
+        w.set_block(BlockPos::new(8, 1, 8), Block::mob_spawner);
         w.add_mob_spawner(BlockPos::new(8, 1, 8))
             .set_mob_name(mob_name.as_bytes());
         Ok(w)
@@ -434,7 +434,7 @@ mod tests {
 
         assert!(w.mob_spawner_at(pos).is_some());
 
-        w.set_block_with_notify(pos, Block::Air).unwrap();
+        w.set_block_with_notify(pos, Block::air);
         w.forget_orphan_spawners();
 
         assert!(w.mob_spawner_at(pos).is_none());

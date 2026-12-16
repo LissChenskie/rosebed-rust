@@ -1,228 +1,74 @@
-//! PORT-STUB: minimal stand-in for the `world` package modules the three
-//! ported files import (`World`, `Chunk`, `block`, `gen/biome`,
-//! `mob_spawner`, `light`, `testing`, `block_update`, `pathfinder`).
+//! Adapter over the real `rosebed-world`, `rosebed-block`, `rosebed-chunk` and
+//! `rosebed-light` ports.
 //!
-//! Only the pieces those files reach are kept, with the original semantics
-//! where a test depends on them.
+//! `World`, `Chunk`, `Block`, `Material`, `Difficulty`, `ChunkCoord`, `Stack`
+//! and `Biome` are the real types now. Only the pieces the ported `world`
+//! package modules still lack a shared home for stay local, each marked
+//! `// PORT-STUB:` with the exact reason.
 
-use std::collections::HashMap;
-
-use rosebed_core::world::block_pos::BlockPos;
-
-use crate::shim::MobResult;
-
-pub mod block {
-    //! PORT-STUB: minimal stand-in for `src/world/block.zig`, keeping the
-    //! real block ids and the properties the spawner tests depend on.
-
-    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-    #[repr(u8)]
-    pub enum Block {
-        #[default]
-        Air = 0,
-        Stone = 1,
-        Grass = 2,
-        Dirt = 3,
-        FlowingWater = 8,
-        StationaryWater = 9,
-        Sand = 12,
-        Bed = 26,
-        MobSpawner = 52,
-    }
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub enum Material {
-        Air,
-        Rock,
-        Grass,
-        Ground,
-        Sand,
-        Wood,
-        Water,
-    }
-
-    impl Material {
-        pub fn is_liquid(self) -> bool {
-            matches!(self, Material::Water)
-        }
-    }
-
-    impl Block {
-        pub fn material(self) -> Material {
-            match self {
-                Block::Air => Material::Air,
-                Block::Stone | Block::MobSpawner => Material::Rock,
-                Block::Grass => Material::Grass,
-                Block::Dirt => Material::Ground,
-                Block::Sand => Material::Sand,
-                Block::Bed => Material::Wood,
-                Block::FlowingWater | Block::StationaryWater => Material::Water,
-            }
-        }
-
-        pub fn is_liquid(self) -> bool {
-            self.material().is_liquid()
-        }
-
-        /// Mirrors `Block.isOpaqueCube` for the variants the shim keeps.
-        pub fn is_opaque_cube(self) -> bool {
-            !matches!(
-                self,
-                Block::Air | Block::FlowingWater | Block::StationaryWater | Block::Bed | Block::MobSpawner
-            )
-        }
-
-        pub fn has_collision(self) -> bool {
-            !matches!(self, Block::Air | Block::FlowingWater | Block::StationaryWater)
-        }
-    }
-}
+pub use rosebed_block::block::{Block, Material};
+pub use rosebed_chunk::chunk::{Chunk, HEIGHT, WIDTH};
+pub use rosebed_world::stack_shim::Stack;
+pub use rosebed_world::world::{ChunkCoord, Difficulty, World};
+pub use rosebed_worldgen::biome::Biome;
 
 pub mod biome {
-    //! PORT-STUB: only the classification from `src/world/gen/biome.zig`.
+    //! `src/world/gen/biome.zig` is `rosebed_worldgen::biome`.
 
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-    pub enum Biome {
-        Tundra,
-        Savanna,
-        Desert,
-        Swampland,
-        Taiga,
-        Shrubland,
-        Forest,
-        Plains,
-        SeasonalForest,
-        Rainforest,
-    }
+    pub use rosebed_worldgen::biome::*;
 
-    impl Biome {
-        /// `std.enums.values(Biome)` in declaration order.
-        pub const VALUES: [Biome; 10] = [
-            Biome::Tundra,
-            Biome::Savanna,
-            Biome::Desert,
-            Biome::Swampland,
-            Biome::Taiga,
-            Biome::Shrubland,
-            Biome::Forest,
-            Biome::Plains,
-            Biome::SeasonalForest,
-            Biome::Rainforest,
-        ];
-    }
-
-    fn classify_exact(temperature: f32, humidity: f32) -> Biome {
-        let rainfall = humidity * temperature;
-        if temperature < 0.1 {
-            return Biome::Tundra;
-        }
-        if rainfall < 0.2 {
-            if temperature < 0.5 {
-                return Biome::Tundra;
-            }
-            if temperature < 0.95 {
-                return Biome::Savanna;
-            }
-            return Biome::Desert;
-        }
-        if rainfall > 0.5 && temperature < 0.7 {
-            return Biome::Swampland;
-        }
-        if temperature < 0.5 {
-            return Biome::Taiga;
-        }
-        if temperature < 0.97 {
-            if rainfall < 0.35 {
-                return Biome::Shrubland;
-            }
-            return Biome::Forest;
-        }
-        if rainfall < 0.45 {
-            return Biome::Plains;
-        }
-        if rainfall < 0.9 {
-            return Biome::SeasonalForest;
-        }
-        Biome::Rainforest
-    }
-
-    pub fn classify(temperature: f64, humidity: f64) -> Biome {
-        let q_temp: i32 = (temperature * 63.0) as i32;
-        let q_humidity: i32 = (humidity * 63.0) as i32;
-        classify_exact(q_temp as f32 / 63.0, q_humidity as f32 / 63.0)
-    }
+    // PORT-STUB: the real crate has no `std.enums.values` equivalent; this is
+    // the declaration-order list the ported tests iterate.
+    pub const VALUES: [Biome; 10] = [
+        Biome::Tundra,
+        Biome::Savanna,
+        Biome::Desert,
+        Biome::Swampland,
+        Biome::Taiga,
+        Biome::Shrubland,
+        Biome::Forest,
+        Biome::Plains,
+        Biome::SeasonalForest,
+        Biome::Rainforest,
+    ];
 }
 
 pub mod mob_spawner {
-    //! PORT-STUB: re-exports the real `src/world/mob_spawner.zig` port from
-    //! [`crate::world_mob_spawner`]; the `world` shim only needs the type to
-    //! key the spawner map and the constants the ticker reads.
+    //! `src/world/mob_spawner.zig` is `rosebed_world::tile_shims::mob_spawner`.
 
-    pub use crate::world_mob_spawner::{
-        DELAY_FLOOR, DELAY_SPREAD, IDLE_DELAY, INITIAL_DELAY, MAX_MOB_NAME, MobSpawner,
-        SPIN_DENOMINATOR, SPIN_NUMERATOR,
-    };
+    pub use rosebed_world::tile_shims::mob_spawner::MobSpawner;
+
+    // The real port uses the Zig field names (lowercase); the ported game code
+    // here keeps the constant names it was written against.
+    pub const INITIAL_DELAY: i32 = rosebed_world::tile_shims::mob_spawner::initial_delay;
+    pub const IDLE_DELAY: i32 = rosebed_world::tile_shims::mob_spawner::idle_delay;
+    pub const DELAY_FLOOR: i32 = rosebed_world::tile_shims::mob_spawner::delay_floor;
+    pub const DELAY_SPREAD: i32 = rosebed_world::tile_shims::mob_spawner::delay_spread;
+    pub const SPIN_NUMERATOR: f64 = rosebed_world::tile_shims::mob_spawner::spin_numerator;
+    pub const SPIN_DENOMINATOR: f64 = rosebed_world::tile_shims::mob_spawner::spin_denominator;
+    pub const MAX_MOB_NAME: usize = rosebed_world::tile_shims::mob_spawner::max_mob_name;
 }
 
 pub mod tile {
-    //! PORT-STUB: the three helpers `src/world/mob_spawner.zig` uses from
-    //! `src/world/tile.zig`.
+    //! `src/world/tile.zig` is `rosebed_world::tile_shims::tile`.
 
-    use rosebed_core::world::block_pos::BlockPos;
-    use rosebed_core::world::nbt::{self, Compound, Tag};
-
-    use crate::shim::{Gpa, MobResult};
-
-    pub fn header(
-        _gpa: Gpa,
-        compound: &mut Compound,
-        id_key: &[u8],
-        pos: BlockPos,
-    ) -> MobResult<()> {
-        nbt::put_duped(compound, b"id", Tag::String(id_key.to_vec()));
-        nbt::put_duped(compound, b"x", Tag::Int(pos.x));
-        nbt::put_duped(compound, b"y", Tag::Int(pos.y));
-        nbt::put_duped(compound, b"z", Tag::Int(pos.z));
-        Ok(())
-    }
-
-    pub fn is_kind(compound: &Compound, id_key: &[u8]) -> bool {
-        match compound.get(b"id".as_slice()) {
-            Some(Tag::String(value)) => value.as_slice() == id_key,
-            _ => false,
-        }
-    }
-
-    pub fn position(compound: &Compound) -> Option<BlockPos> {
-        Some(BlockPos::new(
-            nbt::int_field(compound, b"x")?,
-            nbt::int_field(compound, b"y")?,
-            nbt::int_field(compound, b"z")?,
-        ))
-    }
+    pub use rosebed_world::tile_shims::tile::{header, is_kind, position};
 }
 
 pub mod light {
-    //! PORT-STUB: minimal stand-in for `src/world/light.zig`.
+    //! Lighting queries over the real `rosebed-world::World`.
 
     use rosebed_core::world::block_pos::BlockPos;
 
     use super::World;
-    use crate::shim::{Gpa, MobResult};
 
-    pub const fn brightness_table(ambient: f32) -> [f32; 16] {
-        let mut table = [0.0f32; 16];
-        let mut level = 0;
-        while level < 16 {
-            let darkness = 1.0 - level as f32 / 15.0;
-            table[level] = (1.0 - darkness) / (darkness * 3.0 + 1.0) * (1.0 - ambient) + ambient;
-            level += 1;
-        }
-        table
-    }
+    pub use rosebed_light::light::{BRIGHTNESS_TABLE, brightness_table};
 
-    pub const BRIGHTNESS_TABLE: [f32; 16] = brightness_table(0.05);
-
+    /// PORT-STUB: `rosebed-light`'s `levelAt`/`brightnessAt` take the concrete
+    /// `rosebed_light::light::world::World` container; that crate cannot name
+    /// `rosebed-world::World` because it (dev-)depends on it. These two are
+    /// pure reads over the stored nibbles, mirrored here against the real
+    /// `World` exactly like `rosebed-light` computes them.
     pub fn level_at(world_map: &World, pos: BlockPos) -> u8 {
         let sky = world_map
             .get_sky_light(pos)
@@ -231,49 +77,30 @@ pub mod light {
     }
 
     pub fn brightness_at(world_map: &World, pos: BlockPos, minimum: u8) -> f32 {
-        BRIGHTNESS_TABLE[level_at(world_map, pos).max(minimum) as usize]
+        world_map.brightness[level_at(world_map, pos).max(minimum) as usize]
     }
 
-    /// PORT-STUB: the real relight propagates light across neighbours; this
-    /// fills each column top-down, which is exact for the flat test worlds.
-    pub fn relight_chunk(
-        _gpa: Gpa,
-        world_map: &mut World,
-        chunk_x: i32,
-        chunk_z: i32,
-    ) -> MobResult<()> {
-        let Some(chunk) = world_map.get_chunk_mut(chunk_x, chunk_z) else {
-            return Ok(());
-        };
-        for x in 0..super::Chunk::WIDTH {
-            for z in 0..super::Chunk::WIDTH {
-                let mut light: u8 = 15;
-                for y in (0..super::Chunk::HEIGHT).rev() {
-                    if chunk.get_block(x, y, z).is_opaque_cube() {
-                        light = 0;
-                    }
-                    chunk.set_sky_light(x, y, z, light);
-                }
-            }
-        }
-        Ok(())
+    /// The real relight lives in `rosebed-world`'s light bridge.
+    pub fn relight_chunk(world_map: &mut World, chunk_x: i32, chunk_z: i32) {
+        rosebed_world::light_bridge::relight_chunk(world_map, chunk_x, chunk_z);
     }
 }
 
 pub mod testing {
-    //! PORT-STUB: `flatWorld` from `src/world/testing.zig`.
+    //! `flatWorld` from `src/world/testing.zig`.
 
-    use super::block::Block;
-    use super::{Chunk, World};
+    use rosebed_chunk::chunk::WIDTH;
+
+    use super::{Block, World};
 
     pub fn flat_world(floor_height: u32) -> World {
-        let mut w = World::init();
+        let mut w = World::new();
         let chunk = w.create_chunk(0, 0);
-        for x in 0..Chunk::WIDTH {
-            for z in 0..Chunk::WIDTH {
+        for x in 0..WIDTH as u32 {
+            for z in 0..WIDTH as u32 {
                 let mut y: u32 = 0;
                 while y < floor_height {
-                    chunk.set_block(x, y as usize, z, Block::Stone);
+                    chunk.set_block(x, y, z, Block::stone);
                     y += 1;
                 }
             }
@@ -283,12 +110,15 @@ pub mod testing {
 }
 
 pub mod block_update {
-    //! PORT-STUB: only `bedRespawnSpot` from `src/world/block_update.zig`.
+    //! Only `bedRespawnSpot` from `src/world/block_update.zig`.
+    //!
+    //! PORT-STUB: `rosebed-world`'s `behavior_shims::block_update` does not
+    //! port `bedRespawnSpot` (its bed helpers live with the Player port, which
+    //! takes a different world API), so the small search stays here.
 
     use rosebed_core::world::block_pos::BlockPos;
 
-    use super::block::Block;
-    use super::World;
+    use super::{Block, World};
 
     const BED_FACING_MASK: u8 = 3;
 
@@ -306,7 +136,7 @@ pub mod block_update {
     }
 
     pub fn bed_respawn_spot(world_map: &World, pos: BlockPos, skip: i32) -> Option<[i32; 3]> {
-        if world_map.get_block(pos) != Block::Bed {
+        if world_map.get_block(pos) != Block::bed {
             return None;
         }
 
@@ -325,8 +155,8 @@ pub mod block_update {
                     if world_map
                         .get_block(BlockPos::new(sx, pos.y - 1, sz))
                         .is_opaque_cube()
-                        && world_map.get_block(BlockPos::new(sx, pos.y, sz)) == Block::Air
-                        && world_map.get_block(BlockPos::new(sx, pos.y + 1, sz)) == Block::Air
+                        && world_map.get_block(BlockPos::new(sx, pos.y, sz)) == Block::air
+                        && world_map.get_block(BlockPos::new(sx, pos.y + 1, sz)) == Block::air
                     {
                         if remaining <= 0 {
                             return Some([sx, pos.y, sz]);
@@ -344,8 +174,10 @@ pub mod block_update {
 }
 
 pub mod pathfinder {
-    //! PORT-STUB: minimal stand-in for `src/world/pathfinder.zig`. The A*
-    //! search is not ported here, so `to_position` always finds no path.
+    //! PORT-STUB: `rosebed-pathfinder` is a standalone port bound to its own
+    //! `World` container (it only depends on `rosebed-core`), so its
+    //! `to_position` cannot take a `rosebed-world::World`. The A* search is not
+    //! duplicated here: `to_position` always finds no path, as before.
 
     use rosebed_core::math::Vec3;
     use rosebed_core::world::block_pos::BlockPos;
@@ -423,360 +255,11 @@ pub mod pathfinder {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
-pub struct ChunkCoord {
-    pub x: i32,
-    pub z: i32,
-}
-
+// PORT-STUB: `world.Dimension` (`src/world/gen/generator.zig`) is not part of
+// `rosebed-world`; the two variants the spawner compares against stay here.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Dimension {
     #[default]
     Overworld,
     Nether,
 }
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Difficulty {
-    Peaceful,
-    Easy,
-    #[default]
-    Normal,
-    Hard,
-}
-
-impl Difficulty {
-    fn rank(self) -> u8 {
-        self as u8
-    }
-
-    pub fn at_least(self, floor: Difficulty) -> bool {
-        self.rank() >= floor.rank()
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Stack {
-    pub id: i16,
-    pub count: i8,
-    pub damage: i16,
-}
-
-#[derive(Clone)]
-pub struct Chunk {
-    pub x: i32,
-    pub z: i32,
-    blocks: Vec<block::Block>,
-    metadata: Vec<u8>,
-    sky_light: Vec<u8>,
-    block_light: Vec<u8>,
-    temperature: Vec<f32>,
-    humidity: Vec<f32>,
-    pub modified: bool,
-}
-
-impl Chunk {
-    pub const WIDTH: usize = 16;
-    pub const HEIGHT: usize = 128;
-
-    pub fn new(x: i32, z: i32) -> Chunk {
-        let climate_cells = Self::WIDTH * Self::WIDTH;
-        Chunk {
-            x,
-            z,
-            blocks: vec![block::Block::Air; Self::WIDTH * Self::HEIGHT * Self::WIDTH],
-            metadata: vec![0; Self::WIDTH * Self::HEIGHT * Self::WIDTH],
-            sky_light: vec![0; Self::WIDTH * Self::HEIGHT * Self::WIDTH],
-            block_light: vec![0; Self::WIDTH * Self::HEIGHT * Self::WIDTH],
-            temperature: vec![0.5; climate_cells],
-            humidity: vec![0.5; climate_cells],
-            modified: false,
-        }
-    }
-
-    fn block_index(x: usize, y: usize, z: usize) -> usize {
-        (x << 11) | (z << 7) | y
-    }
-
-    fn climate_index(x: usize, z: usize) -> usize {
-        (z << 4) | x
-    }
-
-    pub fn get_block(&self, x: usize, y: usize, z: usize) -> block::Block {
-        self.blocks[Self::block_index(x, y, z)]
-    }
-
-    pub fn set_block(&mut self, x: usize, y: usize, z: usize, id: block::Block) {
-        self.blocks[Self::block_index(x, y, z)] = id;
-        self.modified = true;
-    }
-
-    pub fn get_block_metadata(&self, x: usize, y: usize, z: usize) -> u8 {
-        self.metadata[Self::block_index(x, y, z)]
-    }
-
-    pub fn set_block_metadata(&mut self, x: usize, y: usize, z: usize, value: u8) {
-        self.metadata[Self::block_index(x, y, z)] = value;
-        self.modified = true;
-    }
-
-    pub fn get_sky_light(&self, x: usize, y: usize, z: usize) -> u8 {
-        self.sky_light[Self::block_index(x, y, z)]
-    }
-
-    pub fn set_sky_light(&mut self, x: usize, y: usize, z: usize, value: u8) {
-        self.sky_light[Self::block_index(x, y, z)] = value;
-        self.modified = true;
-    }
-
-    pub fn get_block_light(&self, x: usize, y: usize, z: usize) -> u8 {
-        self.block_light[Self::block_index(x, y, z)]
-    }
-
-    pub fn set_block_light(&mut self, x: usize, y: usize, z: usize, value: u8) {
-        self.block_light[Self::block_index(x, y, z)] = value;
-        self.modified = true;
-    }
-
-    pub fn get_temperature(&self, x: usize, z: usize) -> f32 {
-        self.temperature[Self::climate_index(x, z)]
-    }
-
-    pub fn get_humidity(&self, x: usize, z: usize) -> f32 {
-        self.humidity[Self::climate_index(x, z)]
-    }
-
-    pub fn set_climate(&mut self, x: usize, z: usize, temperature: f32, humidity: f32) {
-        let index = Self::climate_index(x, z);
-        self.temperature[index] = temperature;
-        self.humidity[index] = humidity;
-    }
-}
-
-pub struct World {
-    pub chunks: HashMap<ChunkCoord, Chunk>,
-    pub difficulty: Difficulty,
-    pub mob_spawners: HashMap<BlockPos, mob_spawner::MobSpawner>,
-    pub skylight_subtracted: u8,
-}
-
-impl Default for World {
-    fn default() -> World {
-        World::init()
-    }
-}
-
-impl World {
-    pub fn init() -> World {
-        World {
-            chunks: HashMap::new(),
-            difficulty: Difficulty::Normal,
-            mob_spawners: HashMap::new(),
-            skylight_subtracted: 0,
-        }
-    }
-
-    pub fn get_chunk(&self, chunk_x: i32, chunk_z: i32) -> Option<&Chunk> {
-        self.chunks.get(&ChunkCoord { x: chunk_x, z: chunk_z })
-    }
-
-    pub fn get_chunk_mut(&mut self, chunk_x: i32, chunk_z: i32) -> Option<&mut Chunk> {
-        self.chunks.get_mut(&ChunkCoord { x: chunk_x, z: chunk_z })
-    }
-
-    pub fn create_chunk(&mut self, chunk_x: i32, chunk_z: i32) -> &mut Chunk {
-        self.chunks
-            .entry(ChunkCoord { x: chunk_x, z: chunk_z })
-            .or_insert_with(|| Chunk::new(chunk_x, chunk_z))
-    }
-
-    pub fn get_block(&self, pos: BlockPos) -> block::Block {
-        if pos.y < 0 || pos.y >= Chunk::HEIGHT as i32 {
-            return block::Block::Air;
-        }
-        let chunk = match self.get_chunk(
-            pos.x.div_euclid(Chunk::WIDTH as i32),
-            pos.z.div_euclid(Chunk::WIDTH as i32),
-        ) {
-            Some(chunk) => chunk,
-            None => return block::Block::Air,
-        };
-        chunk.get_block(
-            pos.x.rem_euclid(Chunk::WIDTH as i32) as usize,
-            pos.y as usize,
-            pos.z.rem_euclid(Chunk::WIDTH as i32) as usize,
-        )
-    }
-
-    pub fn set_block(&mut self, pos: BlockPos, id: block::Block) {
-        if pos.y < 0 || pos.y >= Chunk::HEIGHT as i32 {
-            return;
-        }
-        let chunk = match self.chunks.get_mut(&ChunkCoord {
-            x: pos.x.div_euclid(Chunk::WIDTH as i32),
-            z: pos.z.div_euclid(Chunk::WIDTH as i32),
-        }) {
-            Some(chunk) => chunk,
-            None => return,
-        };
-        chunk.set_block(
-            pos.x.rem_euclid(Chunk::WIDTH as i32) as usize,
-            pos.y as usize,
-            pos.z.rem_euclid(Chunk::WIDTH as i32) as usize,
-            id,
-        );
-    }
-
-    /// PORT-STUB: the notification machinery of the real `World` (redstone,
-    /// leaf decay, neighbour updates) is not needed here; only the block write.
-    pub fn set_block_with_notify(&mut self, pos: BlockPos, id: block::Block) -> MobResult<()> {
-        self.set_block(pos, id);
-        Ok(())
-    }
-
-    pub fn get_sky_light(&self, pos: BlockPos) -> u8 {
-        if pos.y < 0 {
-            return 0;
-        }
-        if pos.y >= Chunk::HEIGHT as i32 {
-            return 15;
-        }
-        let chunk = match self.get_chunk(
-            pos.x.div_euclid(Chunk::WIDTH as i32),
-            pos.z.div_euclid(Chunk::WIDTH as i32),
-        ) {
-            Some(chunk) => chunk,
-            None => return 0,
-        };
-        chunk.get_sky_light(
-            pos.x.rem_euclid(Chunk::WIDTH as i32) as usize,
-            pos.y as usize,
-            pos.z.rem_euclid(Chunk::WIDTH as i32) as usize,
-        )
-    }
-
-    pub fn set_sky_light(&mut self, pos: BlockPos, value: u8) {
-        if pos.y < 0 || pos.y >= Chunk::HEIGHT as i32 {
-            return;
-        }
-        let Some(chunk) = self.chunks.get_mut(&ChunkCoord {
-            x: pos.x.div_euclid(Chunk::WIDTH as i32),
-            z: pos.z.div_euclid(Chunk::WIDTH as i32),
-        }) else {
-            return;
-        };
-        chunk.set_sky_light(
-            pos.x.rem_euclid(Chunk::WIDTH as i32) as usize,
-            pos.y as usize,
-            pos.z.rem_euclid(Chunk::WIDTH as i32) as usize,
-            value,
-        );
-    }
-
-    pub fn get_block_light(&self, pos: BlockPos) -> u8 {
-        if pos.y < 0 || pos.y >= Chunk::HEIGHT as i32 {
-            return 0;
-        }
-        let chunk = match self.get_chunk(
-            pos.x.div_euclid(Chunk::WIDTH as i32),
-            pos.z.div_euclid(Chunk::WIDTH as i32),
-        ) {
-            Some(chunk) => chunk,
-            None => return 0,
-        };
-        chunk.get_block_light(
-            pos.x.rem_euclid(Chunk::WIDTH as i32) as usize,
-            pos.y as usize,
-            pos.z.rem_euclid(Chunk::WIDTH as i32) as usize,
-        )
-    }
-
-    pub fn set_block_light(&mut self, pos: BlockPos, value: u8) {
-        if pos.y < 0 || pos.y >= Chunk::HEIGHT as i32 {
-            return;
-        }
-        let Some(chunk) = self.chunks.get_mut(&ChunkCoord {
-            x: pos.x.div_euclid(Chunk::WIDTH as i32),
-            z: pos.z.div_euclid(Chunk::WIDTH as i32),
-        }) else {
-            return;
-        };
-        chunk.set_block_light(
-            pos.x.rem_euclid(Chunk::WIDTH as i32) as usize,
-            pos.y as usize,
-            pos.z.rem_euclid(Chunk::WIDTH as i32) as usize,
-            value,
-        );
-    }
-
-    pub fn get_block_metadata(&self, pos: BlockPos) -> u8 {
-        if pos.y < 0 || pos.y >= Chunk::HEIGHT as i32 {
-            return 0;
-        }
-        let chunk = match self.get_chunk(
-            pos.x.div_euclid(Chunk::WIDTH as i32),
-            pos.z.div_euclid(Chunk::WIDTH as i32),
-        ) {
-            Some(chunk) => chunk,
-            None => return 0,
-        };
-        chunk.get_block_metadata(
-            pos.x.rem_euclid(Chunk::WIDTH as i32) as usize,
-            pos.y as usize,
-            pos.z.rem_euclid(Chunk::WIDTH as i32) as usize,
-        )
-    }
-
-    pub fn biome_at(&self, x: i32, z: i32) -> biome::Biome {
-        let chunk = match self.get_chunk(
-            x.div_euclid(Chunk::WIDTH as i32),
-            z.div_euclid(Chunk::WIDTH as i32),
-        ) {
-            Some(chunk) => chunk,
-            None => return biome::Biome::Plains,
-        };
-        let local_x = x.rem_euclid(Chunk::WIDTH as i32) as usize;
-        let local_z = z.rem_euclid(Chunk::WIDTH as i32) as usize;
-        biome::classify(
-            chunk.get_temperature(local_x, local_z) as f64,
-            chunk.get_humidity(local_x, local_z) as f64,
-        )
-    }
-
-    pub fn mob_spawner_at(&mut self, pos: BlockPos) -> Option<&mut mob_spawner::MobSpawner> {
-        self.mob_spawners.get_mut(&pos)
-    }
-
-    pub fn add_mob_spawner(&mut self, pos: BlockPos) -> &mut mob_spawner::MobSpawner {
-        self.mob_spawners.entry(pos).or_default()
-    }
-
-    pub fn forget_orphan_spawners(&mut self) {
-        let orphans: Vec<BlockPos> = self
-            .mob_spawners
-            .keys()
-            .copied()
-            .filter(|pos| {
-                if self.get_chunk(
-                    pos.x.div_euclid(Chunk::WIDTH as i32),
-                    pos.z.div_euclid(Chunk::WIDTH as i32),
-                ).is_none()
-                {
-                    return false;
-                }
-                self.get_block(*pos) != block::Block::MobSpawner
-            })
-            .collect();
-        for pos in orphans {
-            self.mob_spawners.remove(&pos);
-        }
-    }
-
-    /// The positions of every registered spawner, for `tickAll` to iterate.
-    pub fn mob_spawner_positions(&self) -> Vec<BlockPos> {
-        self.mob_spawners.keys().copied().collect()
-    }
-}
-
-pub use biome::Biome;
-pub use block::{Block, Material};

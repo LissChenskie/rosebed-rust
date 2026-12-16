@@ -1,7 +1,10 @@
-//! PORT-STUB: minimal stand-ins for the 14 mob types `src/game/mob.zig`
-//! registers in `src/game/entity/`.
+//! PORT-STUB: adapter for the 14 mob types `src/game/mob.zig` registers in
+//! `src/game/entity/`.
 //!
-//! Each module keeps the surface the three ported files use: the mob's
+//! The workspace's concrete mob crates (`rosebed-animals`, `rosebed-monsters`,
+//! ...) embed their own shim `Animal`/`World` instead of this crate's
+//! consolidated types, so adopting them would fork the entity model. Each
+//! module here keeps the surface the three ported files use: the mob's
 //! `spawn`/`init` constructor, `canSpawnHere`, the state fields the tests read
 //! and a `MOB_TYPE` registry entry. The full AI, drops and NBT round trips are
 //! not ported here.
@@ -15,7 +18,7 @@ use rosebed_core::world::nbt::{Compound, Tag};
 use super::animal::{Animal, Players, Spec};
 use super::entities::MobValue;
 use super::physics;
-use super::world::{light, Chunk, Difficulty, World};
+use super::world::{light, Difficulty, World, WIDTH};
 use crate::mob::{Drops, Type};
 use crate::shim::{Gpa, MobResult};
 
@@ -150,8 +153,8 @@ pub fn slime_can_spawn_here(
         return false;
     }
 
-    let chunk_x = floor_double(animal.base.position.x).div_euclid(Chunk::WIDTH as i32);
-    let chunk_z = floor_double(animal.base.position.z).div_euclid(Chunk::WIDTH as i32);
+    let chunk_x = floor_double(animal.base.position.x).div_euclid(WIDTH as i32);
+    let chunk_z = floor_double(animal.base.position.z).div_euclid(WIDTH as i32);
     let mut chunk_rand = JavaRandom::new(chunk_seed(chunk_x, chunk_z, world_seed, CHUNK_SALT));
     if chunk_rand.next_int_bound(10) != 0 {
         return false;

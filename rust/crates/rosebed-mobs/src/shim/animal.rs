@@ -1,4 +1,11 @@
-//! PORT-STUB: minimal stand-in for `src/game/entity/Animal.zig`.
+//! PORT-STUB: adapter for `src/game/entity/Animal.zig`.
+//!
+//! `rosebed-animal` cannot back this crate's `Animal`: its type is bound to
+//! that crate's own internal `world`, `entity` and `pathfinder` shims
+//! (`canSpawnHere`, `hurt`, `playLivingSound` and `pathMob` all take or return
+//! those types), it is neither `Clone` nor `Debug`, and its `base` is not
+//! `rosebed-entity`'s `Entity`. Adopting it would fork the world/entity types
+//! this crate has consolidated on.
 //!
 //! Keeps the base mob state the three ported files touch, `Players` (ported
 //! exactly, since the spawner distances depend on it) and the base
@@ -156,7 +163,7 @@ impl Animal {
         let y = floor_double(box_.min_y);
         let z = floor_double(self.base.position.z);
 
-        if world_map.get_block(BlockPos::new(x, y - 1, z)) != Block::Grass {
+        if world_map.get_block(BlockPos::new(x, y - 1, z)) != Block::grass {
             return false;
         }
         if world_map
@@ -195,7 +202,7 @@ impl Animal {
 }
 
 pub fn block_path_weight(world_map: &World, pos: BlockPos) -> f32 {
-    if world_map.get_block(pos.offset(0, -1, 0)) == Block::Grass {
+    if world_map.get_block(pos.offset(0, -1, 0)) == Block::grass {
         return 10.0;
     }
     light::brightness_at(world_map, pos, 0) - 0.5

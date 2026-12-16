@@ -1,19 +1,22 @@
-//! PORT-STUB: minimal stand-in for `src/game/physics.zig`.
+//! PORT-STUB: adapter for `src/game/physics.zig`.
 //!
-//! Only the two queries `Animal.canSpawnHere` uses are kept, preserving the
-//! original cell iteration ranges.
+//! `rosebed-game-physics` exposes its queries only for its own
+//! `shim::world::World` container (that crate depends on `rosebed-core`
+//! alone), which is not `rosebed-world::World` and has no conversion to it in
+//! the dependency crates. Only the two queries `Animal.canSpawnHere` uses are
+//! kept, preserving the original cell iteration ranges.
 
 use rosebed_core::math::util::floor_double;
 use rosebed_core::math::Aabb;
 use rosebed_core::world::block_pos::BlockPos;
 
-use super::world::{Chunk, World};
+use super::world::{World, HEIGHT};
 
 pub fn is_box_obstructed(world_map: &World, box_: Aabb) -> bool {
     let min_x = floor_double(box_.min_x);
     let max_x = floor_double(box_.max_x);
-    let min_y = (floor_double(box_.min_y) - 1).clamp(0, Chunk::HEIGHT as i32 - 1);
-    let max_y = floor_double(box_.max_y).clamp(0, Chunk::HEIGHT as i32 - 1);
+    let min_y = (floor_double(box_.min_y) - 1).clamp(0, HEIGHT as i32 - 1);
+    let max_y = floor_double(box_.max_y).clamp(0, HEIGHT as i32 - 1);
     let min_z = floor_double(box_.min_z);
     let max_z = floor_double(box_.max_z);
 

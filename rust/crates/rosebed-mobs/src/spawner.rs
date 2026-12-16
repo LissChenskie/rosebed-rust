@@ -26,7 +26,7 @@ use crate::shim::mobs::{
 use crate::shim::player::Player;
 use crate::shim::world::pathfinder;
 use crate::shim::world::{
-    self, block_update, Chunk, ChunkCoord, Dimension, Difficulty, Material, World,
+    self, block_update, ChunkCoord, Dimension, Difficulty, Material, World, HEIGHT, WIDTH,
 };
 use crate::shim::{Gpa, MobResult};
 
@@ -410,8 +410,8 @@ fn spawn_in_chunk(
             pick_weighted(
                 creature_list(
                     world_map.biome_at(
-                        chunk_x * Chunk::WIDTH as i32,
-                        chunk_z * Chunk::WIDTH as i32,
+                        chunk_x * WIDTH as i32,
+                        chunk_z * WIDTH as i32,
                     ),
                 ),
                 rand,
@@ -424,9 +424,9 @@ fn spawn_in_chunk(
         }
     };
 
-    let origin_x = chunk_x * Chunk::WIDTH as i32 + rand.next_int_bound(Chunk::WIDTH as i32);
-    let origin_y = rand.next_int_bound(Chunk::HEIGHT as i32);
-    let origin_z = chunk_z * Chunk::WIDTH as i32 + rand.next_int_bound(Chunk::WIDTH as i32);
+    let origin_x = chunk_x * WIDTH as i32 + rand.next_int_bound(WIDTH as i32);
+    let origin_y = rand.next_int_bound(HEIGHT as i32);
+    let origin_z = chunk_z * WIDTH as i32 + rand.next_int_bound(WIDTH as i32);
 
     if world_map
         .get_block(BlockPos::new(origin_x, origin_y, origin_z))
@@ -628,20 +628,20 @@ fn grass_plateau(
     to_chunk_x: i32,
     surface_y: u32,
 ) -> MobResult<World> {
-    let mut w = World::init();
+    let mut w = World::new();
 
     let mut chunk_x = from_chunk_x;
     while chunk_x <= to_chunk_x {
         let chunk = w.create_chunk(chunk_x, 0);
-        for x in 0..Chunk::WIDTH {
-            for z in 0..Chunk::WIDTH {
+        for x in 0..WIDTH as u32 {
+            for z in 0..WIDTH as u32 {
                 let mut y: u32 = 0;
                 while y <= surface_y {
-                    chunk.set_block(x, y as usize, z, Block::Stone);
+                    chunk.set_block(x, y, z, Block::stone);
                     y += 1;
                 }
-                chunk.set_block(x, surface_y as usize, z, Block::Grass);
-                chunk.set_sky_light(x, (surface_y + 1) as usize, z, 15);
+                chunk.set_block(x, surface_y, z, Block::grass);
+                chunk.set_sky_light(x, surface_y + 1, z, 15);
             }
         }
         chunk_x += 1;
@@ -656,18 +656,18 @@ fn stone_cavern(
     to_chunk_x: i32,
     cavern_y: u32,
 ) -> MobResult<World> {
-    let mut w = World::init();
+    let mut w = World::new();
 
     let mut chunk_x = from_chunk_x;
     while chunk_x <= to_chunk_x {
         let chunk = w.create_chunk(chunk_x, 0);
-        for x in 0..Chunk::WIDTH {
-            for z in 0..Chunk::WIDTH {
+        for x in 0..WIDTH as u32 {
+            for z in 0..WIDTH as u32 {
                 let mut y: u32 = 0;
                 while y <= cavern_y + 4 {
                     let solid = y < cavern_y || y > cavern_y + 1;
                     if solid {
-                        chunk.set_block(x, y as usize, z, Block::Stone);
+                        chunk.set_block(x, y, z, Block::stone);
                     }
                     y += 1;
                 }
@@ -681,17 +681,17 @@ fn stone_cavern(
 #[cfg(test)]
 fn open_sea(gpa: Gpa, from_chunk_x: i32, to_chunk_x: i32, sea_level: u32) -> MobResult<World> {
     let _ = gpa;
-    let mut w = World::init();
+    let mut w = World::new();
 
     let mut chunk_x = from_chunk_x;
     while chunk_x <= to_chunk_x {
         let chunk = w.create_chunk(chunk_x, 0);
-        for x in 0..Chunk::WIDTH {
-            for z in 0..Chunk::WIDTH {
-                chunk.set_block(x, 0, z, Block::Stone);
+        for x in 0..WIDTH as u32 {
+            for z in 0..WIDTH as u32 {
+                chunk.set_block(x, 0, z, Block::stone);
                 let mut y: u32 = 1;
                 while y <= sea_level {
-                    chunk.set_block(x, y as usize, z, Block::StationaryWater);
+                    chunk.set_block(x, y, z, Block::stationary_water);
                     y += 1;
                 }
             }
@@ -706,8 +706,8 @@ fn stamp_climate(w: &mut World, from_chunk_x: i32, to_chunk_x: i32, temperature:
     let mut chunk_x = from_chunk_x;
     while chunk_x <= to_chunk_x {
         let chunk = w.get_chunk_mut(chunk_x, 0).unwrap();
-        for x in 0..Chunk::WIDTH {
-            for z in 0..Chunk::WIDTH {
+        for x in 0..WIDTH as u32 {
+            for z in 0..WIDTH as u32 {
                 chunk.set_climate(x, z, temperature, humidity);
             }
         }
@@ -766,7 +766,7 @@ fn spawn_until_first_animal(
 fn expect_standing_on_grass(world_map: &World, animal: &Animal) -> MobResult<()> {
     assert!(((SURFACE + 1) as f64 - animal.base.position.y).abs() < 1.0e-9);
     assert_eq!(
-        Block::Grass,
+        Block::grass,
         world_map.get_block(BlockPos::new(
             floor_double(animal.base.position.x),
             SURFACE as i32,
@@ -991,7 +991,9 @@ pub fn perform_sleep_spawning(
                 continue;
             }
 
-            player.wake_up(world_map, true, false)?;
+            player
+                .wake_up(world_map, true, false)
+                .map_err(|()| crate::shim::MobError::new("player could not wake up"))?;
             placed = true;
             spawned_any = true;
             attempt += 1;
@@ -1050,7 +1052,7 @@ mod tests {
         stamp_climate(&mut w, 3, 5, 0.4, 0.9);
         assert_eq!(
             world::Biome::Taiga,
-            w.biome_at(3 * Chunk::WIDTH as i32, 0)
+            w.biome_at(3 * WIDTH as i32, 0)
         );
 
         let mut entities = Entities::default();
@@ -1106,9 +1108,9 @@ mod tests {
 
         for chunk_x in 3..6 {
             let chunk = w.get_chunk_mut(chunk_x, 0).unwrap();
-            for x in 0..Chunk::WIDTH {
-                for z in 0..Chunk::WIDTH {
-                    chunk.set_block(x, SURFACE as usize, z, Block::Stone);
+            for x in 0..WIDTH as u32 {
+                for z in 0..WIDTH as u32 {
+                    chunk.set_block(x, SURFACE, z, Block::stone);
                 }
             }
         }
@@ -1139,9 +1141,9 @@ mod tests {
 
         for chunk_x in 3..6 {
             let chunk = w.get_chunk_mut(chunk_x, 0).unwrap();
-            for x in 0..Chunk::WIDTH {
-                for z in 0..Chunk::WIDTH {
-                    chunk.set_sky_light(x, (SURFACE + 1) as usize, z, 0);
+            for x in 0..WIDTH {
+                for z in 0..WIDTH {
+                    chunk.set_sky_light(x as u32, SURFACE + 1, z as u32, 0);
                 }
             }
         }
@@ -1288,7 +1290,7 @@ mod tests {
         for squid in entities.of::<Squid>(mob::SQUID) {
             let at = squid.animal.base.position;
             assert_eq!(
-                Block::StationaryWater,
+                Block::stationary_water,
                 w.get_block(BlockPos::new(
                     floor_double(at.x),
                     floor_double(at.y),
@@ -1369,7 +1371,7 @@ mod tests {
             let at = slime.animal.base.position;
             assert!(at.y < Slime::SPAWN_CEILING);
             assert_eq!(
-                Block::Stone,
+                Block::stone,
                 w.get_block(BlockPos::new(
                     floor_double(at.x),
                     floor_double(at.y) - 1,
@@ -1424,7 +1426,7 @@ mod tests {
         for zombie in entities.of::<Zombie>(mob::ZOMBIE) {
             let at = zombie.animal.base.position;
             assert_eq!(
-                Block::Stone,
+                Block::stone,
                 w.get_block(BlockPos::new(
                     floor_double(at.x),
                     floor_double(at.y) - 1,
@@ -1501,7 +1503,7 @@ mod tests {
         for pig_zombie in entities.of::<PigZombie>(mob::PIG_ZOMBIE) {
             let at = pig_zombie.animal.base.position;
             assert_eq!(
-                Block::Stone,
+                Block::stone,
                 w.get_block(BlockPos::new(
                     floor_double(at.x),
                     floor_double(at.y) - 1,
@@ -1626,7 +1628,7 @@ mod tests {
 
     #[test]
     fn only_forest_and_taiga_put_a_wolf_on_the_list_at_one_part_in_twenty_one() {
-        for in_biome in world::Biome::VALUES {
+        for in_biome in world::biome::VALUES {
             let mut wolves: i32 = 0;
             for entry in creature_list(in_biome) {
                 if entry.kind == Kind::Wolf {

@@ -55,7 +55,7 @@ pub type CanSpawnHereFn = fn(*const Animal, &World, i64, &mut JavaRandom) -> boo
 pub type AfterTickFn = fn(*mut Animal, Tick<'_>) -> MobResult<()>;
 pub type OnDeathFn = fn(*mut Animal, Tick<'_>) -> MobResult<()>;
 pub type WatchFn = fn(*const Animal, &mut Watched);
-pub type AdoptFn = fn(*mut Animal, Metadata<'_>);
+pub type AdoptFn = fn(*mut Animal, Metadata);
 
 #[derive(Clone, Copy)]
 pub struct Type {
@@ -83,7 +83,7 @@ fn ignore(_: *mut Animal, _: Tick<'_>) -> MobResult<()> {
 
 fn watch_nothing(_: *const Animal, _: &mut Watched) {}
 
-fn adopt_nothing(_: *mut Animal, _: Metadata<'_>) {}
+fn adopt_nothing(_: *mut Animal, _: Metadata) {}
 
 fn placeholder_spawn(_: Gpa, _: Vec3, _: &mut JavaRandom) -> MobResult<*mut Animal> {
     Err(crate::shim::MobError::new("no spawn function registered"))
@@ -146,7 +146,7 @@ pub fn watch(type_id: Id, animal: *const Animal, out: &mut Watched) {
     (get(type_id).watch)(animal, out);
 }
 
-pub fn adopt(type_id: Id, animal: *mut Animal, metadata: Metadata<'_>) {
+pub fn adopt(type_id: Id, animal: *mut Animal, metadata: Metadata) {
     if let Some(flags) = metadata.byte_at(FLAGS_KEY) {
         unsafe {
             (*animal).fire = if flags & (1i8 << BURNING_FLAG) != 0 { 1 } else { 0 };

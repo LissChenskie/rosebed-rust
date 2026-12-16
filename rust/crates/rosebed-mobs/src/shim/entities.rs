@@ -1,8 +1,10 @@
-//! PORT-STUB: minimal stand-in for `src/game/Entities.zig`.
+//! PORT-STUB: adapter for `src/game/Entities.zig`.
 //!
-//! Keeps the mob list (a type id next to an erased `*mut Animal`, exactly like
-//! the Zig original), the particle list and the operations the three ported
-//! files call.
+//! `rosebed-entities` only depends on `rosebed-core` and keeps its own local
+//! `Animal`/mob-registry shims, so its `Entities` cannot hold this crate's
+//! `Animal` values without forking the mob types. This keeps the mob list (a
+//! type id next to an erased `*mut Animal`, exactly like the Zig original), the
+//! particle list and the operations the three ported files call.
 
 use std::marker::PhantomData;
 use std::ops::{Deref, DerefMut};

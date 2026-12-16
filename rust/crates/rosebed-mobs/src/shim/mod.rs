@@ -1,9 +1,9 @@
-//! PORT-STUB stand-ins for the modules `mob.zig`, `mob_spawner.zig` and
-//! `spawner.zig` import that are not ported to Rust yet.
+//! Adapters for the modules `mob.zig`, `mob_spawner.zig` and `spawner.zig`
+//! import.
 //!
-//! Every item here is the smallest local shim covering exactly what the three
-//! ported files use, with signatures extracted from the real Zig sources.
-//! Items that are not exact ports are marked `// PORT-STUB:`.
+//! Modules backed by a real workspace port re-export it directly. Everything
+//! else keeps the smallest local surface with a `// PORT-STUB:` note naming
+//! the real crate and the exact reason it cannot be dropped.
 
 pub mod animal;
 pub mod entities;

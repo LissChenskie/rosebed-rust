@@ -7,4 +7,13 @@ license = "GPL-3.0-only"
 
 [dependencies]
 rosebed-core = { path = "../rosebed-core" }
+rosebed-block = { path = "../rosebed-block" }
+rosebed-chunk = { path = "../rosebed-chunk" }
+rosebed-entity = { path = "../rosebed-entity" }
+rosebed-entity-fx = { path = "../rosebed-entity-fx" }
+rosebed-light = { path = "../rosebed-light" }
+rosebed-net = { path = "../rosebed-net" }
+rosebed-player = { path = "../rosebed-player" }
+rosebed-world = { path = "../rosebed-world" }
+rosebed-worldgen = { path = "../rosebed-worldgen" }
 
