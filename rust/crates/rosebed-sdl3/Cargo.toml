@@ -1,0 +1,28 @@
+﻿[package]
+name = "rosebed-sdl3"
+description = "Safe Rust surface over SDL3 for the rosebed port, mirroring the zig-sdl3 modules used by src/."
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+repository = "https://github.com/LissChenskie/rosebed-rust"
+
+
+[dependencies]
+sdl3-sys = { version = "0.7.4", default-features = false, features = ["debug-impls"] }
+sdl3-mixer-sys = { version = "0.7.1", default-features = false, optional = true }
+
+[features]
+# Test/CI builds link no SDL at all: only pure-Rust types and conversions are
+# compiled. This is the default so `cargo test` never needs an SDL3 install.
+default = ["no-link"]
+no-link = ["sdl3-sys/no-link"]
+# Compile the wrappers that actually call into SDL3. The final binary (or one
+# of its dependencies) must then link SDL3 itself; pick how with one of the
+# features below, or provide the library through your own build setup.
+runtime = []
+link-pkg-config = ["runtime", "sdl3-sys/use-pkg-config"]
+link-vcpkg = ["runtime", "sdl3-sys/use-vcpkg"]
+build-from-source = ["runtime", "sdl3-sys/build-from-source"]
+link-static = ["sdl3-sys/link-static"]
+# SDL3_mixer wrappers (a separate native library; combine with `runtime`).
+mixer = ["dep:sdl3-mixer-sys"]
