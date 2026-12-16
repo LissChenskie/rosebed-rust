@@ -93,7 +93,7 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/render/Atlas.zig` | 10,9 | done |
 | `src/render/button.zig` | 2,9 | done |
 | `src/render/chat.zig` | 11,8 | done |
-| `src/render/chunk_mesher.zig` | 147,5 | not started |
+| `src/render/chunk_mesher.zig` | 147,5 | done |
 | `src/render/ChunkRenderer.zig` | 21 | done |
 | `src/render/Colorizer.zig` | 2,9 | done |
 | `src/render/debug_graph.zig` | 3,6 | done |

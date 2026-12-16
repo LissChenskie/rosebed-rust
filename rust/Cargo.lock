@@ -183,6 +183,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rosebed-chunk-mesher"
+version = "0.1.0"
+dependencies = [
+ "rosebed-core",
+ "rosebed-render-core",
+]
+
+[[package]]
 name = "rosebed-chunk-renderer"
 version = "0.1.0"
 dependencies = [
