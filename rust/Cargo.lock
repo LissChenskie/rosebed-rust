@@ -119,6 +119,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rosebed-audio"
+version = "0.1.0"
+dependencies = [
+ "rosebed-core",
+ "rosebed-runtime",
+]
+
+[[package]]
 name = "rosebed-bed-tnt"
 version = "0.1.0"
 dependencies = [
@@ -147,6 +155,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rosebed-chat-hud"
+version = "0.1.0"
+dependencies = [
+ "rosebed-core",
+]
+
+[[package]]
 name = "rosebed-chunk"
 version = "0.1.0"
 dependencies = [
@@ -163,6 +178,13 @@ dependencies = [
 
 [[package]]
 name = "rosebed-chunk-view"
+version = "0.1.0"
+dependencies = [
+ "rosebed-core",
+]
+
+[[package]]
+name = "rosebed-client-link"
 version = "0.1.0"
 dependencies = [
  "rosebed-core",
@@ -203,6 +225,13 @@ name = "rosebed-decorate"
 version = "0.1.0"
 dependencies = [
  "rosebed-block",
+ "rosebed-core",
+]
+
+[[package]]
+name = "rosebed-entities-misc"
+version = "0.1.0"
+dependencies = [
  "rosebed-core",
 ]
 
@@ -250,6 +279,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "rosebed-gui"
+version = "0.1.0"
+dependencies = [
+ "rosebed-core",
+]
+
+[[package]]
+name = "rosebed-held-item"
+version = "0.1.0"
+dependencies = [
+ "rosebed-core",
+ "rosebed-render-core",
+]
+
+[[package]]
+name = "rosebed-inventory"
+version = "0.1.0"
+dependencies = [
+ "rosebed-block",
+ "rosebed-core",
+ "rosebed-item",
+]
+
+[[package]]
 name = "rosebed-item"
 version = "0.1.0"
 dependencies = [
@@ -265,6 +318,13 @@ dependencies = [
 
 [[package]]
 name = "rosebed-map"
+version = "0.1.0"
+dependencies = [
+ "rosebed-core",
+]
+
+[[package]]
+name = "rosebed-map-render"
 version = "0.1.0"
 dependencies = [
  "rosebed-core",
@@ -311,6 +371,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rosebed-projectiles"
+version = "0.1.0"
+dependencies = [
+ "rosebed-core",
+]
+
+[[package]]
 name = "rosebed-redstone"
 version = "0.1.0"
 dependencies = [
@@ -345,6 +412,13 @@ version = "0.1.0"
 
 [[package]]
 name = "rosebed-save"
+version = "0.1.0"
+dependencies = [
+ "rosebed-core",
+]
+
+[[package]]
+name = "rosebed-screens-menu"
 version = "0.1.0"
 dependencies = [
  "rosebed-core",
@@ -390,7 +464,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "rosebed-textures"
+version = "0.1.0"
+dependencies = [
+ "rosebed-core",
+]
+
+[[package]]
 name = "rosebed-tiles"
+version = "0.1.0"
+dependencies = [
+ "rosebed-core",
+]
+
+[[package]]
+name = "rosebed-vehicles"
 version = "0.1.0"
 dependencies = [
  "rosebed-core",

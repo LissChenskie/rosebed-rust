@@ -13,56 +13,56 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 
 | File | KB | Status |
 |---|---:|---|
-| `src/audio/Manager.zig` | 15,2 | not started |
+| `src/audio/Manager.zig` | 15,2 | done |
 | `src/audio/Pool.zig` | 4 | done |
 | `src/audio/root.zig` | 0,1 | not started |
 | `src/client/app.zig` | 238 | not started |
-| `src/client/Link.zig` | 4,9 | not started |
+| `src/client/Link.zig` | 4,9 | done |
 | `src/client/main.zig` | 0,6 | done |
-| `src/client/WebLink.zig` | 7,4 | not started |
+| `src/client/WebLink.zig` | 7,4 | done |
 | `src/core/process.zig` | 6,4 | done |
 | `src/core/root.zig` | 0,1 | not started |
 | `src/core/Timer.zig` | 3 | done |
 | `src/game/achievements.zig` | 11,4 | done |
 | `src/game/bed.zig` | 1,2 | done |
 | `src/game/commands.zig` | 12,9 | done |
-| `src/game/crafting.zig` | 36,1 | not started |
+| `src/game/crafting.zig` | 36,1 | done |
 | `src/game/Entities.zig` | 204,2 | not started |
 | `src/game/Entity.zig` | 17 | done |
 | `src/game/entity/Animal.zig` | 52,3 | not started |
-| `src/game/entity/Arrow.zig` | 15,5 | not started |
-| `src/game/entity/Boat.zig` | 12 | not started |
+| `src/game/entity/Arrow.zig` | 15,5 | done |
+| `src/game/entity/Boat.zig` | 12 | done |
 | `src/game/entity/Chicken.zig` | 11,5 | not started |
 | `src/game/entity/Cow.zig` | 5,7 | not started |
 | `src/game/entity/Creeper.zig` | 20,8 | not started |
-| `src/game/entity/FallingBlock.zig` | 1,2 | not started |
-| `src/game/entity/Fireball.zig` | 6,8 | not started |
+| `src/game/entity/FallingBlock.zig` | 1,2 | done |
+| `src/game/entity/Fireball.zig` | 6,8 | done |
 | `src/game/entity/FishHook.zig` | 15,1 | not started |
 | `src/game/entity/Ghast.zig` | 12,2 | not started |
 | `src/game/entity/Giant.zig` | 6,9 | not started |
-| `src/game/entity/ItemEntity.zig` | 8,1 | not started |
-| `src/game/entity/Lightning.zig` | 3,5 | not started |
-| `src/game/entity/Minecart.zig` | 27,7 | not started |
+| `src/game/entity/ItemEntity.zig` | 8,1 | done |
+| `src/game/entity/Lightning.zig` | 3,5 | done |
+| `src/game/entity/Minecart.zig` | 27,7 | done |
 | `src/game/entity/Monster.zig` | 10,8 | done |
-| `src/game/entity/Painting.zig` | 11,2 | not started |
+| `src/game/entity/Painting.zig` | 11,2 | done |
 | `src/game/entity/Particle.zig` | 31,9 | not started |
 | `src/game/entity/PickupFx.zig` | 2,3 | not started |
 | `src/game/entity/Pig.zig` | 7,3 | not started |
 | `src/game/entity/PigZombie.zig` | 14,7 | not started |
-| `src/game/entity/PrimedTnt.zig` | 4,6 | not started |
-| `src/game/entity/projectile.zig` | 3,1 | not started |
+| `src/game/entity/PrimedTnt.zig` | 4,6 | done |
+| `src/game/entity/projectile.zig` | 3,1 | done |
 | `src/game/entity/Sheep.zig` | 10,5 | not started |
 | `src/game/entity/Skeleton.zig` | 14,4 | not started |
 | `src/game/entity/Slime.zig` | 24,6 | not started |
 | `src/game/entity/Spider.zig` | 16,1 | not started |
 | `src/game/entity/Squid.zig` | 13,4 | not started |
-| `src/game/entity/Thrown.zig` | 7,1 | not started |
+| `src/game/entity/Thrown.zig` | 7,1 | done |
 | `src/game/entity/Wolf.zig` | 44,5 | not started |
 | `src/game/entity/Zombie.zig` | 13,4 | not started |
 | `src/game/explosion.zig` | 9,8 | not started |
 | `src/game/Freecam.zig` | 2,9 | done |
 | `src/game/interact.zig` | 18,9 | not started |
-| `src/game/Inventory.zig` | 10,7 | not started |
+| `src/game/Inventory.zig` | 10,7 | done |
 | `src/game/Level.zig` | 36,6 | not started |
 | `src/game/mob.zig` | 8,5 | not started |
 | `src/game/mob_spawner.zig` | 10,9 | not started |
@@ -88,11 +88,11 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/net/websocket.zig` | 7 | done |
 | `src/remote/Connection.zig` | 58,5 | done |
 | `src/remote/root.zig` | 0,1 | not started |
-| `src/render/achievement_toast.zig` | 4,5 | not started |
+| `src/render/achievement_toast.zig` | 4,5 | done |
 | `src/render/anaglyph.zig` | 2,2 | done |
 | `src/render/Atlas.zig` | 10,9 | done |
-| `src/render/button.zig` | 2,9 | not started |
-| `src/render/chat.zig` | 11,8 | not started |
+| `src/render/button.zig` | 2,9 | done |
+| `src/render/chat.zig` | 11,8 | done |
 | `src/render/chunk_mesher.zig` | 147,5 | not started |
 | `src/render/ChunkRenderer.zig` | 21 | done |
 | `src/render/Colorizer.zig` | 2,9 | done |
@@ -101,13 +101,13 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/render/entity_render.zig` | 145,8 | not started |
 | `src/render/Font.zig` | 3 | done |
 | `src/render/GpuMesh.zig` | 2,2 | done |
-| `src/render/gui.zig` | 21,3 | not started |
-| `src/render/held_item.zig` | 14,4 | not started |
-| `src/render/hud.zig` | 8,7 | not started |
+| `src/render/gui.zig` | 21,3 | done |
+| `src/render/held_item.zig` | 14,4 | done |
+| `src/render/hud.zig` | 8,7 | done |
 | `src/render/item_lighting.zig` | 2 | done |
 | `src/render/lightning.zig` | 5,8 | done |
-| `src/render/map_render.zig` | 8,4 | not started |
-| `src/render/menu.zig` | 3,8 | not started |
+| `src/render/map_render.zig` | 8,4 | done |
+| `src/render/menu.zig` | 3,8 | done |
 | `src/render/mesh_testing.zig` | 0,9 | done |
 | `src/render/MeshBuilder.zig` | 4 | done |
 | `src/render/mob_model.zig` | 47 | done |
@@ -115,8 +115,8 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/render/portal_overlay.zig` | 0,8 | done |
 | `src/render/pumpkin_blur.zig` | 0,4 | done |
 | `src/render/root.zig` | 2,8 | not started |
-| `src/render/screen.zig` | 1,6 | not started |
-| `src/render/screen/achievements.zig` | 20,4 | not started |
+| `src/render/screen.zig` | 1,6 | done |
+| `src/render/screen/achievements.zig` | 20,4 | done |
 | `src/render/screen/chest.zig` | 7,2 | not started |
 | `src/render/screen/confirm.zig` | 2 | done |
 | `src/render/screen/container.zig` | 10,8 | not started |
@@ -131,25 +131,25 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/render/screen/loading.zig` | 1,6 | done |
 | `src/render/screen/mojang.zig` | 1 | done |
 | `src/render/screen/multiplayer.zig` | 5,8 | not started |
-| `src/render/screen/options.zig` | 6,8 | not started |
+| `src/render/screen/options.zig` | 6,8 | done |
 | `src/render/screen/scroll_list.zig` | 5 | not started |
 | `src/render/screen/select_world.zig` | 10,5 | not started |
 | `src/render/screen/stats.zig` | 21,1 | not started |
 | `src/render/screen/texture_packs.zig` | 8,4 | not started |
 | `src/render/screen/title.zig` | 6 | not started |
-| `src/render/screen/video_settings.zig` | 6,1 | not started |
-| `src/render/screenshot.zig` | 2,8 | not started |
-| `src/render/selection.zig` | 8,3 | not started |
+| `src/render/screen/video_settings.zig` | 6,1 | done |
+| `src/render/screenshot.zig` | 2,8 | done |
+| `src/render/selection.zig` | 8,3 | done |
 | `src/render/Shader.zig` | 3,4 | done |
-| `src/render/sign_render.zig` | 8,7 | not started |
+| `src/render/sign_render.zig` | 8,7 | done |
 | `src/render/sky.zig` | 24,1 | done |
 | `src/render/SkyRenderer.zig` | 7,1 | done |
 | `src/render/terrain_shader.zig` | 0,9 | done |
 | `src/render/text_field.zig` | 3,6 | done |
 | `src/render/text_wrap.zig` | 2,8 | done |
-| `src/render/texture_pack.zig` | 15,9 | not started |
-| `src/render/TextureFx.zig` | 19,6 | not started |
-| `src/render/Textures.zig` | 8,8 | not started |
+| `src/render/texture_pack.zig` | 15,9 | done |
+| `src/render/TextureFx.zig` | 19,6 | done |
+| `src/render/Textures.zig` | 8,8 | done |
 | `src/render/touch.zig` | 13,8 | not started |
 | `src/render/underwater.zig` | 0,7 | done |
 | `src/render/weather.zig` | 7,6 | done |

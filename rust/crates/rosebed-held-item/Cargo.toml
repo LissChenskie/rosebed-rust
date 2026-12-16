@@ -1,0 +1,11 @@
+﻿[package]
+name = "rosebed-held-item"
+description = "Rust port of rosebed's held-item, selection and sign rendering (src/render/held_item.zig, selection.zig, sign_render.zig)."
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+
+[dependencies]
+rosebed-core = { path = "../rosebed-core" }
+rosebed-render-core = { path = "../rosebed-render-core" }
+

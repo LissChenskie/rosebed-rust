@@ -1,0 +1,14 @@
+﻿[package]
+name = "rosebed-audio"
+description = "Rust port of rosebed's audio manager (src/audio/Manager.zig)."
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+repository = "https://github.com/LissChenskie/rosebed-rust"
+
+[dependencies]
+rosebed-core = { path = "../rosebed-core" }
+# Reuses the already-ported `Pool` from `src/audio/Pool.zig`.
+rosebed-runtime = { path = "../rosebed-runtime" }
+
+# Standalone crate: not a member of the repository workspace yet.

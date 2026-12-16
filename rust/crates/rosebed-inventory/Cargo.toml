@@ -1,0 +1,13 @@
+﻿[package]
+name = "rosebed-inventory"
+version = "0.1.0"
+edition = "2024"
+description = "Rust port of rosebed's inventory and crafting (src/game/Inventory.zig, src/game/crafting.zig)."
+license = "GPL-3.0-only"
+repository = "https://github.com/LissChenskie/rosebed-rust"
+
+[dependencies]
+rosebed-core = { path = "../rosebed-core" }
+rosebed-block = { path = "../rosebed-block" }
+rosebed-item = { path = "../rosebed-item" }
+
