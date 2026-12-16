@@ -1,17 +1,20 @@
-//! PORT-STUB: local stand-in for `src/remote/Connection.zig` covering exactly
-//! what `handshake_test.zig` uses.
+//! Client half adapter for `src/remote/Connection.zig`.
 //!
-//! The real client connection is 58 KB of Zig. This stand-in keeps the public
-//! shape (states, fields, report methods) and implements the packet flows the
-//! handshake test drives end to end over the real packet codec. Entity
-//! easing, window mirroring and world application are reduced but working;
-//! anything from a large unported subsystem is marked `PORT-STUB:`.
+//! The real port lives in `rosebed-remote`, but its `shims` module is
+//! `pub(crate)`: `Connection::handle` takes `&mut crate::shims::game::Level`,
+//! a type external crates cannot name or construct. This adapter therefore
+//! keeps the public shape (states, fields, report methods) and implements the
+//! packet flows the handshake test drives end to end over the real packet
+//! codec. Entity easing, window mirroring and world application are reduced
+//! but working; anything from a large unported subsystem is marked
+//! `PORT-STUB:`.
+
+use rosebed_core::math::Vec3;
+use rosebed_net::packet;
 
 use crate::shims::{
     Ptr, Result,
     game::{self, EntityId, Level, NameBuffer, Player},
-    math::Vec3,
-    net::packet,
     session::{self, ChatLine},
     world::{self, BlockPos, Dimension, Id, Stack},
 };
@@ -123,14 +126,14 @@ impl Default for Connection {
 
 fn from_wire_stack(stack: &packet::Stack) -> Stack {
     let id = if (0..=255).contains(&stack.id) {
-        Id::Block(world::Block(stack.id as u8))
+        Id::Block(world::Block::from_id(stack.id as u8))
     } else {
-        Id::Item(world::Item(stack.id.max(0) as u16))
+        Id::Item(world::Item::from_raw(stack.id.max(0) as u16))
     };
     Stack {
         id,
         count: stack.count.max(0) as u8,
-        damage: stack.damage.max(0) as u16,
+        meta: stack.damage.max(0) as u16,
     }
 }
 
@@ -297,7 +300,7 @@ impl Connection {
                     x: world::floor_div(x, world::CHUNK_WIDTH as i32),
                     z: world::floor_div(z, world::CHUNK_WIDTH as i32),
                 };
-                if let Some(chunk) = session::deserialize_chunk(&compressed) {
+                if let Some(chunk) = session::deserialize_chunk(&compressed, coord.x, coord.z) {
                     let target = level.world_map.create_chunk(coord.x, coord.z)?;
                     *target = chunk;
                     self.loaded_chunks += 1;
@@ -313,7 +316,7 @@ impl Connection {
                 metadata,
             } => {
                 let pos = BlockPos::new(x, y as i32, z);
-                level.world_map.set_block(pos, world::Block(block));
+                level.world_map.set_block(pos, world::Block::from_id(block));
                 level.world_map.set_block_metadata(pos, metadata);
                 Ok(())
             }
@@ -334,7 +337,7 @@ impl Connection {
                         y,
                         chunk_z * world::CHUNK_WIDTH as i32 + z,
                     );
-                    level.world_map.set_block(pos, world::Block(types[index]));
+                    level.world_map.set_block(pos, world::Block::from_id(types[index]));
                     level.world_map.set_block_metadata(pos, metadata[index]);
                 }
                 Ok(())
@@ -499,12 +502,12 @@ impl Connection {
                     } else {
                         Some(Stack {
                             id: if (0..256).contains(&item_id) {
-                                Id::Block(world::Block(item_id as u8))
+                                Id::Block(world::Block::from_id(item_id as u8))
                             } else {
-                                Id::Item(world::Item(item_id as u16))
+                                Id::Item(world::Item::from_raw(item_id as u16))
                             },
                             count: 1,
-                            damage: damage.max(0) as u16,
+                            meta: damage.max(0) as u16,
                         })
                     };
                     match slot {
@@ -540,12 +543,12 @@ impl Connection {
                     base,
                     stack: Stack {
                         id: if (0..256).contains(&item_id) {
-                            Id::Block(world::Block(item_id as u8))
+                            Id::Block(world::Block::from_id(item_id as u8))
                         } else {
-                            Id::Item(world::Item(item_id.max(0) as u16))
+                            Id::Item(world::Item::from_raw(item_id.max(0) as u16))
                         },
                         count: count.max(0) as u8,
-                        damage: damage.max(0) as u16,
+                        meta: damage.max(0) as u16,
                     },
                     pickup_delay: 0,
                 });

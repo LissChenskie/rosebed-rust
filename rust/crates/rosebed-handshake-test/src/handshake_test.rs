@@ -2,22 +2,24 @@
 //!
 //! Every Zig test in the original is carried over. The harness (`Pair`,
 //! `Trio`) wires a server `Session` to a client `Connection` over the real
-//! packet codec from `rosebed-net`; the game/world/remote layers come from the
-//! local `shims` module because they are not ported yet.
+//! packet codec from `rosebed-net`; the `shims` module provides the remaining
+//! adapters around the real world/entity types.
 
 #![allow(clippy::module_inception)]
 // This module is a test file: its helpers exist only for the `#[test]`
 // functions, which the test harness strips from non-test builds.
 #![allow(dead_code)]
 
-use crate::shims::{Ptr, Result, game, math, net, remote, session, world};
+use rosebed_core::math::Vec3;
+use rosebed_net::packet;
+
+use crate::shims::{Ptr, Result, game, remote, session, world};
 
 use game::Level;
-use math::Vec3;
-use net::packet;
 use remote::Connection;
 use session::Session;
-use world::BlockPos;
+#[allow(unused_imports)]
+use world::{BlockConsts, BlockPos, ChunkDims, ItemConsts};
 
 /// Zig `@backingInt(enum)` for the shims' newtype enums.
 fn backing_int<T: Into<i32>>(value: T) -> i32 {
@@ -321,7 +323,7 @@ fn a_block_the_client_places_appears_on_both_sides() -> Result<()> {
     holder.inventory.slots[selected] = Some(world::Stack {
         id: world::Id::Block(world::Block::PLANKS),
         count: 2,
-        damage: 0,
+        meta: 0,
     });
 
     pair.connection.report_place(
@@ -969,7 +971,7 @@ fn a_dropped_item_on_the_server_becomes_a_dropped_item_on_the_client() -> Result
         world::Stack {
             id: world::Id::Item(world::Item::DIAMOND),
             count: 3,
-            damage: 0,
+            meta: 0,
         },
     )?;
     pair.track_world(1)?;
@@ -1222,7 +1224,7 @@ fn an_item_a_player_scoops_up_is_taken_off_every_other_screen() -> Result<()> {
         stack: world::Stack {
             id: world::Id::Block(world::Block::STONE),
             count: 1,
-            damage: 0,
+            meta: 0,
         },
         pickup_delay: 0,
     });
@@ -1258,12 +1260,12 @@ fn what_a_player_is_holding_and_wearing_shows_on_the_others_screen() -> Result<(
     trio.b.player.inventory.slots[selected] = Some(world::Stack {
         id: world::Id::Item(world::Item::SWORD_DIAMOND),
         count: 1,
-        damage: 0,
+        meta: 0,
     });
     trio.b.player.inventory.armor[0] = Some(world::Stack {
         id: world::Id::Item(world::Item::HELMET_IRON),
         count: 1,
-        damage: 0,
+        meta: 0,
     });
     trio.b.session.player.as_mut().unwrap().inventory = trio.b.player.inventory.clone();
     trio.settle(2)?;
@@ -1353,17 +1355,17 @@ fn what_the_server_puts_in_a_players_inventory_turns_up_on_their_screen() -> Res
     held.inventory.slots[0] = Some(world::Stack {
         id: world::Id::Item(world::Item::DIAMOND),
         count: 4,
-        damage: 0,
+        meta: 0,
     });
     held.inventory.slots[20] = Some(world::Stack {
         id: world::Id::Block(world::Block::STONE),
         count: 64,
-        damage: 0,
+        meta: 0,
     });
     held.inventory.armor[2] = Some(world::Stack {
         id: world::Id::Item(world::Item::LEGGINGS_GOLD),
         count: 1,
-        damage: 0,
+        meta: 0,
     });
 
     pair.session.sync_window(&mut pair.server_level)?;
@@ -1402,7 +1404,7 @@ fn a_slot_the_client_clicks_is_moved_by_the_server_and_acknowledged() -> Result<
     pair.session.player.as_mut().unwrap().inventory.slots[0] = Some(world::Stack {
         id: world::Id::Block(world::Block::PLANKS),
         count: 8,
-        damage: 0,
+        meta: 0,
     });
     pair.session.send_window_contents(&mut pair.server_level)?;
     let _ = pair.pump_to_client()?;
@@ -1440,7 +1442,7 @@ fn a_click_the_server_disagrees_with_is_answered_with_the_whole_window_back() ->
     pair.session.player.as_mut().unwrap().inventory.slots[0] = Some(world::Stack {
         id: world::Id::Block(world::Block::PLANKS),
         count: 8,
-        damage: 0,
+        meta: 0,
     });
     pair.session.send_window_contents(&mut pair.server_level)?;
     let _ = pair.pump_to_client()?;
@@ -1487,12 +1489,12 @@ fn closing_the_window_spills_what_the_player_was_carrying_back_into_the_world() 
     pair.session.carried = Some(world::Stack {
         id: world::Id::Item(world::Item::DIAMOND),
         count: 2,
-        damage: 0,
+        meta: 0,
     });
     pair.session.crafting[0] = Some(world::Stack {
         id: world::Id::Block(world::Block::PLANKS),
         count: 1,
-        damage: 0,
+        meta: 0,
     });
 
     let before = pair.server_level.entities.items.len();
@@ -1821,7 +1823,7 @@ fn a_chest_the_client_opens_is_filled_in_from_the_servers_copy() -> Result<()> {
         .items[3] = Some(world::Stack {
         id: world::Id::Item(world::Item::DIAMOND),
         count: 5,
-        damage: 0,
+        meta: 0,
     });
 
     pair.connection
@@ -1873,7 +1875,7 @@ fn taking_from_an_open_chest_moves_the_stack_on_the_server() -> Result<()> {
         .items[0] = Some(world::Stack {
         id: world::Id::Block(world::Block::STONE),
         count: 12,
-        damage: 0,
+        meta: 0,
     });
 
     pair.connection
@@ -1938,7 +1940,7 @@ fn a_furnace_window_carries_its_burn_and_cook_progress_across() -> Result<()> {
         fire.input = Some(world::Stack {
             id: world::Id::Block(world::Block::ORE_IRON),
             count: 1,
-            damage: 0,
+            meta: 0,
         });
         fire.cook_time = 77;
         fire.burn_time = 300;
@@ -1993,18 +1995,18 @@ fn a_workbench_window_crafts_on_the_server_and_hands_back_the_result() -> Result
         pair.session.workbench[slot] = Some(world::Stack {
             id: world::Id::Block(world::Block::PLANKS),
             count: 1,
-            damage: 0,
+            meta: 0,
         });
     }
     pair.session.workbench[4] = Some(world::Stack {
         id: world::Id::Item(world::Item::STICK),
         count: 1,
-        damage: 0,
+        meta: 0,
     });
     pair.session.workbench[7] = Some(world::Stack {
         id: world::Id::Item(world::Item::STICK),
         count: 1,
-        damage: 0,
+        meta: 0,
     });
 
     pair.connection.report_window_click(0, false, false, None)?;
@@ -2043,7 +2045,7 @@ fn closing_a_workbench_spills_its_grid_back_into_the_world() -> Result<()> {
     pair.session.workbench[4] = Some(world::Stack {
         id: world::Id::Block(world::Block::PLANKS),
         count: 3,
-        damage: 0,
+        meta: 0,
     });
     let before = pair.server_level.entities.items.len();
 
@@ -2074,7 +2076,7 @@ fn shearing_a_sheep_is_done_by_the_server_when_a_client_asks() -> Result<()> {
     holder.inventory.slots[selected] = Some(world::Stack {
         id: world::Id::Item(world::Item::SHEARS),
         count: 1,
-        damage: 0,
+        meta: 0,
     });
 
     pair.connection.report_use(sheep.base.id, false)?;

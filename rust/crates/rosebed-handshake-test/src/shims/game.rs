@@ -1,11 +1,13 @@
-//! PORT-STUB: local stand-in for `src/game/` covering exactly what
-//! `handshake_test.zig` uses.
+//! Adapter for `src/game/` covering exactly what `handshake_test.zig` uses.
 //!
-//! The game layer is not ported yet. Types, names and the logic the tests
-//! exercise are extracted from the Zig sources; everything that lives inside a
-//! large unported subsystem is a reduced stand-in marked with `PORT-STUB:`.
-//! Species data is flattened onto `Animal` (the Zig original reaches it
-//! through `@fieldParentPtr` from a per-species struct).
+//! `Entity` and `Inventory` come from the real `rosebed-entity` and
+//! `rosebed-inventory` ports. `Player`, `Animal`, `Entities` and `Level` stay
+//! local: the real `rosebed-player`, `rosebed-animal` and `rosebed-level`
+//! ports are written against their own `World`/`PlayerRef` types, while this
+//! test drives one `World` container for both the server and client halves.
+//! Everything kept is marked with a `PORT-STUB:` reason.
+
+use rosebed_core::math::Vec3;
 
 use crate::shims::{
     Ptr, Result,
@@ -16,35 +18,7 @@ use crate::shims::{
 // Entity base
 // ---------------------------------------------------------------------------
 
-pub type EntityId = u32;
-pub const NO_ID: EntityId = 0;
-
-#[derive(Clone, Debug)]
-pub struct Entity {
-    pub id: EntityId,
-    pub position: crate::shims::math::Vec3,
-    pub prev_position: crate::shims::math::Vec3,
-    pub motion: crate::shims::math::Vec3,
-    pub on_ground: bool,
-    pub sneaking: bool,
-    pub width: f64,
-    pub height: f64,
-}
-
-impl Entity {
-    pub fn init(position: crate::shims::math::Vec3, width: f64, height: f64) -> Entity {
-        Entity {
-            id: NO_ID,
-            position,
-            prev_position: position,
-            motion: crate::shims::math::Vec3::ZERO,
-            on_ground: false,
-            sneaking: false,
-            width,
-            height,
-        }
-    }
-}
+pub use rosebed_entity::entity::{Entity, Id as EntityId, NO_ID};
 
 // ---------------------------------------------------------------------------
 // Names
@@ -81,38 +55,17 @@ fn packet_name_limit() -> usize {
 // Inventory
 // ---------------------------------------------------------------------------
 
-pub const HOTBAR_SIZE: usize = 9;
-pub const INVENTORY_SIZE: usize = 36;
-pub const ARMOR_SIZE: usize = 4;
+pub const HOTBAR_SIZE: usize = rosebed_inventory::inventory::hotbar_size as usize;
+pub const INVENTORY_SIZE: usize = rosebed_inventory::inventory::size;
+pub const ARMOR_SIZE: usize = rosebed_inventory::inventory::armor_size;
 
-#[derive(Clone, Debug)]
-pub struct Inventory {
-    pub slots: [Option<Stack>; INVENTORY_SIZE],
-    pub armor: [Option<Stack>; ARMOR_SIZE],
-    pub selected: u8,
-}
-
-impl Default for Inventory {
-    fn default() -> Inventory {
-        Inventory {
-            slots: [None; INVENTORY_SIZE],
-            armor: [None; ARMOR_SIZE],
-            selected: 0,
-        }
-    }
-}
-
-impl Inventory {
-    pub fn selected_stack(&self) -> Option<Stack> {
-        self.slots[self.selected as usize % INVENTORY_SIZE]
-    }
-}
+pub use rosebed_inventory::inventory::Inventory;
 
 // ---------------------------------------------------------------------------
 // Player
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Player {
     pub base: Entity,
     pub name: NameBuffer,
@@ -131,12 +84,23 @@ pub struct Player {
     pub swing_ticks: i32,
 }
 
+impl std::fmt::Debug for Player {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // The real `Inventory` is not `Debug`; print the fields that matter.
+        f.debug_struct("Player")
+            .field("base", &self.base)
+            .field("name", &self.name)
+            .field("health", &self.health)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Player {
     pub const WIDTH: f64 = 0.6;
     pub const HEIGHT: f64 = 1.8;
     pub const EYE_HEIGHT: f64 = 1.62;
 
-    pub fn spawn(position: crate::shims::math::Vec3) -> Ptr<Player> {
+    pub fn spawn(position: Vec3) -> Ptr<Player> {
         Ptr::new(Player {
             base: Entity::init(position, Player::WIDTH, Player::HEIGHT),
             name: NameBuffer::default(),
@@ -193,7 +157,7 @@ impl Player {
         self.health = health;
     }
 
-    pub fn respawn(&mut self, position: crate::shims::math::Vec3) {
+    pub fn respawn(&mut self, position: Vec3) {
         self.base.position = position;
         self.health = self.max_health;
         self.prev_health = self.max_health;
@@ -201,8 +165,8 @@ impl Player {
         self.hurt_resistance = 0;
     }
 
-    pub fn eye_position(&self) -> crate::shims::math::Vec3 {
-        crate::shims::math::Vec3::new(
+    pub fn eye_position(&self) -> Vec3 {
+        Vec3::new(
             self.base.position.x,
             self.base.position.y + Player::EYE_HEIGHT,
             self.base.position.z,
@@ -297,7 +261,7 @@ impl Animal {
         self
     }
 
-    pub fn spawn(type_id: mob::Id, position: crate::shims::math::Vec3) -> Animal {
+    pub fn spawn(type_id: mob::Id, position: Vec3) -> Animal {
         let (width, height, health) = match type_id {
             mob::PIG => (0.9, 0.9, 10),
             mob::SHEEP => (0.9, 1.3, 8),
@@ -361,7 +325,7 @@ impl Animal {
         &mut self,
         world: &mut World,
         damage: i32,
-        _source: Option<crate::shims::math::Vec3>,
+        _source: Option<Vec3>,
     ) -> i32 {
         self.health -= damage;
         self.hurt_time = 10;
@@ -387,7 +351,7 @@ pub struct Boat {
 }
 
 impl Boat {
-    pub fn spawn(position: crate::shims::math::Vec3) -> Boat {
+    pub fn spawn(position: Vec3) -> Boat {
         Boat {
             base: Entity::init(position, 1.375, 0.6),
         }
@@ -408,7 +372,7 @@ pub struct Minecart {
 }
 
 impl Minecart {
-    pub fn spawn(position: crate::shims::math::Vec3, kind: MinecartKind) -> Minecart {
+    pub fn spawn(position: Vec3, kind: MinecartKind) -> Minecart {
         Minecart {
             base: Entity::init(position, 0.98, 0.7),
             kind,
@@ -466,7 +430,7 @@ impl Painting {
     pub fn place(tile: [i32; 3], direction: u8, art: PaintingArt) -> Painting {
         Painting {
             base: Entity::init(
-                crate::shims::math::Vec3::new(
+                Vec3::new(
                     tile[0] as f64 + 0.5,
                     tile[1] as f64 + 0.5,
                     tile[2] as f64 + 0.5,
@@ -493,7 +457,7 @@ impl ItemEntity {
     pub const HEIGHT: f64 = 0.25;
 
     pub fn spawn(
-        position: crate::shims::math::Vec3,
+        position: Vec3,
         stack: Stack,
         _rand: &mut JavaRandom,
     ) -> ItemEntity {
@@ -514,7 +478,7 @@ pub struct Lightning {
 impl Lightning {
     pub const LIFETIME: i32 = 20;
 
-    pub fn strike(id: EntityId, position: crate::shims::math::Vec3) -> Lightning {
+    pub fn strike(id: EntityId, position: Vec3) -> Lightning {
         let mut base = Entity::init(position, 0.0, 0.0);
         base.id = id;
         Lightning { base, age: 0 }
@@ -629,7 +593,7 @@ impl Entities {
     pub fn spawn_mob(
         &mut self,
         type_id: mob::Id,
-        position: crate::shims::math::Vec3,
+        position: Vec3,
         _rand: &mut JavaRandom,
     ) -> Result<Ptr<Animal>> {
         let mut animal = Animal::spawn(type_id, position);
@@ -641,7 +605,7 @@ impl Entities {
 
     pub fn spawn_wolf(
         &mut self,
-        position: crate::shims::math::Vec3,
+        position: Vec3,
         rand: &mut JavaRandom,
     ) -> Result<()> {
         let _ = self.spawn_mob(mob::WOLF, position, rand)?;
@@ -705,15 +669,15 @@ impl Entities {
     /// origin within reach, which is all the handshake test asserts.
     pub fn pick(
         &self,
-        origin: crate::shims::math::Vec3,
+        origin: Vec3,
         look: [f32; 3],
         reach: f64,
         roster: &[Ptr<Player>],
     ) -> Option<Target> {
-        let look = crate::shims::math::Vec3::new(look[0] as f64, look[1] as f64, look[2] as f64);
+        let look = Vec3::new(look[0] as f64, look[1] as f64, look[2] as f64);
         let mut best: Option<(f64, Target)> = None;
         for player in roster {
-            let centre = crate::shims::math::Vec3::new(
+            let centre = Vec3::new(
                 player.base.position.x,
                 player.base.position.y + Player::HEIGHT / 2.0,
                 player.base.position.z,
@@ -735,7 +699,7 @@ impl Entities {
             }
         }
         for animal in &self.mobs {
-            let centre = crate::shims::math::Vec3::new(
+            let centre = Vec3::new(
                 animal.base.position.x,
                 animal.base.position.y + animal.base.height / 2.0,
                 animal.base.position.z,
@@ -819,7 +783,7 @@ impl Level {
 
     pub fn drop_stack_at(&mut self, pos: BlockPos, stack: Stack) -> Result<()> {
         let mut base = Entity::init(
-            crate::shims::math::Vec3::new(
+            Vec3::new(
                 pos.x as f64 + 0.5,
                 pos.y as f64 + 0.5,
                 pos.z as f64 + 0.5,
@@ -837,8 +801,8 @@ impl Level {
     }
 
     /// The spawn point as a world position.
-    pub fn spawn_position(&self) -> crate::shims::math::Vec3 {
-        crate::shims::math::Vec3::new(
+    pub fn spawn_position(&self) -> Vec3 {
+        Vec3::new(
             self.spawn[0] as f64 + 0.5,
             self.spawn[1] as f64,
             self.spawn[2] as f64 + 0.5,
@@ -862,7 +826,7 @@ pub mod stats {
         MinutesPlayed,
     }
 
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub enum Key {
         General(General),
         Mined(Id),

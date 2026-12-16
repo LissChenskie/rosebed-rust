@@ -360,6 +360,8 @@ dependencies = [
  "rosebed-chunk",
  "rosebed-core",
  "rosebed-gl",
+ "rosebed-inventory",
+ "rosebed-item",
  "rosebed-net",
  "rosebed-runtime",
  "rosebed-sdl3",
@@ -559,6 +561,7 @@ name = "rosebed-handshake-test"
 version = "0.1.0"
 dependencies = [
  "rosebed-block",
+ "rosebed-chunk",
  "rosebed-core",
  "rosebed-entity",
  "rosebed-inventory",

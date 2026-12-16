@@ -5,10 +5,14 @@
 //! checks the join handshake, entity tracking, inventories, chat, commands,
 //! weather, sounds and world edits end to end.
 //!
-//! Only `rosebed-core` and `rosebed-net` are ported here so far. Everything
-//! else the original imports (`game`, `remote`, `Session`, `world`) is
-//! provided by the local `shims` module, which mirrors the API surface used by
-//! the tests with signatures taken from the Zig sources. See each shim's
+//! The real workspace crates are used where they provide the type directly:
+//! `rosebed-core` (math, `BlockPos`, `JavaRandom`, `Weather`), `rosebed-net`
+//! (packet codec), `rosebed-block` / `rosebed-item` / `rosebed-inventory` /
+//! `rosebed-chunk` / `rosebed-map` (world element types) and `rosebed-entity`
+//! (the entity base). The `shims` module keeps the adapters that no single
+//! real crate composes into the shape this test drives: the test-level
+//! `World`/`Level` containers, the flat deterministic generator, and the
+//! paired server `Session` / client `Connection` drivers. See each shim's
 //! `PORT-STUB:` markers and the crate report for what is and is not faithful.
 
 pub mod handshake_test;

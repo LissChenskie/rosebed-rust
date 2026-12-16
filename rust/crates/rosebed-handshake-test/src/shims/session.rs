@@ -1,20 +1,23 @@
-//! PORT-STUB: local stand-in for `src/server/Session.zig` covering exactly
-//! what `handshake_test.zig` uses.
+//! Server half adapter for `src/server/Session.zig`.
 //!
-//! The full session state machine is 100 KB of Zig. This stand-in keeps the
-//! public shape (states, fields, peer tracking, chat, windows, travel) and
-//! implements the flows the handshake test drives end to end over the real
-//! packet codec. Anything that in the original lives in a large unported
-//! subsystem is reduced and marked `PORT-STUB:`.
+//! The real port lives in `rosebed-server::session`, but it is wired to
+//! `rosebed_server::shims::game::Level` / `world::World`: `player` is
+//! `Option<Rc<RefCell<Player>>>` and `outbox` is a `packet::Writer`. This
+//! integration test needs one `Level` shared by the server and client halves
+//! and reads its fields directly, so it keeps this local adapter with the same
+//! public shape (states, peer tracking, chat, windows, travel) driving the
+//! flows end to end over the real packet codec. Anything that lives in a
+//! large unported subsystem is reduced and marked `PORT-STUB:`.
 
 use std::collections::{HashMap, HashSet};
+
+use rosebed_core::math::Vec3;
+use rosebed_net::packet;
 
 use crate::shims::{
     Ptr, Result,
     game::{self, EntityId, Level, Player},
-    math::Vec3,
-    net::packet,
-    world::{self, BlockPos, ChunkCoord, Dimension, Id, Stack},
+    world::{self, BlockConsts, BlockPos, ChunkCoord, Dimension, Id, ItemConsts, Stack},
 };
 
 pub use crate::shims::game::NameBuffer;
@@ -185,14 +188,14 @@ fn encode(message: &packet::Packet) -> Result<Vec<u8>> {
 
 fn from_wire_stack(stack: &packet::Stack) -> Stack {
     let id = if (0..=255).contains(&stack.id) {
-        Id::Block(world::Block(stack.id as u8))
+        Id::Block(world::Block::from_id(stack.id as u8))
     } else {
-        Id::Item(world::Item(stack.id.max(0) as u16))
+        Id::Item(world::Item::from_raw(stack.id.max(0) as u16))
     };
     Stack {
         id,
         count: stack.count.max(0) as u8,
-        damage: stack.damage.max(0) as u16,
+        meta: stack.damage.max(0) as u16,
     }
 }
 
@@ -203,7 +206,7 @@ fn to_wire_stack(stack: Option<Stack>) -> Option<packet::Stack> {
             Id::Item(item) => item.raw() as i16,
         },
         count: stack.count as i8,
-        damage: stack.damage as i16,
+        damage: stack.meta as i16,
     })
 }
 
@@ -595,7 +598,7 @@ impl Session {
         if let Id::Block(block) = held.id {
             level
                 .world_map
-                .set_block_metadata(target, held.damage as u8 % 16);
+                .set_block_metadata(target, held.meta as u8 % 16);
             let _ = block;
         }
 
@@ -704,7 +707,7 @@ impl Session {
                         Stack {
                             id: Id::Block(world::Block::WOOL),
                             count: 1,
-                            damage: mob.fleece_color as u16,
+                            meta: mob.fleece_color as u16,
                         },
                         &mut level.world_map.rand,
                     );
@@ -1183,7 +1186,7 @@ impl Session {
                 },
                 None => -1,
             },
-            damage: worn.map(|stack| stack.damage as i16).unwrap_or(0),
+            damage: worn.map(|stack| stack.meta as i16).unwrap_or(0),
         })
     }
 
@@ -1364,7 +1367,7 @@ impl Session {
                         Id::Item(item) => item.raw() as i16,
                     },
                     count: stack.count as i8,
-                    damage: stack.damage as i16,
+                    damage: stack.meta as i16,
                     x,
                     y,
                     z,
@@ -1723,7 +1726,7 @@ fn craft_workbench(grid: &[Option<Stack>; WORKBENCH_GRID]) -> Option<Stack> {
         return Some(Stack {
             id: Id::Item(world::Item::PICKAXE_WOOD),
             count: 1,
-            damage: 0,
+            meta: 0,
         });
     }
     None
@@ -1790,9 +1793,9 @@ fn numeric_id(id: Id) -> i32 {
 
 fn from_numeric_id(value: i32) -> Id {
     if value > 255 {
-        Id::Item(world::Item((value - 256) as u16))
+        Id::Item(world::Item::from_raw((value - 256) as u16))
     } else {
-        Id::Block(world::Block(value as u8))
+        Id::Block(world::Block::from_id(value as u8))
     }
 }
 
@@ -1800,22 +1803,22 @@ fn from_numeric_id(value: i32) -> Id {
 /// (blocks, metadata, sky light, block light).
 pub fn serialize_chunk(chunk: &world::Chunk) -> Vec<u8> {
     let mut out = Vec::with_capacity(chunk.blocks.len() + chunk.metadata.data.len() * 3);
-    out.extend(chunk.blocks.iter().map(|block| block.raw()));
+    out.extend(chunk.blocks.iter().map(|block| block.id()));
     out.extend_from_slice(&chunk.metadata.data);
     out.extend_from_slice(&chunk.sky_light.data);
     out.extend_from_slice(&chunk.block_light.data);
     out
 }
 
-pub fn deserialize_chunk(bytes: &[u8]) -> Option<world::Chunk> {
+pub fn deserialize_chunk(bytes: &[u8], x: i32, z: i32) -> Option<world::Chunk> {
     let size = world::CHUNK_WIDTH * world::CHUNK_WIDTH * world::CHUNK_HEIGHT;
     let nibble = size.div_ceil(2);
     if bytes.len() != size + nibble * 3 {
         return None;
     }
-    let mut chunk = world::Chunk::init();
+    let mut chunk = world::Chunk::init(x, z);
     for (index, raw) in bytes[..size].iter().enumerate() {
-        chunk.blocks[index] = world::Block(*raw);
+        chunk.blocks[index] = world::Block::from_id(*raw);
     }
     chunk
         .metadata

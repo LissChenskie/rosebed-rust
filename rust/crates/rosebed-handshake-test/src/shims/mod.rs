@@ -1,14 +1,14 @@
-//! Local shims for the rosebed modules `handshake_test.zig` imports that are
-//! not ported yet: `game`, `remote`, `Session` and `world`.
+//! Adapters for the rosebed modules `handshake_test.zig` imports that no
+//! single real crate composes into the shape the test drives.
 //!
-//! `math` and `net` are already ported (`rosebed-core`, `rosebed-net`) and are
-//! simply re-exported here so the test reads like the original. Every item
-//! that is a stand-in rather than a faithful port carries a `PORT-STUB:`
-//! marker. Signatures were extracted from the Zig sources.
+//! `world` is built on the real `rosebed-block`, `rosebed-item`,
+//! `rosebed-inventory`, `rosebed-chunk`, `rosebed-map` and `rosebed-core`
+//! types and keeps only the test's `World` container, flat generator, tile
+//! records and callback sinks. `game`, `remote` and `session` are the local
+//! adapters for the client/server pair. Every item that is a stand-in rather
+//! than a faithful port carries a `PORT-STUB:` marker.
 
 pub mod game;
-pub mod math;
-pub mod net;
 pub mod remote;
 pub mod session;
 pub mod world;
@@ -19,7 +19,7 @@ use std::{
     rc::Rc,
 };
 
-use crate::shims::net::packet;
+use rosebed_net::packet;
 
 /// PORT-STUB: Rust stand-in for a Zig `*T`.
 ///
