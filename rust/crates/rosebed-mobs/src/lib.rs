@@ -10,4 +10,6 @@ pub mod mob;
 pub mod mob_spawner;
 pub mod spawner;
 
+pub mod world_mob_spawner;
+
 pub mod shim;

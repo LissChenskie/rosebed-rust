@@ -192,7 +192,7 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/world/leaf_decay.zig` | 7,8 | done |
 | `src/world/light.zig` | 21,6 | done |
 | `src/world/map.zig` | 16,7 | done |
-| `src/world/mob_spawner.zig` | 5 | not started |
+| `src/world/mob_spawner.zig` | 5 | done |
 | `src/world/nbt.zig` | 8,9 | done |
 | `src/world/NibbleArray.zig` | 0,7 | done |
 | `src/world/note.zig` | 6,5 | done |

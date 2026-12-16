@@ -87,7 +87,7 @@ pub fn tick(context: &mut Context<'_>, pos: BlockPos, state: &mut MobSpawner) ->
         return Ok(());
     }
 
-    let Some(type_id) = mob::find(state.mob_name()) else {
+    let Some(type_id) = mob::find(std::str::from_utf8(state.mob_name()).unwrap_or("")) else {
         return Ok(());
     };
 
@@ -238,7 +238,7 @@ mod tests {
 
         w.set_block(BlockPos::new(8, 1, 8), Block::MobSpawner);
         w.add_mob_spawner(BlockPos::new(8, 1, 8))
-            .set_mob_name(mob_name);
+            .set_mob_name(mob_name.as_bytes());
         Ok(w)
     }
 

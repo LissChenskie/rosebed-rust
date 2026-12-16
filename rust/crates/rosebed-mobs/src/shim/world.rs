@@ -154,69 +154,51 @@ pub mod biome {
 }
 
 pub mod mob_spawner {
-    //! PORT-STUB: minimal stand-in for `src/world/mob_spawner.zig`. Only the
-    //! state `mob_spawner.zig` ticks is kept (NBT store/load is not needed).
+    //! PORT-STUB: re-exports the real `src/world/mob_spawner.zig` port from
+    //! [`crate::world_mob_spawner`]; the `world` shim only needs the type to
+    //! key the spawner map and the constants the ticker reads.
 
-    pub const ID_KEY: &str = "MobSpawner";
-    pub const DEFAULT_MOB: &str = "Pig";
-    pub const MAX_MOB_NAME: usize = 32;
-    pub const INITIAL_DELAY: i32 = 20;
-    pub const IDLE_DELAY: i32 = -1;
-    pub const DELAY_FLOOR: i32 = 200;
-    pub const DELAY_SPREAD: i32 = 600;
-    pub const SPIN_NUMERATOR: f64 = 1000.0;
-    pub const SPIN_DENOMINATOR: f64 = 200.0;
+    pub use crate::world_mob_spawner::{
+        DELAY_FLOOR, DELAY_SPREAD, IDLE_DELAY, INITIAL_DELAY, MAX_MOB_NAME, MobSpawner,
+        SPIN_DENOMINATOR, SPIN_NUMERATOR,
+    };
+}
 
-    fn name_buffer(name: &str) -> [u8; MAX_MOB_NAME] {
-        let mut out = [0u8; MAX_MOB_NAME];
-        out[..name.len()].copy_from_slice(name.as_bytes());
-        out
+pub mod tile {
+    //! PORT-STUB: the three helpers `src/world/mob_spawner.zig` uses from
+    //! `src/world/tile.zig`.
+
+    use rosebed_core::world::block_pos::BlockPos;
+    use rosebed_core::world::nbt::{self, Compound, Tag};
+
+    use crate::shim::{Gpa, MobResult};
+
+    pub fn header(
+        _gpa: Gpa,
+        compound: &mut Compound,
+        id_key: &[u8],
+        pos: BlockPos,
+    ) -> MobResult<()> {
+        nbt::put_duped(compound, b"id", Tag::String(id_key.to_vec()));
+        nbt::put_duped(compound, b"x", Tag::Int(pos.x));
+        nbt::put_duped(compound, b"y", Tag::Int(pos.y));
+        nbt::put_duped(compound, b"z", Tag::Int(pos.z));
+        Ok(())
     }
 
-    #[derive(Clone, Debug)]
-    pub struct MobSpawner {
-        pub mob: [u8; MAX_MOB_NAME],
-        pub mob_length: u8,
-        pub delay: i32,
-        pub yaw: f64,
-        pub prev_yaw: f64,
-    }
-
-    impl Default for MobSpawner {
-        fn default() -> MobSpawner {
-            MobSpawner {
-                mob: name_buffer(DEFAULT_MOB),
-                mob_length: DEFAULT_MOB.len() as u8,
-                delay: INITIAL_DELAY,
-                yaw: 0.0,
-                prev_yaw: 0.0,
-            }
+    pub fn is_kind(compound: &Compound, id_key: &[u8]) -> bool {
+        match compound.get(b"id".as_slice()) {
+            Some(Tag::String(value)) => value.as_slice() == id_key,
+            _ => false,
         }
     }
 
-    impl MobSpawner {
-        pub fn mob_name(&self) -> &str {
-            std::str::from_utf8(&self.mob[..self.mob_length as usize]).unwrap_or("")
-        }
-
-        pub fn set_mob_name(&mut self, name: &str) {
-            let kept = name.len().min(MAX_MOB_NAME);
-            self.mob[..kept].copy_from_slice(&name.as_bytes()[..kept]);
-            self.mob_length = kept as u8;
-        }
-
-        pub fn spin(&mut self) {
-            self.prev_yaw = self.yaw;
-            self.yaw += SPIN_NUMERATOR / (self.delay as f64 + SPIN_DENOMINATOR);
-            while self.yaw > 360.0 {
-                self.yaw -= 360.0;
-                self.prev_yaw -= 360.0;
-            }
-        }
-
-        pub fn render_yaw(&self, partial_ticks: f64) -> f64 {
-            self.prev_yaw + (self.yaw - self.prev_yaw) * partial_ticks
-        }
+    pub fn position(compound: &Compound) -> Option<BlockPos> {
+        Some(BlockPos::new(
+            nbt::int_field(compound, b"x")?,
+            nbt::int_field(compound, b"y")?,
+            nbt::int_field(compound, b"z")?,
+        ))
     }
 }
 
