@@ -474,6 +474,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rosebed-screens-misc"
+version = "0.1.0"
+dependencies = [
+ "rosebed-core",
+ "rosebed-render-core",
+]
+
+[[package]]
 name = "rosebed-screens-simple"
 version = "0.1.0"
 dependencies = [

@@ -120,7 +120,7 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/render/screen/chest.zig` | 7,2 | done |
 | `src/render/screen/confirm.zig` | 2 | done |
 | `src/render/screen/container.zig` | 10,8 | done |
-| `src/render/screen/controls.zig` | 4,4 | not started |
+| `src/render/screen/controls.zig` | 4,4 | done |
 | `src/render/screen/crafting.zig` | 3,2 | done |
 | `src/render/screen/create_world.zig` | 7,7 | done |
 | `src/render/screen/death.zig` | 2,1 | done |
@@ -134,9 +134,9 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/render/screen/options.zig` | 6,8 | done |
 | `src/render/screen/scroll_list.zig` | 5 | done |
 | `src/render/screen/select_world.zig` | 10,5 | done |
-| `src/render/screen/stats.zig` | 21,1 | not started |
-| `src/render/screen/texture_packs.zig` | 8,4 | not started |
-| `src/render/screen/title.zig` | 6 | not started |
+| `src/render/screen/stats.zig` | 21,1 | done |
+| `src/render/screen/texture_packs.zig` | 8,4 | done |
+| `src/render/screen/title.zig` | 6 | done |
 | `src/render/screen/video_settings.zig` | 6,1 | done |
 | `src/render/screenshot.zig` | 2,8 | done |
 | `src/render/selection.zig` | 8,3 | done |
