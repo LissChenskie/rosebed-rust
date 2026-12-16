@@ -6,16 +6,17 @@
 //! here. On native targets the Emscripten API does not exist, so stand-ins are
 //! compiled instead (marked `PORT-STUB`).
 //!
-//! The rosebed modules this file imports that are not ported in this crate
-//! come from [`crate::link::shims`].
+//! The rosebed modules this file imports whose real ports cannot be driven
+//! from here come from [`crate::link::shims`]; the packet codec is
+//! `rosebed-net`'s real port and the close code is `rosebed-core`'s.
 
 use std::ffi::{c_char, c_void};
 use std::fmt;
 
-use crate::link::shims::game;
-use crate::link::shims::net::packet::{self, Packet};
-use crate::link::shims::net::websocket;
-use crate::link::shims::remote;
+use rosebed_core::net::websocket;
+use rosebed_net::packet::{self, Packet};
+
+use crate::link::shims::{game, remote};
 
 pub const MAX_URL_LEN: usize = 256;
 
@@ -128,8 +129,10 @@ unsafe extern "C" {
 }
 
 /// PORT-STUB: the Emscripten WebSocket API only exists in the browser build.
-/// These stand-ins keep the module compiling natively: `connect` still fails
-/// with [`WebLinkError::WebSocketUnavailable`], and the page reports itself
+/// `rosebed-core::net::websocket` is the server-side HTTP/frame codec, not the
+/// browser's WebSocket object, so it cannot stand in here. These stand-ins
+/// keep the module compiling natively: `connect` still fails with
+/// [`WebLinkError::WebSocketUnavailable`], and the page reports itself
 /// insecure so `url` builds a `ws://` address.
 #[cfg(not(target_os = "emscripten"))]
 mod native {
@@ -295,9 +298,7 @@ pub fn connect(host: &str, port: u16, username: &str) -> Result<Box<WebLink>> {
 
     let mut link = Box::new(WebLink::default());
     link.username.set(username);
-
-    let name = link.username.text().to_vec();
-    link.connection.begin(&name)?;
+    link.connection.begin(username)?;
 
     let mut attributes = CreateAttributes {
         url: target.as_ptr() as *const c_char,
@@ -405,7 +406,7 @@ impl WebLink {
     /// `WebLink.flush`: move the connection's outbox into the outgoing buffer
     /// and try to send it.
     pub fn flush(&mut self) -> Result<()> {
-        let bytes = self.connection.take_outbox()?;
+        let bytes = self.connection.take_outbox();
 
         if !bytes.is_empty() {
             self.outgoing.extend_from_slice(&bytes);
@@ -416,12 +417,12 @@ impl WebLink {
 
     /// `WebLink.isOpen`: not failed and the connection is not closed.
     pub fn is_open(&self) -> bool {
-        !self.failed && self.connection.state != remote::State::Closed
+        !self.failed && self.connection.state() != remote::State::Closed
     }
 
     /// `WebLink.disconnectReason`: the kick reason, if the server sent one.
     pub fn disconnect_reason(&self) -> Option<&str> {
-        self.connection.disconnect.as_ref().map(|reason| reason.reason.as_str())
+        self.connection.disconnect().map(|reason| reason.reason.as_str())
     }
 }
 
@@ -521,9 +522,10 @@ mod tests {
     #[test]
     fn pump_drains_packets_and_keeps_the_partial_tail() {
         let mut link = WebLink::default();
-        packet::write(&mut link.inbound, &Packet::KeepAlive).unwrap();
-        packet::write(&mut link.inbound, &Packet::KickDisconnect { reason: "bye".into() })
-            .unwrap();
+        let mut writer = packet::Writer::new();
+        packet::write(&mut writer, &Packet::KeepAlive).unwrap();
+        packet::write(&mut writer, &Packet::KickDisconnect { reason: "bye".into() }).unwrap();
+        link.inbound.extend_from_slice(writer.as_bytes());
         // The id of a kick whose body has not arrived yet.
         link.inbound.push(255);
 
@@ -538,7 +540,7 @@ mod tests {
     #[test]
     fn flush_queues_the_connection_outbox() {
         let mut link = WebLink::default();
-        link.connection.begin(b"Tester").unwrap();
+        link.connection.begin("Tester").unwrap();
         link.flush().unwrap();
 
         assert!(!link.outgoing.is_empty());

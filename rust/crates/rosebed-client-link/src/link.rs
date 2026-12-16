@@ -8,18 +8,20 @@
 //! clears to stop both threads.
 //!
 //! Zig's allocator and `std.Io` parameters disappear: Rust values own their
-//! memory, and `std::net`/`std::thread` are the IO layer. Rosebed modules this
-//! file imports that are not ported in this crate live in [`shims`], each
-//! marked `PORT-STUB`.
+//! memory, and `std::net`/`std::thread` are the IO layer. The packet codec is
+//! `rosebed-net`'s real port. Modules whose real ports cannot be driven from
+//! here keep a thin adapter in [`shims`], each marked `PORT-STUB`.
 
-use std::io::{self, BufReader, BufWriter, Write};
+use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use self::shims::{game, net, remote};
+use rosebed_net::packet;
+
+use self::shims::{game, remote};
 
 pub const READ_BUFFER_LEN: usize = 64 * 1024;
 pub const WRITE_BUFFER_LEN: usize = 32 * 1024;
@@ -33,13 +35,13 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// A fixed-size, truncated view of a username, mirroring `Link.NameBuffer`.
 #[derive(Clone)]
 pub struct NameBuffer {
-    pub bytes: [u8; net::packet::MAX_USERNAME as usize],
+    pub bytes: [u8; packet::MAX_USERNAME as usize],
     pub len: usize,
 }
 
 impl Default for NameBuffer {
     fn default() -> NameBuffer {
-        NameBuffer { bytes: [0; net::packet::MAX_USERNAME as usize], len: 0 }
+        NameBuffer { bytes: [0; packet::MAX_USERNAME as usize], len: 0 }
     }
 }
 
@@ -58,7 +60,7 @@ impl NameBuffer {
 /// The mutex-guarded part of a link: the inbox, the outgoing queue and the
 /// `open` flag (all under one mutex in the Zig original).
 struct LinkState {
-    inbox: Vec<net::packet::Packet>,
+    inbox: Vec<packet::Packet>,
     outgoing: Vec<u8>,
     open: bool,
 }
@@ -113,9 +115,7 @@ impl Link {
             writer_thread: None,
         };
         link.username.set(username);
-
-        let name = link.username.text().to_vec();
-        link.connection.begin(&name)?;
+        link.connection.begin(username)?;
 
         let reader_stream = link.stream.try_clone()?;
         let reader_shared = Arc::clone(&link.shared);
@@ -162,7 +162,7 @@ impl Link {
 
     /// `Link.flush`: move the connection's outbox into the writer queue.
     pub fn flush(&mut self) -> Result<()> {
-        let bytes = self.connection.take_outbox()?;
+        let bytes = self.connection.take_outbox();
         if bytes.is_empty() {
             return Ok(());
         }
@@ -176,12 +176,12 @@ impl Link {
     /// closed.
     pub fn is_open(&self) -> bool {
         let open = self.shared.lock().open;
-        open && self.connection.state != remote::State::Closed
+        open && self.connection.state() != remote::State::Closed
     }
 
     /// `Link.disconnectReason`: the kick reason, if the server sent one.
     pub fn disconnect_reason(&self) -> Option<&str> {
-        self.connection.disconnect.as_ref().map(|reason| reason.reason.as_str())
+        self.connection.disconnect().map(|reason| reason.reason.as_str())
     }
 }
 
@@ -205,24 +205,36 @@ fn resolve(host: &str, port: u16) -> io::Result<SocketAddr> {
 
 /// `Link.readLoop`: decode packets off the stream onto the inbox until the
 /// stream ends, a packet is malformed or the link is stopped.
+///
+/// `rosebed-net`'s reader decodes from a byte slice rather than a stream, so
+/// the loop buffers whatever the socket delivers and decodes every complete
+/// packet, keeping a partial tail for the next read.
 fn read_loop(stream: TcpStream, shared: Arc<Shared>) {
     let mut reader = BufReader::with_capacity(READ_BUFFER_LEN, stream);
+    let mut pending: Vec<u8> = Vec::new();
+    let mut chunk = [0u8; 4096];
 
-    while shared.running.load(Ordering::Acquire) {
-        let packet_id = match net::packet::read_id(&mut reader) {
-            Ok(id) => id,
+    'outer: while shared.running.load(Ordering::Acquire) {
+        let read = match reader.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(read) => read,
             Err(_) => break,
         };
-        if !net::packet::direction(packet_id).to_client {
-            break;
+        pending.extend_from_slice(&chunk[..read]);
+
+        let mut cursor = packet::Reader::new(&pending);
+        let mut consumed = 0;
+        loop {
+            match packet::read(&mut cursor, false) {
+                Ok(message) => {
+                    consumed = cursor.position();
+                    shared.lock().inbox.push(message);
+                }
+                Err(packet::ReadError::EndOfStream) => break,
+                Err(_) => break 'outer,
+            }
         }
-
-        let message = match net::packet::read_body(&mut reader, packet_id) {
-            Ok(message) => message,
-            Err(_) => break,
-        };
-
-        shared.lock().inbox.push(message);
+        pending.drain(..consumed);
     }
 
     shared.lock().open = false;
@@ -258,286 +270,52 @@ fn write_loop(stream: TcpStream, shared: Arc<Shared>) {
     shared.lock().open = false;
 }
 
-/// Minimal stand-ins for the rosebed modules `Link.zig` and `WebLink.zig`
-/// import that are not ported in this crate. Every item here is a
-/// `PORT-STUB`; swap them for the real crates as those land.
+/// Thin adapters for the rosebed modules `Link.zig` and `WebLink.zig` import
+/// whose real ports cannot be driven directly from this crate. Every item
+/// here is a `PORT-STUB`.
 pub mod shims {
-    /// PORT-STUB: `net` from `src/net/root.zig`. The full protocol codec is
-    /// the `rosebed-net` port; only the pieces the two client link files call
-    /// are declared here.
-    pub mod net {
-        /// PORT-STUB: `net.websocket` from `src/net/websocket.zig` - only the
-        /// close code `WebLink.zig` sends.
-        pub mod websocket {
-            pub const NORMAL_CLOSURE: u16 = 1000;
-        }
-
-        /// PORT-STUB: `net.packet` from `src/net/packet.zig`. Only the packets
-        /// these two client files actually move are encoded: the opening
-        /// handshake, the keep-alive and a kick. Unknown ids are rejected,
-        /// exactly like `readId` rejects ids the protocol does not define.
-        pub mod packet {
-            use std::io::{Cursor, Read};
-
-            pub const MAX_USERNAME: u16 = 16;
-            pub const MAX_KICK_REASON: u16 = 100;
-
-            #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-            pub struct Direction {
-                pub to_client: bool,
-                pub to_server: bool,
-            }
-
-            /// The packet ids this shim knows.
-            #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-            #[repr(u8)]
-            pub enum Id {
-                KeepAlive = 0,
-                Handshake = 2,
-                KickDisconnect = 255,
-            }
-
-            impl Id {
-                pub fn from_u8(raw: u8) -> Option<Id> {
-                    Some(match raw {
-                        0 => Id::KeepAlive,
-                        2 => Id::Handshake,
-                        255 => Id::KickDisconnect,
-                        _ => return None,
-                    })
-                }
-
-                pub fn as_u8(self) -> u8 {
-                    self as u8
-                }
-            }
-
-            /// Only the three known ids; all three may travel both ways in
-            /// the real table.
-            pub fn direction(id: Id) -> Direction {
-                match id {
-                    Id::KeepAlive | Id::Handshake | Id::KickDisconnect => {
-                        Direction { to_client: true, to_server: true }
-                    }
-                }
-            }
-
-            #[derive(Clone, Debug, PartialEq)]
-            pub enum Packet {
-                KeepAlive,
-                Handshake { username: String },
-                KickDisconnect { reason: String },
-            }
-
-            #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-            pub enum ReadError {
-                UnknownPacketId,
-                WrongDirection,
-                StringTooLong,
-                NegativeLength,
-                InvalidUtf16,
-                EndOfStream,
-            }
-
-            impl std::fmt::Display for ReadError {
-                fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                    let message = match self {
-                        ReadError::UnknownPacketId => "unknown packet id",
-                        ReadError::WrongDirection => "packet sent in the wrong direction",
-                        ReadError::StringTooLong => "string too long",
-                        ReadError::NegativeLength => "negative length",
-                        ReadError::InvalidUtf16 => "invalid UTF-16 text",
-                        ReadError::EndOfStream => "end of stream",
-                    };
-                    f.write_str(message)
-                }
-            }
-
-            impl std::error::Error for ReadError {}
-
-            #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-            pub enum WriteError {
-                StringTooLong,
-            }
-
-            impl std::fmt::Display for WriteError {
-                fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                    match self {
-                        WriteError::StringTooLong => f.write_str("string too long"),
-                    }
-                }
-            }
-
-            impl std::error::Error for WriteError {}
-
-            fn read_u8<R: Read>(r: &mut R) -> Result<u8, ReadError> {
-                let mut byte = [0u8; 1];
-                r.read_exact(&mut byte).map_err(|_| ReadError::EndOfStream)?;
-                Ok(byte[0])
-            }
-
-            fn read_i16<R: Read>(r: &mut R) -> Result<i16, ReadError> {
-                let mut bytes = [0u8; 2];
-                r.read_exact(&mut bytes).map_err(|_| ReadError::EndOfStream)?;
-                Ok(i16::from_be_bytes(bytes))
-            }
-
-            fn read_u16<R: Read>(r: &mut R) -> Result<u16, ReadError> {
-                let mut bytes = [0u8; 2];
-                r.read_exact(&mut bytes).map_err(|_| ReadError::EndOfStream)?;
-                Ok(u16::from_be_bytes(bytes))
-            }
-
-            fn read_string<R: Read>(r: &mut R, limit: u16) -> Result<String, ReadError> {
-                let length = read_i16(r)?;
-                if length < 0 {
-                    return Err(ReadError::NegativeLength);
-                }
-                let length = length as u16;
-                if length > limit {
-                    return Err(ReadError::StringTooLong);
-                }
-
-                let mut units = Vec::with_capacity(length as usize);
-                for _ in 0..length {
-                    units.push(read_u16(r)?);
-                }
-                String::from_utf16(&units).map_err(|_| ReadError::InvalidUtf16)
-            }
-
-            fn write_string(w: &mut Vec<u8>, text: &str, limit: u16) -> Result<(), WriteError> {
-                let length = text.encode_utf16().count();
-                if length > limit as usize {
-                    return Err(WriteError::StringTooLong);
-                }
-
-                w.extend_from_slice(&(length as i16).to_be_bytes());
-                for unit in text.encode_utf16() {
-                    w.extend_from_slice(&unit.to_be_bytes());
-                }
-                Ok(())
-            }
-
-            pub fn read_id<R: Read>(r: &mut R) -> Result<Id, ReadError> {
-                Id::from_u8(read_u8(r)?).ok_or(ReadError::UnknownPacketId)
-            }
-
-            pub fn read_body<R: Read>(r: &mut R, packet_id: Id) -> Result<Packet, ReadError> {
-                match packet_id {
-                    Id::KeepAlive => Ok(Packet::KeepAlive),
-                    Id::Handshake => {
-                        Ok(Packet::Handshake { username: read_string(r, MAX_USERNAME)? })
-                    }
-                    Id::KickDisconnect => {
-                        Ok(Packet::KickDisconnect { reason: read_string(r, MAX_KICK_REASON)? })
-                    }
-                }
-            }
-
-            pub fn read<R: Read>(r: &mut R, from_client: bool) -> Result<Packet, ReadError> {
-                let packet_id = read_id(r)?;
-                let allowed = direction(packet_id);
-                if from_client && !allowed.to_server {
-                    return Err(ReadError::WrongDirection);
-                }
-                if !from_client && !allowed.to_client {
-                    return Err(ReadError::WrongDirection);
-                }
-                read_body(r, packet_id)
-            }
-
-            /// Reads as many whole packets as `bytes` holds into `out`,
-            /// returning how many bytes were consumed; a trailing partial
-            /// packet is left unconsumed.
-            pub fn drain(
-                bytes: &[u8],
-                from_client: bool,
-                out: &mut Vec<Packet>,
-            ) -> Result<usize, ReadError> {
-                let mut reader = Cursor::new(bytes);
-                let mut consumed = 0;
-
-                loop {
-                    match read(&mut reader, from_client) {
-                        Ok(message) => {
-                            out.push(message);
-                            consumed = reader.position() as usize;
-                        }
-                        Err(ReadError::EndOfStream) => return Ok(consumed),
-                        Err(other) => return Err(other),
-                    }
-                }
-            }
-
-            pub fn write(w: &mut Vec<u8>, packet: &Packet) -> Result<(), WriteError> {
-                match packet {
-                    Packet::KeepAlive => w.push(Id::KeepAlive.as_u8()),
-                    Packet::Handshake { username } => {
-                        w.push(Id::Handshake.as_u8());
-                        write_string(w, username, MAX_USERNAME)?;
-                    }
-                    Packet::KickDisconnect { reason } => {
-                        w.push(Id::KickDisconnect.as_u8());
-                        write_string(w, reason, MAX_KICK_REASON)?;
-                    }
-                }
-                Ok(())
-            }
-        }
-    }
-
-    /// PORT-STUB: `remote` from `src/remote/root.zig`. The real port is the
-    /// `rosebed-remote` crate; only the `Connection` members `Link.zig` and
-    /// `WebLink.zig` use are modelled.
+    /// PORT-STUB: `remote` from `src/remote/root.zig`. `rosebed-remote` is the
+    /// real port, but its `Connection::handle` takes `&mut game::Level` from
+    /// its own `shims::game` module, which is `pub(crate)`: outside the crate
+    /// that type can be neither named nor constructed, and the crate
+    /// re-exports neither it nor the module. This adapter therefore drives the
+    /// real connection for everything that does not need a level (`begin`,
+    /// the outbox, `state`, `disconnect`) and keeps only the kick handling the
+    /// link layer observes.
     pub mod remote {
+        use rosebed_net::packet::Packet;
+        use rosebed_remote::connection::Connection as Inner;
+
+        pub use rosebed_remote::connection::{Disconnect, State};
+
         use super::game::Level;
-        use super::net::packet::{self, Packet};
         use crate::link::Result;
 
-        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-        pub enum State {
-            #[default]
-            Greeting,
-            AwaitingLogin,
-            Playing,
-            Closed,
-        }
-
-        #[derive(Clone, Debug, Default)]
-        pub struct Disconnect {
-            pub reason: String,
-            pub owned: bool,
-        }
-
-        /// The greeting/login state machine is not reproduced here: the
-        /// connection queues the opening handshake and records a kick, which
-        /// is all the link layer observes.
         #[derive(Default)]
         pub struct Connection {
-            pub state: State,
-            pub disconnect: Option<Disconnect>,
-            outbox: Vec<u8>,
+            inner: Inner,
         }
 
         impl Connection {
             pub fn deinit(&mut self) {
-                self.outbox.clear();
-                self.disconnect = None;
+                self.inner.deinit();
             }
 
-            pub fn begin(&mut self, username: &[u8]) -> Result<()> {
-                self.state = State::Greeting;
-                let username = String::from_utf8_lossy(username).into_owned();
-                self.send(&Packet::Handshake { username })
-            }
-
-            fn send(&mut self, message: &Packet) -> Result<()> {
-                packet::write(&mut self.outbox, message)?;
+            pub fn begin(&mut self, username: &str) -> Result<()> {
+                self.inner.begin(username)?;
                 Ok(())
             }
 
-            pub fn take_outbox(&mut self) -> Result<Vec<u8>> {
-                Ok(std::mem::take(&mut self.outbox))
+            pub fn take_outbox(&mut self) -> Vec<u8> {
+                self.inner.take_outbox()
+            }
+
+            pub fn state(&self) -> State {
+                self.inner.state
+            }
+
+            pub fn disconnect(&self) -> Option<&Disconnect> {
+                self.inner.disconnect.as_ref()
             }
 
             pub fn handle(
@@ -546,17 +324,25 @@ pub mod shims {
                 _username: &[u8],
                 message: Packet,
             ) -> Result<()> {
+                // `Inner::handle` is unreachable from here (see above); the
+                // link only needs a kick to close the connection, keeping the
+                // first reason like `Inner`'s `fail`.
                 if let Packet::KickDisconnect { reason } = message {
-                    self.disconnect = Some(Disconnect { reason, owned: true });
-                    self.state = State::Closed;
+                    if self.inner.disconnect.is_none() {
+                        self.inner.disconnect = Some(Disconnect { reason, owned: true });
+                    }
+                    self.inner.state = State::Closed;
                 }
                 Ok(())
             }
         }
     }
 
-    /// PORT-STUB: `game` from `src/game/root.zig`. That port does not exist
-    /// yet; the link only needs the `Level` type its `pump` feeds packets into.
+    /// PORT-STUB: `game` from `src/game/root.zig`. The real port
+    /// (`rosebed-level`) is shaped around `Rc<RefCell<Player>>` with its own
+    /// entity and inventory types, and `rosebed-remote`'s `Connection` drives a
+    /// different private `Level` of its own; the link only needs the `Level`
+    /// type its `pump` passes through.
     pub mod game {
         #[derive(Default)]
         pub struct Level;
@@ -567,11 +353,8 @@ pub mod shims {
 mod tests {
     use super::*;
 
-    use std::io::Read as _;
     use std::net::TcpListener;
     use std::time::Instant;
-
-    use self::shims::net::packet::{self as wire, Packet};
 
     #[test]
     fn name_buffer_truncates_to_the_protocol_limit() {
@@ -590,10 +373,11 @@ mod tests {
 
         let server = thread::spawn(move || {
             let (mut socket, _) = listener.accept().unwrap();
-            let mut bytes = Vec::new();
-            wire::write(&mut bytes, &Packet::KeepAlive).unwrap();
-            wire::write(&mut bytes, &Packet::KickDisconnect { reason: "bye".into() }).unwrap();
-            socket.write_all(&bytes).unwrap();
+            let mut writer = packet::Writer::new();
+            packet::write(&mut writer, &packet::Packet::KeepAlive).unwrap();
+            packet::write(&mut writer, &packet::Packet::KickDisconnect { reason: "bye".into() })
+                .unwrap();
+            socket.write_all(writer.as_bytes()).unwrap();
             // Dropping the socket closes it, which ends the reader thread.
         });
 
