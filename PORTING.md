@@ -179,7 +179,7 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/world/gen/dungeons.zig` | 11,3 | not started |
 | `src/world/gen/generator.zig` | 4,2 | not started |
 | `src/world/gen/lakes.zig` | 9,2 | not started |
-| `src/world/gen/NetherGenerator.zig` | 21,3 | not started |
+| `src/world/gen/NetherGenerator.zig` | 21,3 | done |
 | `src/world/gen/PerlinNoise.zig` | 8,7 | not started |
 | `src/world/gen/PerlinOctaves.zig` | 3 | not started |
 | `src/world/gen/SimplexNoise.zig` | 4,9 | not started |
@@ -198,7 +198,7 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/world/note.zig` | 6,5 | not started |
 | `src/world/pathfinder.zig` | 17 | done |
 | `src/world/piston.zig` | 24,9 | not started |
-| `src/world/portal.zig` | 19,6 | not started |
+| `src/world/portal.zig` | 19,6 | done |
 | `src/world/rail.zig` | 13,4 | not started |
 | `src/world/random_tick.zig` | 17,1 | done |
 | `src/world/redstone.zig` | 51,8 | not started |

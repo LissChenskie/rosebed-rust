@@ -188,6 +188,13 @@ name = "rosebed-net"
 version = "0.1.0"
 
 [[package]]
+name = "rosebed-nether"
+version = "0.1.0"
+dependencies = [
+ "rosebed-core",
+]
+
+[[package]]
 name = "rosebed-pathfinder"
 version = "0.1.0"
 dependencies = [
