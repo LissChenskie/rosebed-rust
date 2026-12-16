@@ -8,6 +8,3 @@ repository = "https://github.com/LissChenskie/rosebed-rust"
 
 [dependencies]
 rosebed-core = { path = "../rosebed-core" }
-
-# Standalone crate: do not join the parent workspace.
-[workspace]

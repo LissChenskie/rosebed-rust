@@ -13,8 +13,6 @@
 pub struct Sound(pub &'static str);
 
 pub mod sounds {
-    use crate::assets::Sound;
-
     pub mod step {
         use crate::assets::Sound;
 
