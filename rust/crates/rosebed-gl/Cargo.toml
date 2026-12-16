@@ -1,0 +1,12 @@
+﻿[package]
+name = "rosebed-gl"
+description = "OpenGL layer for the rosebed Rust port: GL types, constants, a unified Gl trait, and a safe runtime-loaded implementation."
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+repository = "https://github.com/LissChenskie/rosebed-rust"
+
+
+[dependencies]
+glow = "0.18"
+libloading = "0.8"
