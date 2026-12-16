@@ -1,0 +1,8 @@
+[package]
+name = "rosebed-map"
+description = "Rust port of rosebed's world map data: color canvas, markers, payloads and NBT."
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+rosebed-core = { path = "../rosebed-core" }

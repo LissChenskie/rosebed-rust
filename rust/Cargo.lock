@@ -170,6 +170,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rosebed-map"
+version = "0.1.0"
+dependencies = [
+ "rosebed-core",
+]
+
+[[package]]
 name = "rosebed-net"
 version = "0.1.0"
 

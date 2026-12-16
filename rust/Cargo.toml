@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/rosebed-block", "crates/rosebed-chunk", "crates/rosebed-core", "crates/rosebed-entity", "crates/rosebed-entity-nbt", "crates/rosebed-fluid", "crates/rosebed-game-physics", "crates/rosebed-item", "crates/rosebed-light", "crates/rosebed-net", "crates/rosebed-pathfinder", "crates/rosebed-render-core", "crates/rosebed-render-gl", "crates/rosebed-runtime", "crates/rosebed-save", "crates/rosebed-settings", "crates/rosebed-worldgen"]
+members = ["crates/rosebed-block", "crates/rosebed-chunk", "crates/rosebed-core", "crates/rosebed-entity", "crates/rosebed-entity-nbt", "crates/rosebed-fluid", "crates/rosebed-game-physics", "crates/rosebed-item", "crates/rosebed-light", "crates/rosebed-map", "crates/rosebed-net", "crates/rosebed-pathfinder", "crates/rosebed-render-core", "crates/rosebed-render-gl", "crates/rosebed-runtime", "crates/rosebed-save", "crates/rosebed-settings", "crates/rosebed-worldgen"]
 
 [workspace.package]
 version = "0.1.0"
