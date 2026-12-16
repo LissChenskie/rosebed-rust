@@ -12,12 +12,16 @@
 //!   very lists it is iterating.
 //! - `[]const *Player` rosters become `&[*mut Player]`.
 //!
-//! `rosebed-core` is the only ported dependency, so the modules `Entities.zig`
-//! imports (`Entity`, every entity kind, `mob`, `Player`, `Inventory`, `World`,
-//! `block`, `item`, `Particle`, `explosion`, `physics`, ...) are stood in for by
-//! the local [`shim`] module at the bottom of this file. Every stand-in is
-//! marked `// PORT-STUB:` with the Zig source it was extracted from.
+//! `rosebed-core` plus the real workspace ports that cover the modules
+//! `Entities.zig` imports: `rosebed-block` (block), `rosebed-item` /
+//! `rosebed-inventory` (item, inventory), `rosebed-world` (World, Chunk),
+//! `rosebed-achievements`, `rosebed-game-physics` (physics, raycast),
+//! `rosebed-projectiles` (projectile helpers) and `rosebed-entity-fx`
+//! (Particle). The remaining pieces are still stood in for by the local
+//! [`shim`] module at the bottom of this file, each marked `// PORT-STUB:`
+//! with the Zig source it was extracted from and why it was kept.
 
+use rosebed_achievements::achievements;
 use rosebed_core::math::util::{abs_max, floor_double};
 use rosebed_core::math::{Aabb, Vec3};
 use rosebed_core::world::block_pos::BlockPos;
@@ -333,7 +337,7 @@ impl Entities {
                     (hook.base.position, hook.base.motion)
                 };
                 for _ in 0..BITE_SPLASHES {
-                    self.particles.push(shim::particle::Particle::spawn_splash(
+                    self.particles.push(shim::particle::spawn_splash(
                         position, motion, rand,
                     ));
                 }
@@ -367,7 +371,7 @@ impl Entities {
             let mut fish = shim::item_entity::ItemEntity::spawn(
                 at,
                 Stack {
-                    id: item::Id::Item(item::Item::FishRaw),
+                    id: item::Id::Item(item::Item::fish_raw),
                     count: 1,
                     meta: 0,
                 },
@@ -867,7 +871,7 @@ impl Entities {
             self.drop_stack_at(
                 fallen.position,
                 Stack {
-                    id: item::Id::Item(item::Item::Painting),
+                    id: item::Id::Item(item::Item::painting),
                     count: 1,
                     meta: 0,
                 },
@@ -913,8 +917,8 @@ const DISPENSE_PUFF_SINK: f64 = -0.03;
 
 pub fn thrown_kind(item: Option<item::Item>) -> Option<shim::thrown::Kind> {
     match item? {
-        item::Item::Egg => Some(shim::thrown::Kind::Egg),
-        item::Item::Snowball => Some(shim::thrown::Kind::Snowball),
+        item::Item::egg => Some(shim::thrown::Kind::Egg),
+        item::Item::snowball => Some(shim::thrown::Kind::Snowball),
         _ => None,
     }
 }
@@ -931,14 +935,14 @@ impl Entities {
 
         let shot_item: Option<item::Item> = match shot.stack.id {
             item::Id::Item(id) => match id {
-                item::Item::Arrow | item::Item::Egg | item::Item::Snowball => Some(id),
+                item::Item::arrow | item::Item::egg | item::Item::snowball => Some(id),
                 _ => None,
             },
             item::Id::Block(_) => None,
         };
         let heading = Vec3::new(dx, DISPENSE_SHOT_LIFT, dz);
 
-        if shot_item == Some(item::Item::Arrow) {
+        if shot_item == Some(item::Item::arrow) {
             let mut arrow = shim::arrow::Arrow::loosed_by(
                 Entity::NO_ID,
                 muzzle,
@@ -997,7 +1001,7 @@ impl Entities {
                 dz * speed + rand.next_gaussian() * 0.01,
             );
             self.particles
-                .push(shim::particle::Particle::spawn_smoke(at, drift, rand));
+                .push(shim::particle::spawn_smoke(at, drift, rand));
         }
     }
 
@@ -1097,7 +1101,7 @@ impl Entities {
 
             if outcome == shim::primed_tnt::Outcome::Burning {
                 let smoke = self.primed[index].smoke_position();
-                self.particles.push(shim::particle::Particle::spawn_smoke(
+                self.particles.push(shim::particle::spawn_smoke(
                     smoke,
                     Vec3::ZERO,
                     rand,
@@ -1152,7 +1156,7 @@ impl Entities {
                     let px = pos.x as f64 + (ix as f64 + 0.5) * step;
                     let py = pos.y as f64 + (iy as f64 + 0.5) * step;
                     let pz = pos.z as f64 + (iz as f64 + 0.5) * step;
-                    let mut shard = shim::particle::Particle::spawn(
+                    let mut shard = shim::particle::spawn(
                         Vec3::new(px, py, pz),
                         Vec3::new(
                             px - pos.x as f64 - 0.5,
@@ -1223,7 +1227,7 @@ impl Entities {
         }
 
         let mut shard =
-            shim::particle::Particle::spawn(Vec3::new(px, py, pz), Vec3::ZERO, tile, rand);
+            shim::particle::spawn(Vec3::new(px, py, pz), Vec3::ZERO, tile, rand);
         shard.tint = tint;
         self.particles
             .push(shard.slowed_by(HIT_SLOWDOWN).scaled_by(HIT_SHRINK));
@@ -1252,9 +1256,9 @@ impl Entities {
         let position = torch_flame_position(pos, metadata);
         let still = Vec3::ZERO;
         self.particles
-            .push(shim::particle::Particle::spawn_smoke(position, still, rand));
+            .push(shim::particle::spawn_smoke(position, still, rand));
         self.particles
-            .push(shim::particle::Particle::spawn_flame(position, still, rand));
+            .push(shim::particle::spawn_flame(position, still, rand));
     }
 }
 
@@ -1268,7 +1272,7 @@ impl Entities {
             let px = pos.x as f64 + rand.next_double() * TORCH_BURNOUT_SPREAD + TORCH_BURNOUT_INSET;
             let py = pos.y as f64 + rand.next_double() * TORCH_BURNOUT_SPREAD + TORCH_BURNOUT_INSET;
             let pz = pos.z as f64 + rand.next_double() * TORCH_BURNOUT_SPREAD + TORCH_BURNOUT_INSET;
-            self.particles.push(shim::particle::Particle::spawn_smoke(
+            self.particles.push(shim::particle::spawn_smoke(
                 Vec3::new(px, py, pz),
                 Vec3::ZERO,
                 rand,
@@ -1286,7 +1290,7 @@ impl Entities {
             let py = pos.y as f64 + rand.next_double();
             let pz = pos.z as f64 + rand.next_double();
             self.particles
-                .push(shim::particle::Particle::spawn_large_smoke(
+                .push(shim::particle::spawn_large_smoke(
                     Vec3::new(px, py, pz),
                     Vec3::ZERO,
                     rand,
@@ -1316,7 +1320,7 @@ impl Entities {
             if world_map.get_block(pos.offset(-1, 0, 0)).is_flammable() {
                 for _ in 0..FIRE_EDGE_PARTICLES {
                     self.particles
-                        .push(shim::particle::Particle::spawn_large_smoke(
+                        .push(shim::particle::spawn_large_smoke(
                             Vec3::new(
                                 fx + rand.next_float() as f64 * FIRE_EDGE_INSET,
                                 fy + rand.next_float() as f64,
@@ -1330,7 +1334,7 @@ impl Entities {
             if world_map.get_block(pos.offset(1, 0, 0)).is_flammable() {
                 for _ in 0..FIRE_EDGE_PARTICLES {
                     self.particles
-                        .push(shim::particle::Particle::spawn_large_smoke(
+                        .push(shim::particle::spawn_large_smoke(
                             Vec3::new(
                                 fx + 1.0 - rand.next_float() as f64 * FIRE_EDGE_INSET,
                                 fy + rand.next_float() as f64,
@@ -1344,7 +1348,7 @@ impl Entities {
             if world_map.get_block(pos.offset(0, 0, -1)).is_flammable() {
                 for _ in 0..FIRE_EDGE_PARTICLES {
                     self.particles
-                        .push(shim::particle::Particle::spawn_large_smoke(
+                        .push(shim::particle::spawn_large_smoke(
                             Vec3::new(
                                 fx + rand.next_float() as f64,
                                 fy + rand.next_float() as f64,
@@ -1358,7 +1362,7 @@ impl Entities {
             if world_map.get_block(pos.offset(0, 0, 1)).is_flammable() {
                 for _ in 0..FIRE_EDGE_PARTICLES {
                     self.particles
-                        .push(shim::particle::Particle::spawn_large_smoke(
+                        .push(shim::particle::spawn_large_smoke(
                             Vec3::new(
                                 fx + rand.next_float() as f64,
                                 fy + rand.next_float() as f64,
@@ -1372,7 +1376,7 @@ impl Entities {
             if world_map.get_block(pos.offset(0, 1, 0)).is_flammable() {
                 for _ in 0..FIRE_EDGE_PARTICLES {
                     self.particles
-                        .push(shim::particle::Particle::spawn_large_smoke(
+                        .push(shim::particle::spawn_large_smoke(
                             Vec3::new(
                                 fx + rand.next_float() as f64,
                                 fy + 1.0 - rand.next_float() as f64 * FIRE_EDGE_INSET,
@@ -1388,7 +1392,7 @@ impl Entities {
 
         for _ in 0..FIRE_STANDING_PARTICLES {
             self.particles
-                .push(shim::particle::Particle::spawn_large_smoke(
+                .push(shim::particle::spawn_large_smoke(
                     Vec3::new(
                         fx + rand.next_float() as f64,
                         fy + rand.next_float() as f64 * 0.5 + 0.5,
@@ -1426,7 +1430,7 @@ impl Entities {
                 dx = rand.next_float() as f64 * PORTAL_EJECTION_SPEED * side;
             }
 
-            self.particles.push(shim::particle::Particle::spawn_portal(
+            self.particles.push(shim::particle::spawn_portal(
                 Vec3::new(px, py, pz),
                 Vec3::new(dx, dy, dz),
                 rand,
@@ -1464,7 +1468,7 @@ impl Entities {
             (level * level * 0.7 - 0.5).max(0.0),
             (level * level * 0.6 - 0.7).max(0.0),
         ];
-        self.particles.push(shim::particle::Particle::spawn_reddust(
+        self.particles.push(shim::particle::spawn_reddust(
             position, color, rand,
         ));
     }
@@ -1502,7 +1506,7 @@ impl Entities {
             ),
             _ => Vec3::new(centre_x, centre_y, centre_z),
         };
-        self.particles.push(shim::particle::Particle::spawn_reddust(
+        self.particles.push(shim::particle::spawn_reddust(
             position,
             [0.0, 0.0, 0.0],
             rand,
@@ -1526,7 +1530,7 @@ impl Entities {
             }
         } else {
             let offset: f64 =
-                block::REPEATER_TORCH_OFFSETS[block::repeater_delay(metadata) as usize] as f64;
+                block::repeater_torch_offsets[block::repeater_delay(metadata) as usize] as f64;
             match block::repeater_facing(metadata) {
                 0 => across = offset,
                 1 => along = -offset,
@@ -1537,7 +1541,7 @@ impl Entities {
         }
 
         let position = Vec3::new(centre_x + along, centre_y, centre_z + across);
-        self.particles.push(shim::particle::Particle::spawn_reddust(
+        self.particles.push(shim::particle::spawn_reddust(
             position,
             [0.0, 0.0, 0.0],
             rand,
@@ -1598,7 +1602,7 @@ impl Entities {
                 continue;
             }
 
-            self.particles.push(shim::particle::Particle::spawn_reddust(
+            self.particles.push(shim::particle::spawn_reddust(
                 Vec3::new(px, py, pz),
                 [0.0, 0.0, 0.0],
                 rand,
@@ -1629,16 +1633,16 @@ impl Entities {
         let position = furnace_mouth_position(pos, metadata, rand);
         let still = Vec3::ZERO;
         self.particles
-            .push(shim::particle::Particle::spawn_smoke(position, still, rand));
+            .push(shim::particle::spawn_smoke(position, still, rand));
         self.particles
-            .push(shim::particle::Particle::spawn_flame(position, still, rand));
+            .push(shim::particle::spawn_flame(position, still, rand));
     }
 
     pub fn tick_particles(&mut self, world_map: &World, rand: &mut JavaRandom) {
         let mut i: usize = 0;
         while i < self.particles.len() {
             self.particles[i].tick(world_map, rand);
-            let particle = self.particles[i];
+            let particle = self.particles[i].clone();
             if particle.is_expired() {
                 self.particles.swap_remove(i);
                 continue;
@@ -1647,7 +1651,7 @@ impl Entities {
             if particle.kind == shim::particle::Kind::Lava {
                 let progress = particle.age as f32 / particle.max_age as f32;
                 if rand.next_float() > progress {
-                    self.particles.push(shim::particle::Particle::spawn_smoke(
+                    self.particles.push(shim::particle::spawn_smoke(
                         particle.base.position,
                         particle.base.motion,
                         rand,
@@ -1680,7 +1684,7 @@ impl Entities {
                 base.motion.y - rand.next_float() as f64 * 0.2,
                 base.motion.z,
             );
-            self.particles.push(shim::particle::Particle::spawn_bubble(
+            self.particles.push(shim::particle::spawn_bubble(
                 Vec3::new(base.position.x + dx, surface, base.position.z + dz),
                 sinking,
                 rand,
@@ -1692,7 +1696,7 @@ impl Entities {
         while spawned < 1.0 + base.width * 20.0 {
             let dx = (rand.next_float() as f64 * 2.0 - 1.0) * base.width;
             let dz = (rand.next_float() as f64 * 2.0 - 1.0) * base.width;
-            self.particles.push(shim::particle::Particle::spawn_splash(
+            self.particles.push(shim::particle::spawn_splash(
                 Vec3::new(base.position.x + dx, surface, base.position.z + dz),
                 base.motion,
                 rand,
@@ -1710,7 +1714,7 @@ impl Entities {
             let dx: f64 = (rand.next_float() - rand.next_float()) as f64;
             let dy: f64 = (rand.next_float() - rand.next_float()) as f64;
             let dz: f64 = (rand.next_float() - rand.next_float()) as f64;
-            self.particles.push(shim::particle::Particle::spawn_bubble(
+            self.particles.push(shim::particle::spawn_bubble(
                 Vec3::new(position.x + dx, position.y + dy, position.z + dz),
                 motion,
                 rand,
@@ -1952,7 +1956,7 @@ impl Entities {
                 && shim::physics::touches_block(
                     world_map,
                     self.minecarts[index].base.bounding_box(),
-                    block::Block::Cactus,
+                    block::Block::cactus,
                 )
             {
                 let _ = self.minecarts[index].hurt(CACTUS_DAMAGE);
@@ -1970,7 +1974,7 @@ impl Entities {
                     cart.base.position.z,
                 );
                 self.particles
-                    .push(shim::particle::Particle::spawn_large_smoke(
+                    .push(shim::particle::spawn_large_smoke(
                         smoke,
                         Vec3::ZERO,
                         rand,
@@ -2117,7 +2121,7 @@ impl Entities {
         self.drop_stack(
             BlockPos::new(x, y, z),
             Stack {
-                id: item::Id::Item(item::Item::Minecart),
+                id: item::Id::Item(item::Item::minecart),
                 count: 1,
                 meta: 0,
             },
@@ -2197,7 +2201,7 @@ impl Entities {
             self.drop_stack(
                 BlockPos::new(x, y, z),
                 Stack {
-                    id: item::Id::Block(block::Block::Planks),
+                    id: item::Id::Block(block::Block::planks),
                     count: 1,
                     meta: 0,
                 },
@@ -2208,7 +2212,7 @@ impl Entities {
             self.drop_stack(
                 BlockPos::new(x, y, z),
                 Stack {
-                    id: item::Id::Item(item::Item::Stick),
+                    id: item::Id::Item(item::Item::stick),
                     count: 1,
                     meta: 0,
                 },
@@ -2241,7 +2245,7 @@ impl Entities {
                 && shim::physics::touches_block(
                     world_map,
                     self.boats[index].base.bounding_box(),
-                    block::Block::Cactus,
+                    block::Block::cactus,
                 )
             {
                 let _ = self.boats[index].hurt(CACTUS_DAMAGE);
@@ -2249,7 +2253,7 @@ impl Entities {
 
             for _ in 0..shim::boat::Boat::wake_count(step.speed) {
                 let wake = self.boats[index].wake_at(rand);
-                self.particles.push(shim::particle::Particle::spawn_splash(
+                self.particles.push(shim::particle::spawn_splash(
                     wake.position,
                     wake.motion,
                     rand,
@@ -2261,10 +2265,10 @@ impl Entities {
             for corner in 0..4 {
                 let cell = self.boats[index].crushed_snow(corner);
                 let pos = BlockPos::new(cell[0], cell[1], cell[2]);
-                if world_map.get_block(pos) != block::Block::SnowLayer {
+                if world_map.get_block(pos) != block::Block::snow_layer {
                     continue;
                 }
-                world_map.set_block_with_notify(pos, block::Block::Air);
+                world_map.set_block_with_notify(pos, block::Block::air);
             }
 
             if self.boats[index].dead {
@@ -2366,7 +2370,7 @@ impl Entities {
 
                 if let Some(trail) = self.arrows[i].fly() {
                     for _ in 0..shim::arrow::Arrow::BUBBLES_PER_TRAIL {
-                        self.particles.push(shim::particle::Particle::spawn_bubble(
+                        self.particles.push(shim::particle::spawn_bubble(
                             trail.position,
                             trail.drift,
                             rand,
@@ -2390,7 +2394,7 @@ impl Entities {
                 }
 
                 let stack = Stack {
-                    id: item::Id::Item(item::Item::Arrow),
+                    id: item::Id::Item(item::Item::arrow),
                     count: 1,
                     meta: 0,
                 };
@@ -2565,14 +2569,14 @@ impl Entities {
 
             if let Some(trail) = ball.fly() {
                 for _ in 0..shim::fireball::Fireball::BUBBLES_PER_TRAIL {
-                    self.particles.push(shim::particle::Particle::spawn_bubble(
+                    self.particles.push(shim::particle::spawn_bubble(
                         trail.position,
                         trail.drift,
                         rand,
                     ));
                 }
             }
-            self.particles.push(shim::particle::Particle::spawn_smoke(
+            self.particles.push(shim::particle::spawn_smoke(
                 ball.smoke_trail_position(),
                 Vec3::ZERO,
                 rand,
@@ -2704,9 +2708,9 @@ impl Entities {
                 }
                 for _ in 0..shim::thrown::Thrown::POOF_PARTICLES {
                     self.particles
-                        .push(shim::particle::Particle::spawn_item_poof(
+                        .push(shim::particle::spawn_item_poof(
                             broken,
-                            item::Item::Snowball,
+                            item::Item::snowball,
                             rand,
                         ));
                 }
@@ -2715,7 +2719,7 @@ impl Entities {
 
             if let Some(trail) = projectile.fly() {
                 for _ in 0..shim::thrown::Thrown::BUBBLES_PER_TRAIL {
-                    self.particles.push(shim::particle::Particle::spawn_bubble(
+                    self.particles.push(shim::particle::spawn_bubble(
                         trail.position,
                         trail.drift,
                         rand,
@@ -2820,7 +2824,7 @@ impl Entities {
     }
 
     pub fn spawn_wolf_splash(&mut self, position: Vec3, motion: Vec3, rand: &mut JavaRandom) {
-        self.particles.push(shim::particle::Particle::spawn_splash(
+        self.particles.push(shim::particle::spawn_splash(
             position, motion, rand,
         ));
     }
@@ -2841,9 +2845,9 @@ impl Entities {
                 animal.base.position.z + offset_z,
             );
             self.particles.push(if pleased {
-                shim::particle::Particle::spawn_heart(at, rand)
+                shim::particle::spawn_heart(at, rand)
             } else {
-                shim::particle::Particle::spawn_smoke(at, drift, rand)
+                shim::particle::spawn_smoke(at, drift, rand)
             });
         }
     }
@@ -2885,11 +2889,11 @@ impl Entities {
                 let collected = self.items[i].stack.id;
                 let leftover = player.inventory.add_stack(self.items[i].stack);
                 if leftover < self.items[i].stack.count {
-                    if collected.eql(item::Id::Block(block::Block::Log)) {
-                        player.earn(shim::achievements::Id::MineWood);
+                    if collected.eql(item::Id::Block(block::Block::log)) {
+                        player.earn(achievements::Id::MineWood);
                     }
-                    if collected.eql(item::Id::Item(item::Item::Leather)) {
-                        player.earn(shim::achievements::Id::KillCow);
+                    if collected.eql(item::Id::Item(item::Item::leather)) {
+                        player.earn(achievements::Id::KillCow);
                     }
                     world_map.play_sound_effect(
                         self.items[i].base.position,
@@ -3066,7 +3070,7 @@ impl Entities {
 }
 
 fn chunk_of(coordinate: f64) -> i32 {
-    floor_double(coordinate).div_euclid(shim::world::Chunk::WIDTH)
+    floor_double(coordinate).div_euclid(shim::world::CHUNK_WIDTH)
 }
 
 impl Entities {
@@ -3289,7 +3293,7 @@ impl Entities {
             if shim::physics::touches_block(
                 world_map,
                 entry.animal().base.bounding_box(),
-                block::Block::Cactus,
+                block::Block::cactus,
             ) {
                 let _ = kind.hurt(entry.animal, world_map, CACTUS_DAMAGE, None, rand);
             }
@@ -3333,7 +3337,7 @@ impl Entities {
                 if kind.monster && entry.animal().health <= 0 {
                     if let Some(slayer) = entry.animal().killer {
                         if let Some(slain_by) = player_by_id(roster, slayer.player) {
-                            slain_by.earn(shim::achievements::Id::KillEnemy);
+                            slain_by.earn(achievements::Id::KillEnemy);
                         }
                     }
                 }
@@ -3373,7 +3377,7 @@ impl Entities {
             let dz =
                 rosebed_core::math::util::cos(angle) as f64 * size as f64 * 0.5 * spread as f64;
 
-            self.particles.push(shim::particle::Particle::spawn_slime(
+            self.particles.push(shim::particle::spawn_slime(
                 Vec3::new(
                     slime.animal.base.position.x + dx,
                     floor,
@@ -3385,9 +3389,26 @@ impl Entities {
     }
 }
 
+/// PORT-STUB: `Moving.shoveAlong` from `src/world/piston.zig`; the real
+/// `rosebed-world` `Moving` keeps the state but not this helper.
+trait MovingShove {
+    fn shove_along(&self, amount: f32) -> Vec3;
+}
+
+impl MovingShove for shim::world::piston::Moving {
+    fn shove_along(&self, amount: f32) -> Vec3 {
+        let delta = self.facing.step();
+        Vec3::new(
+            amount as f64 * delta[0] as f64,
+            amount as f64 * delta[1] as f64,
+            amount as f64 * delta[2] as f64,
+        )
+    }
+}
+
 fn shove_box(shove: &shim::world::PistonShove) -> Option<Aabb> {
     let stored = shove.state.stored;
-    if stored == block::Block::Air || stored == block::Block::PistonMoving {
+    if stored == block::Block::air || stored == block::Block::piston_moving {
         return None;
     }
     if !stored.has_collision() {
@@ -3461,323 +3482,103 @@ fn shove_entity(base: &mut Entity, world_map: &World, push: Vec3) {
     base.motion = kept;
 }
 
+/// PORT-STUB: the `slowed_by`/`scaled_by` helpers of the old local particle
+/// stand-in. The real `rosebed-entity-fx` particle keeps the same fields but
+/// does not expose these two combinators.
+#[allow(dead_code)]
+trait ParticleShrink {
+    fn slowed_by(self, factor: f32) -> Self;
+    fn scaled_by(self, factor: f32) -> Self;
+}
+
+impl ParticleShrink for shim::particle::Particle {
+    fn slowed_by(mut self, factor: f32) -> Self {
+        self.base.motion.x *= factor as f64;
+        self.base.motion.y = (self.base.motion.y - 0.1) * factor as f64 + 0.1;
+        self.base.motion.z *= factor as f64;
+        self
+    }
+
+    fn scaled_by(mut self, factor: f32) -> Self {
+        self.base.width = shim::particle::SIZE * factor as f64;
+        self.base.height = shim::particle::SIZE * factor as f64;
+        self.scale *= factor;
+        self
+    }
+}
+
 // =========================================================================
 // PORT-STUB shims
 // =========================================================================
 
 pub mod shim {
-    //! PORT-STUB: local stand-ins for every rosebed module `Entities.zig`
-    //! imports that has not been ported to Rust yet. Each submodule names the
-    //! Zig source it was extracted from and models only the surface
-    //! `Entities.zig` (plus the ported tests) touches.
+    //! Local stand-ins for the rosebed modules `Entities.zig` imports that
+    //! could not be swapped for a real workspace port. Each submodule names
+    //! the Zig source it was extracted from, and the ones that are still
+    //! stubs are marked `// PORT-STUB:` with the reason.
 
     // Shims keep the original's full signature even where a parameter is not
     // used by the stand-in body.
     #![allow(unused_imports, dead_code)]
 
     pub mod assets {
-        //! PORT-STUB: stand-in for `src/assets/`; only the sound keys survive.
+        //! The real `Sound` handle of `rosebed-world`'s asset adapter, plus
+        //! the sound keys `Entities.zig` names. There is no dedicated assets
+        //! crate yet, so the keys are declared here.
 
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub struct Sound {
-            pub key: &'static str,
-        }
-
-        impl Sound {
-            pub const fn new(key: &'static str) -> Sound {
-                Sound { key }
-            }
-        }
+        pub use rosebed_world::assets_shim::Sound;
 
         pub mod sounds {
             use super::Sound;
 
             pub mod random {
                 use super::Sound;
-                pub const SPLASH: Sound = Sound::new("random.splash");
-                pub const DRR: Sound = Sound::new("random.drr");
-                pub const POP: Sound = Sound::new("random.pop");
-                pub const EXPLODE: Sound = Sound::new("random.explode");
+                pub const SPLASH: Sound = Sound { key: "random/splash" };
+                pub const DRR: Sound = Sound { key: "random/drr" };
+                pub const POP: Sound = Sound { key: "random/pop" };
+                pub const EXPLODE: Sound = Sound { key: "random/explode" };
             }
 
             pub mod ambient {
                 pub mod weather {
                     use super::super::super::Sound;
-                    pub const THUNDER: Sound = Sound::new("ambient.weather.thunder");
+                    pub const THUNDER: Sound = Sound { key: "ambient/weather/thunder" };
                 }
             }
 
             pub mod mob {
                 pub mod ghast {
                     use super::super::super::Sound;
-                    pub const CHARGE: Sound = Sound::new("mob.ghast.charge");
-                    pub const FIREBALL: Sound = Sound::new("mob.ghast.fireball");
+                    pub const CHARGE: Sound = Sound { key: "mob/ghast/charge" };
+                    pub const FIREBALL: Sound = Sound { key: "mob/ghast/fireball" };
                 }
             }
         }
     }
 
     pub mod block {
-        //! PORT-STUB: minimal stand-in for `src/world/block.zig`.
+        //! The real `rosebed-block` port of `src/world/block.zig`.
 
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-        pub struct Block(pub u8);
-
-        #[allow(non_upper_case_globals)]
-        impl Block {
-            pub const Air: Block = Block(0);
-            pub const Stone: Block = Block(1);
-            pub const Cobblestone: Block = Block(4);
-            pub const Planks: Block = Block(5);
-            pub const Sand: Block = Block(12);
-            pub const Log: Block = Block(17);
-            pub const Web: Block = Block(30);
-            pub const Wool: Block = Block(35);
-            pub const PistonMoving: Block = Block(36);
-            pub const Fire: Block = Block(51);
-            pub const Rail: Block = Block(66);
-            pub const Ladder: Block = Block(65);
-            pub const SnowLayer: Block = Block(78);
-            pub const Cactus: Block = Block(81);
-            pub const Farmland: Block = Block(60);
-            pub const SoulSand: Block = Block(88);
-            pub const StationaryWater: Block = Block(9);
-            pub const PressurePlateStone: Block = Block(70);
-        }
-
-        impl Block {
-            pub fn is_normal_cube(self) -> bool {
-                !matches!(
-                    self,
-                    Block::Air
-                        | Block::Fire
-                        | Block::Web
-                        | Block::Ladder
-                        | Block::SnowLayer
-                        | Block::PistonMoving
-                        | Block::StationaryWater
-                        | Block::Rail
-                )
-            }
-
-            pub fn is_flammable(self) -> bool {
-                matches!(self, Block::Planks | Block::Wool | Block::Log)
-            }
-
-            pub fn is_opaque_cube(self) -> bool {
-                self.is_normal_cube()
-            }
-
-            pub fn is_solid(self) -> bool {
-                self.has_collision()
-            }
-
-            pub fn has_collision(self) -> bool {
-                !matches!(
-                    self,
-                    Block::Air
-                        | Block::Fire
-                        | Block::Web
-                        | Block::Ladder
-                        | Block::PistonMoving
-                        | Block::StationaryWater
-                        | Block::Rail
-                )
-            }
-
-            pub fn selection_bounds(self, metadata: u8) -> Bounds {
-                match self {
-                    Block::PressurePlateStone => plate_bounds(metadata),
-                    _ => Bounds {
-                        min: [0.0, 0.0, 0.0],
-                        max: [1.0, 1.0, 1.0],
-                    },
-                }
-            }
-        }
-
-        #[derive(Clone, Copy, Debug, PartialEq)]
-        pub struct Bounds {
-            pub min: [f32; 3],
-            pub max: [f32; 3],
-        }
-
-        fn plate_bounds(metadata: u8) -> Bounds {
-            let margin: f32 = 1.0 / 16.0;
-            let height: f32 = if metadata == 1 {
-                1.0 / 32.0
-            } else {
-                1.0 / 16.0
-            };
-            Bounds {
-                min: [margin, 0.0, margin],
-                max: [1.0 - margin, height, 1.0 - margin],
-            }
-        }
-
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub enum Side {
-            Down,
-            Up,
-            North,
-            South,
-            West,
-            East,
-        }
-
-        impl Side {
-            pub fn step(self) -> [i32; 3] {
-                match self {
-                    Side::Down => [0, -1, 0],
-                    Side::Up => [0, 1, 0],
-                    Side::North => [0, 0, -1],
-                    Side::South => [0, 0, 1],
-                    Side::West => [-1, 0, 0],
-                    Side::East => [1, 0, 0],
-                }
-            }
-        }
-
-        pub fn repeater_facing(metadata: u8) -> u8 {
-            metadata & 3
-        }
-
-        pub fn repeater_delay(metadata: u8) -> u8 {
-            (metadata & 12) >> 2
-        }
-
-        pub const REPEATER_TORCH_OFFSETS: [f32; 4] =
-            [-1.0 / 16.0, 1.0 / 16.0, 3.0 / 16.0, 5.0 / 16.0];
-
-        pub fn furnace_facing(metadata: u8) -> Side {
-            match metadata {
-                2 => Side::North,
-                4 => Side::West,
-                5 => Side::East,
-                _ => Side::South,
-            }
-        }
+        pub use rosebed_block::block::*;
     }
 
     pub mod item {
-        //! PORT-STUB: minimal stand-in for `src/world/item.zig` and the
-        //! `Id`/`Stack` half of `src/world/block.zig`.
+        //! The real item registry (`rosebed-item`) and the `Id`/`Stack` pair
+        //! `rosebed-inventory` builds on top of it.
 
-        use super::block::Block;
-
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-        pub enum Item {
-            FishRaw,
-            Painting,
-            Minecart,
-            Arrow,
-            Egg,
-            Snowball,
-            Feather,
-            Bone,
-            Leather,
-            Diamond,
-            SlimeBall,
-            Stick,
-            Gunpowder,
-            Coal,
-        }
-
-        impl Item {
-            /// PORT-STUB: `item.zig`'s texture lookup is not ported.
-            pub fn icon_tile(self, _meta: u8) -> Option<u8> {
-                None
-            }
-        }
-
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-        pub enum Id {
-            Block(Block),
-            Item(Item),
-        }
-
-        impl Id {
-            pub fn eql(self, other: Id) -> bool {
-                self == other
-            }
-
-            pub fn max_stack_size(self) -> u8 {
-                match self {
-                    Id::Block(_) => 64,
-                    Id::Item(id) => match id {
-                        Item::Egg | Item::Snowball => 16,
-                        _ => 64,
-                    },
-                }
-            }
-        }
-
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub struct Stack {
-            pub id: Id,
-            pub count: u8,
-            pub meta: u16,
-        }
-
-        impl Stack {
-            pub fn new(id: Id, count: u8) -> Stack {
-                Stack { id, count, meta: 0 }
-            }
-
-            pub fn max_stack_size(self) -> u8 {
-                self.id.max_stack_size()
-            }
-        }
+        pub use rosebed_inventory::inventory::{Id, Stack};
+        pub use rosebed_item::item::Item;
     }
 
     pub mod entity {
-        //! PORT-STUB: minimal stand-in for `src/game/Entity.zig`.
+        //! PARTIAL: `Id`, `Remote` and `Moved` are the real `rosebed-entity`
+        //! types. The `Entity` body stays local because the real `Entity` is
+        //! not `Copy`, and the entity kinds in this hub embed and copy their
+        //! bases.
+
+        pub use rosebed_entity::entity::{Id, Moved, Remote, NO_ID};
 
         use rosebed_core::math::{Aabb, Vec3};
-
-        pub type Id = u32;
-        pub const NO_ID: Id = 0;
-
-        #[derive(Clone, Copy, Debug, PartialEq)]
-        pub struct Remote {
-            pub server_x: i32,
-            pub server_y: i32,
-            pub server_z: i32,
-            pub position: Vec3,
-            pub yaw: f64,
-            pub pitch: f64,
-            pub increments: i32,
-        }
-
-        impl Remote {
-            pub const SCALE: f64 = 32.0;
-
-            pub fn decode(value: i32) -> f64 {
-                value as f64 / Self::SCALE
-            }
-
-            pub fn at(x: i32, y: i32, z: i32) -> Remote {
-                Remote {
-                    server_x: x,
-                    server_y: y,
-                    server_z: z,
-                    position: Vec3::new(Self::decode(x), Self::decode(y), Self::decode(z)),
-                    yaw: 0.0,
-                    pitch: 0.0,
-                    increments: 0,
-                }
-            }
-        }
-
-        #[derive(Clone, Copy, Debug, PartialEq)]
-        pub struct Moved {
-            pub dx: f64,
-            pub dy: f64,
-            pub dz: f64,
-            pub blocked_x: bool,
-            pub blocked_y: bool,
-            pub blocked_z: bool,
-        }
 
         #[derive(Clone, Copy, Debug, PartialEq)]
         pub struct Entity {
@@ -3839,8 +3640,9 @@ pub mod shim {
                 self.prev_position = self.position;
             }
 
-            /// PORT-STUB: the physics module is not ported; motion is applied
-            /// without collision.
+            /// PORT-STUB: the real `Entity.move` runs the full collision
+            /// physics; this hub keeps the motion-only body until the entity
+            /// kinds are consolidated.
             pub fn r#move(&mut self, _world_map: &super::world::World) -> Moved {
                 let dx = self.motion.x;
                 let dy = self.motion.y;
@@ -3861,9 +3663,11 @@ pub mod shim {
             }
         }
     }
-
     pub mod animal {
-        //! PORT-STUB: minimal stand-in for `src/game/entity/Animal.zig`.
+        //! PORT-STUB: `rosebed-animal` ports `src/game/entity/Animal.zig`, but
+        //! its `Animal` has no sheep fleece/shear state and its
+        //! `spawn(position, Spec)`/`hurt` plumbing differs; the mob registry
+        //! here shares one `Animal` body across every kind.
 
         use rosebed_core::math::Vec3;
         use rosebed_core::world::java_random::JavaRandom;
@@ -4006,97 +3810,21 @@ pub mod shim {
         }
     }
 
-    pub mod achievements {
-        //! PORT-STUB: stand-in for `src/game/achievements.zig`.
-
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-        pub enum Id {
-            MineWood,
-            KillCow,
-            KillEnemy,
-        }
-    }
-
     pub mod inventory {
-        //! PORT-STUB: stand-in for `src/game/Inventory.zig`.
+        //! The real `rosebed-inventory` port of `src/game/Inventory.zig`.
 
-        use super::item::Stack;
-
-        #[derive(Clone, Debug)]
-        pub struct Inventory {
-            pub slots: [Option<Stack>; 36],
-            pub armor: [Option<Stack>; 4],
-            pub selected: u8,
-        }
-
-        impl Default for Inventory {
-            fn default() -> Inventory {
-                Inventory {
-                    slots: std::array::from_fn(|_| None),
-                    armor: std::array::from_fn(|_| None),
-                    selected: 0,
-                }
-            }
-        }
-
-        impl Inventory {
-            pub const MAX_STACK_SIZE: u8 = 64;
-            pub const HOTBAR_SIZE: u8 = 9;
-            pub const SIZE: usize = 36;
-            pub const ARMOR_SIZE: usize = 4;
-
-            pub fn selected_stack(&self) -> Option<Stack> {
-                self.slots[self.selected as usize]
-            }
-
-            fn first_empty_slot(&self) -> Option<usize> {
-                self.slots.iter().position(|slot| slot.is_none())
-            }
-
-            fn matching_slot(&self, id: super::item::Id, meta: u16, limit: u8) -> Option<usize> {
-                self.slots.iter().position(|slot| match slot {
-                    Some(stack) => stack.id.eql(id) && stack.meta == meta && stack.count < limit,
-                    None => false,
-                })
-            }
-
-            pub fn add_stack(&mut self, stack: Stack) -> u8 {
-                let mut remaining = stack.count;
-                let limit = stack.id.max_stack_size();
-
-                while remaining > 0 {
-                    let slot_index = match self.matching_slot(stack.id, stack.meta, limit) {
-                        Some(index) => index,
-                        None => match self.first_empty_slot() {
-                            Some(index) => index,
-                            None => break,
-                        },
-                    };
-                    let existing: u8 = match self.slots[slot_index] {
-                        Some(stack) => stack.count,
-                        None => 0,
-                    };
-                    let room = limit - existing;
-                    let added = room.min(remaining);
-                    self.slots[slot_index] = Some(Stack {
-                        id: stack.id,
-                        count: existing + added,
-                        meta: stack.meta,
-                    });
-                    remaining -= added;
-                }
-
-                remaining
-            }
-        }
+        pub use rosebed_inventory::inventory::Inventory;
     }
-
     pub mod player {
-        //! PORT-STUB: minimal stand-in for `src/game/Player.zig`.
+        //! PORT-STUB: `rosebed-player` ports `src/game/Player.zig`, but its
+        //! `Name` is byte-oriented, its `AchievementSet` is an opaque bitset
+        //! without the `count` the ported tests inspect, and its `Inventory`
+        //! is the full crate type. The manager keeps the reduced player shape
+        //! those tests drive.
 
+        use rosebed_achievements::achievements;
         use rosebed_core::math::Vec3;
 
-        use super::achievements;
         use super::entity::{self, Entity};
         use super::inventory::Inventory;
         use super::world::World;
@@ -4137,7 +3865,7 @@ pub mod shim {
             }
         }
 
-        #[derive(Clone, Debug)]
+        #[derive(Clone)]
         pub struct Player {
             pub base: Entity,
             pub yaw: f32,
@@ -4224,50 +3952,29 @@ pub mod shim {
     }
 
     pub mod projectile {
-        //! PORT-STUB: the heading helper of `src/game/entity/projectile.zig`.
+        //! The real `rosebed-projectiles` port of
+        //! `src/game/entity/projectile.zig`, except `setHeading`.
+
+        pub use rosebed_projectiles::projectile::{
+            BubbleTrail, DRAG, GRAVITY, ProjectileBody, ROTATION_SMOOTHING, SPREAD_SCALE, TRAIL_BACK,
+            VOID_FLOOR, WATER_DRAG, bubble_trail, flat_speed, fly, heading_pitch, heading_yaw,
+            smooth_rotation,
+        };
 
         use rosebed_core::math::Vec3;
-        use rosebed_core::math::util::sqrt_f;
         use rosebed_core::world::java_random::JavaRandom;
 
-        use super::entity::{self, Entity};
-
-        pub const SPREAD_SCALE: f32 = 0.0075;
-        pub const DRAG: f32 = 0.99;
-        pub const WATER_DRAG: f32 = 0.8;
-        pub const GRAVITY: f32 = 0.03;
-        pub const ROTATION_SMOOTHING: f32 = 0.2;
-        pub const TRAIL_BACK: f32 = 0.25;
-        pub const VOID_FLOOR: f64 = -64.0;
-
-        #[derive(Clone, Copy, Debug)]
-        pub struct BubbleTrail {
-            pub position: Vec3,
-            pub drift: Vec3,
-        }
-
-        pub fn flat_speed(x: f64, z: f64) -> f64 {
-            sqrt_f(x * x + z * z) as f64
-        }
-
-        pub fn heading_yaw(x: f64, z: f64) -> f32 {
-            (x.atan2(z) * 180.0 / std::f32::consts::PI as f64) as f32
-        }
-
-        pub fn heading_pitch(y: f64, flat: f64) -> f32 {
-            (y.atan2(flat) * 180.0 / std::f32::consts::PI as f64) as f32
-        }
-
-        /// Sets `base.motion` from a heading the way `projectile.setHeading`
-        /// does and returns the resulting `(yaw, pitch)`.
+        /// PORT-STUB: `projectile.setHeading` applied to a bare `Entity`. The
+        /// real helper takes a `ProjectileBody` (base plus yaw/pitch and their
+        /// previous values); the local entity kinds only carry the base.
         pub fn set_heading(
-            base: &mut Entity,
+            base: &mut super::entity::Entity,
             direction: Vec3,
             speed: f32,
             spread: f32,
             rand: &mut JavaRandom,
         ) -> (f32, f32) {
-            let length: f64 = sqrt_f(
+            let length: f64 = rosebed_core::math::util::sqrt_f(
                 direction.x * direction.x + direction.y * direction.y + direction.z * direction.z,
             ) as f64;
 
@@ -4287,239 +3994,39 @@ pub mod shim {
             (heading_yaw(x, z), heading_pitch(y, flat_speed(x, z)))
         }
     }
-
     pub mod raycast {
-        //! PORT-STUB: the collision ray of `src/game/raycast.zig`, ported so
-        //! the thrown-projectile tests exercise the real `Entities` loops.
+        //! The real `rosebed-game-physics` port of `src/game/raycast.zig`.
 
-        use rosebed_core::math::Vec3;
-        use rosebed_core::math::util::floor_double;
-        use rosebed_core::world::block_pos::BlockPos;
-
-        use super::block::{Bounds, Side};
-        use super::world::World;
-
-        #[derive(Clone, Copy, Debug, PartialEq)]
-        pub struct Hit {
-            pub pos: BlockPos,
-            pub face: Side,
-            pub distance: f64,
-        }
-
-        const MAX_STEPS: u32 = 200;
-
-        const LOW_FACES: [Side; 3] = [Side::West, Side::Down, Side::North];
-        const HIGH_FACES: [Side; 3] = [Side::East, Side::Up, Side::South];
-
-        fn bounds_hit(
-            bounds: Bounds,
-            cell: [i32; 3],
-            origin: [f64; 3],
-            direction: [f64; 3],
-            max_distance: f64,
-        ) -> Option<(Side, f64)> {
-            let mut entry: f64 = 0.0;
-            let mut exit = max_distance;
-            let mut entry_face = Side::Down;
-            let mut exit_face = Side::Down;
-            let mut entered = false;
-
-            for axis in 0..3 {
-                let base: f64 = cell[axis] as f64;
-                let low = base + bounds.min[axis] as f64;
-                let high = base + bounds.max[axis] as f64;
-
-                if direction[axis] == 0.0 {
-                    if origin[axis] < low || origin[axis] > high {
-                        return None;
-                    }
-                    continue;
-                }
-
-                let to_low = (low - origin[axis]) / direction[axis];
-                let to_high = (high - origin[axis]) / direction[axis];
-                let near = to_low.min(to_high);
-                let far = to_low.max(to_high);
-
-                if near > entry {
-                    entry = near;
-                    entry_face = if to_low < to_high {
-                        LOW_FACES[axis]
-                    } else {
-                        HIGH_FACES[axis]
-                    };
-                    entered = true;
-                }
-                if far < exit {
-                    exit = far;
-                    exit_face = if to_low < to_high {
-                        HIGH_FACES[axis]
-                    } else {
-                        LOW_FACES[axis]
-                    };
-                }
-            }
-
-            if entry > exit {
-                return None;
-            }
-            Some((if entered { entry_face } else { exit_face }, entry))
-        }
-
-        pub fn cast_collision(
-            world_map: &World,
-            origin: Vec3,
-            direction: Vec3,
-            max_distance: f64,
-        ) -> Option<Hit> {
-            let start = [origin.x, origin.y, origin.z];
-            let along = [direction.x, direction.y, direction.z];
-
-            let mut cell = [
-                floor_double(start[0]),
-                floor_double(start[1]),
-                floor_double(start[2]),
-            ];
-
-            for _ in 0..MAX_STEPS {
-                let pos = BlockPos::new(cell[0], cell[1], cell[2]);
-                let id = world_map.get_block(pos);
-                let metadata = world_map.get_block_metadata(pos);
-                if id.has_collision() {
-                    if let Some((face, distance)) = bounds_hit(
-                        id.selection_bounds(metadata),
-                        cell,
-                        start,
-                        along,
-                        max_distance,
-                    ) {
-                        return Some(Hit {
-                            pos,
-                            face,
-                            distance,
-                        });
-                    }
-                }
-
-                let mut crossed: f64 = f64::INFINITY;
-                let mut axis: usize = 3;
-                for candidate in 0..3 {
-                    if along[candidate] == 0.0 {
-                        continue;
-                    }
-                    let boundary: f64 =
-                        (cell[candidate] + if along[candidate] > 0.0 { 1 } else { 0 }) as f64;
-                    let distance = (boundary - start[candidate]) / along[candidate];
-                    if distance < crossed {
-                        crossed = distance;
-                        axis = candidate;
-                    }
-                }
-
-                if axis == 3 || crossed > max_distance {
-                    return None;
-                }
-                cell[axis] += if along[axis] > 0.0 { 1 } else { -1 };
-            }
-
-            None
-        }
+        pub use rosebed_game_physics::raycast::*;
     }
 
     pub mod world {
-        //! PORT-STUB: minimal stand-in for `src/world/World.zig`,
-        //! `Chunk.zig`, `testing.zig`, `nbt.zig`, `entity_nbt.zig`,
-        //! `redstone.zig` and `piston.zig`.
+        //! Adapter over the real `rosebed-world` port of `src/world/World.zig`.
+        //!
+        //! `World`, `Chunk`, `Difficulty`, `PistonShove`, `piston::Moving`,
+        //! `SoundSink` and the weather types are the real ports. The entity NBT
+        //! records, the `Entities` entity-io bridge and the redstone minecart
+        //! hook stay local PORT-STUBs: the real NBT is
+        //! `rosebed_core::world::nbt`, but per-kind entity NBT is not ported
+        //! (the save/load tests are ignored), and `rosebed-world`'s `EntityIo`
+        //! is typed over that real NBT.
 
-        use std::collections::HashMap;
-
-        use rosebed_core::math::{Aabb, Vec3};
-
+        pub use rosebed_chunk::chunk::Chunk;
         pub use rosebed_core::world::block_pos::BlockPos;
         pub use rosebed_core::world::java_random::JavaRandom;
         pub use rosebed_core::world::weather::{FLASH_TICKS, Weather};
+        pub use rosebed_world::world::{Difficulty, PistonShove, SoundSink, World};
 
         pub use super::block::{Block, Side};
         pub use super::item::{Id, Item, Stack};
 
-        use super::animal::Animal;
-        use super::assets;
-        use super::entity::{self, Entity};
-        use super::mob;
+        /// `Chunk.WIDTH` as the entity code's `i32` chunk coordinates.
+        pub const CHUNK_WIDTH: i32 = rosebed_chunk::chunk::WIDTH as i32;
 
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub enum Difficulty {
-            Peaceful,
-            Easy,
-            Normal,
-            Hard,
-        }
-
-        impl Difficulty {
-            pub fn scale_hostile_damage(self, amount: i32) -> i32 {
-                match self {
-                    Difficulty::Peaceful => 0,
-                    Difficulty::Easy => amount / 3 + 1,
-                    Difficulty::Normal => amount,
-                    Difficulty::Hard => amount * 3 / 2,
-                }
-            }
-        }
-
-        #[derive(Clone)]
-        pub struct Chunk {
-            pub x: i32,
-            pub z: i32,
-            blocks: Vec<Block>,
-            metadata: Vec<u8>,
-            pub modified: bool,
-        }
-
-        impl Chunk {
-            pub const WIDTH: i32 = 16;
-            pub const HEIGHT: i32 = 128;
-            pub const VOLUME: usize = (Self::WIDTH * Self::HEIGHT * Self::WIDTH) as usize;
-
-            pub fn new(x: i32, z: i32) -> Chunk {
-                Chunk {
-                    x,
-                    z,
-                    blocks: vec![Block::Air; Self::VOLUME],
-                    metadata: vec![0; Self::VOLUME],
-                    modified: false,
-                }
-            }
-
-            fn block_index(x: u32, y: u32, z: u32) -> usize {
-                ((x << 11) | (z << 7) | y) as usize
-            }
-
-            pub fn get_block(&self, x: u32, y: u32, z: u32) -> Block {
-                self.blocks[Self::block_index(x, y, z)]
-            }
-
-            pub fn set_block(&mut self, x: u32, y: u32, z: u32, id: Block) {
-                self.blocks[Self::block_index(x, y, z)] = id;
-                self.modified = true;
-            }
-
-            pub fn get_block_metadata(&self, x: u32, y: u32, z: u32) -> u8 {
-                self.metadata[Self::block_index(x, y, z)]
-            }
-
-            pub fn set_block_metadata(&mut self, x: u32, y: u32, z: u32, value: u8) {
-                self.metadata[Self::block_index(x, y, z)] = value & 0x0F;
-                self.modified = true;
-            }
-        }
-
-        #[derive(Clone, Copy)]
-        pub struct SoundSink {
-            pub context: *mut std::ffi::c_void,
-            pub play_sound: fn(*mut std::ffi::c_void, assets::Sound, Vec3, f32, f32),
-            pub play_record: fn(*mut std::ffi::c_void, Option<&str>, BlockPos),
-        }
-
+        /// PORT-STUB: the dispenser payload the entity manager accepts. The
+        /// real `rosebed-world` `Dispensed` carries `rosebed-world`'s own
+        /// `Stack` shim, which is a different item identity than the one this
+        /// manager uses.
         #[derive(Clone, Copy)]
         pub struct Dispensed {
             pub pos: BlockPos,
@@ -4527,162 +4034,24 @@ pub mod shim {
             pub stack: Stack,
         }
 
+        /// PORT-STUB: the lit-TNT payload the entity manager accepts; the
+        /// real `rosebed-world` `PrimedTnt` is the world's own block entity.
         #[derive(Clone, Copy)]
         pub struct PrimedTnt {
             pub pos: BlockPos,
             pub fuse: i32,
         }
 
-        pub struct World {
-            pub chunks: HashMap<(i32, i32), Chunk>,
-            pub pvp: bool,
-            pub difficulty: Difficulty,
-            pub weather: Weather,
-            pub piston_shoves: Vec<PistonShove>,
-            pub sound_sink: Option<SoundSink>,
-            pub entity_io: Option<EntityIo>,
-            pub rand: JavaRandom,
+        pub mod piston {
+            //! `piston.zig`'s `Moving`, from the real `rosebed-world` port.
+
+            pub use rosebed_world::tile_shims::piston::Moving;
         }
 
-        impl Default for World {
-            fn default() -> World {
-                World::new()
-            }
-        }
-
-        impl World {
-            pub fn new() -> World {
-                World {
-                    chunks: HashMap::new(),
-                    pvp: true,
-                    difficulty: Difficulty::Normal,
-                    weather: Weather::default(),
-                    piston_shoves: Vec::new(),
-                    sound_sink: None,
-                    entity_io: None,
-                    rand: JavaRandom::new(0),
-                }
-            }
-
-            pub fn deinit(&mut self) {
-                self.chunks.clear();
-            }
-
-            pub fn get_chunk(&self, chunk_x: i32, chunk_z: i32) -> Option<&Chunk> {
-                self.chunks.get(&(chunk_x, chunk_z))
-            }
-
-            pub fn create_chunk(&mut self, chunk_x: i32, chunk_z: i32) -> &mut Chunk {
-                self.chunks
-                    .entry((chunk_x, chunk_z))
-                    .or_insert_with(|| Chunk::new(chunk_x, chunk_z))
-            }
-
-            pub fn get_block(&self, pos: BlockPos) -> Block {
-                if pos.y < 0 || pos.y >= Chunk::HEIGHT {
-                    return Block::Air;
-                }
-                let chunk = match self.get_chunk(
-                    pos.x.div_euclid(Chunk::WIDTH),
-                    pos.z.div_euclid(Chunk::WIDTH),
-                ) {
-                    Some(chunk) => chunk,
-                    None => return Block::Air,
-                };
-                chunk.get_block(
-                    pos.x.rem_euclid(Chunk::WIDTH) as u32,
-                    pos.y as u32,
-                    pos.z.rem_euclid(Chunk::WIDTH) as u32,
-                )
-            }
-
-            pub fn set_block(&mut self, pos: BlockPos, id: Block) {
-                if pos.y < 0 || pos.y >= Chunk::HEIGHT {
-                    return;
-                }
-                let chunk = match self.chunks.get_mut(&(
-                    pos.x.div_euclid(Chunk::WIDTH),
-                    pos.z.div_euclid(Chunk::WIDTH),
-                )) {
-                    Some(chunk) => chunk,
-                    None => return,
-                };
-                chunk.set_block(
-                    pos.x.rem_euclid(Chunk::WIDTH) as u32,
-                    pos.y as u32,
-                    pos.z.rem_euclid(Chunk::WIDTH) as u32,
-                    id,
-                );
-            }
-
-            pub fn set_block_with_notify(&mut self, pos: BlockPos, id: Block) {
-                self.set_block(pos, id);
-            }
-
-            pub fn get_block_metadata(&self, pos: BlockPos) -> u8 {
-                if pos.y < 0 || pos.y >= Chunk::HEIGHT {
-                    return 0;
-                }
-                let chunk = match self.get_chunk(
-                    pos.x.div_euclid(Chunk::WIDTH),
-                    pos.z.div_euclid(Chunk::WIDTH),
-                ) {
-                    Some(chunk) => chunk,
-                    None => return 0,
-                };
-                chunk.get_block_metadata(
-                    pos.x.rem_euclid(Chunk::WIDTH) as u32,
-                    pos.y as u32,
-                    pos.z.rem_euclid(Chunk::WIDTH) as u32,
-                )
-            }
-
-            pub fn play_sound_effect(
-                &self,
-                at: Vec3,
-                sound: assets::Sound,
-                volume: f32,
-                pitch: f32,
-            ) {
-                let sink = match self.sound_sink {
-                    Some(sink) => sink,
-                    None => return,
-                };
-                (sink.play_sound)(sink.context, sound, at, volume, pitch);
-            }
-
-            pub fn play_record(&self, name: Option<&str>, pos: BlockPos) {
-                let sink = match self.sound_sink {
-                    Some(sink) => sink,
-                    None => return,
-                };
-                (sink.play_record)(sink.context, name, pos);
-            }
-
-            /// PORT-STUB: chunk persistence is not modelled; kept so the
-            /// entity-io call sites keep their shape.
-            pub fn save_loaded_chunks(&mut self) {}
-
-            pub fn get_or_generate_chunk(
-                &mut self,
-                _generator: &mut TerrainGenerator,
-                x: i32,
-                z: i32,
-            ) -> &mut Chunk {
-                self.create_chunk(x, z)
-            }
-        }
-
-        pub struct TerrainGenerator;
-
-        impl TerrainGenerator {
-            pub fn init(_seed: i64) -> TerrainGenerator {
-                TerrainGenerator
-            }
-
-            pub fn deinit(&mut self) {}
-        }
-
+        /// PORT-STUB: `rosebed-world`'s `EntityIo` carries
+        /// `rosebed_core::world::nbt` tags, but the per-kind entity NBT
+        /// (item, arrow, painting, boat, minecart, mob records) is not ported
+        /// in this hub crate. The entity manager keeps its reduced records.
         #[derive(Clone, Copy)]
         pub struct EntityIo {
             pub context: *mut super::super::Entities,
@@ -4768,74 +4137,31 @@ pub mod shim {
         }
 
         pub mod redstone {
-            //! PORT-STUB: `src/world/redstone.zig`'s minecart hook.
+            //! PORT-STUB: `src/world/redstone.zig`'s minecart hook. The real
+            //! `rosebed-world` redstone shim only covers block updates, so the
+            //! rail hook stays a no-op adapter.
 
             use rosebed_core::math::Aabb;
 
             pub fn on_minecart_over_rail(_world_map: &mut super::World, _box: Aabb) {}
         }
 
-        pub mod piston {
-            //! PORT-STUB: `Moving` from `src/world/piston.zig`.
-
-            use rosebed_core::math::Vec3;
-
-            use super::super::block::Block;
-            use super::Side;
-
-            #[derive(Clone, Copy, Debug, PartialEq)]
-            pub struct Moving {
-                pub stored: Block,
-                pub stored_metadata: u8,
-                pub facing: Side,
-                pub extending: bool,
-                pub progress: f32,
-                pub prev_progress: f32,
-            }
-
-            impl Moving {
-                pub fn offset_at(self, progress: f32) -> f32 {
-                    if self.extending {
-                        progress - 1.0
-                    } else {
-                        1.0 - progress
-                    }
-                }
-
-                pub fn shove_along(self, amount: f32) -> Vec3 {
-                    let delta = self.facing.step();
-                    Vec3::new(
-                        amount as f64 * delta[0] as f64,
-                        amount as f64 * delta[1] as f64,
-                        amount as f64 * delta[2] as f64,
-                    )
-                }
-            }
-        }
-
-        #[derive(Clone, Copy)]
-        pub struct PistonShove {
-            pub pos: BlockPos,
-            pub state: piston::Moving,
-            pub progress: f32,
-            pub amount: f32,
-        }
-
         pub mod testing {
-            //! PORT-STUB: `flatWorld` from `src/world/testing.zig`.
+            //! `flatWorld` from `src/world/testing.zig`, over the real World.
+
+            use rosebed_chunk::chunk::{HEIGHT, WIDTH};
 
             use super::super::block::Block;
-            use super::{Chunk, World};
+            use super::World;
 
             pub fn flat_world(floor_height: u32) -> World {
                 let mut w = World::new();
                 let chunk = w.create_chunk(0, 0);
-                for x in 0..Chunk::WIDTH {
-                    for z in 0..Chunk::WIDTH {
-                        let mut y: i32 = 0;
-                        while y < floor_height as i32 {
-                            chunk.set_block(x as u32, y as u32, z as u32, Block::Stone);
-                            y += 1;
+                let floor = (floor_height as usize).min(HEIGHT);
+                for x in 0..WIDTH {
+                    for z in 0..WIDTH {
+                        for y in 0..floor {
+                            chunk.set_block(x as u32, y as u32, z as u32, Block::stone);
                         }
                     }
                 }
@@ -4845,39 +4171,18 @@ pub mod shim {
     }
 
     pub mod physics {
-        //! PORT-STUB: the block-contact query of `src/game/physics.zig`.
+        //! The real `rosebed-game-physics` port of `src/game/physics.zig`.
 
-        use rosebed_core::math::Aabb;
-        use rosebed_core::math::util::floor_double;
-        use rosebed_core::world::block_pos::BlockPos;
-
-        use super::block::Block;
-        use super::world::World;
-
-        pub fn touches_block(world_map: &World, box_: Aabb, id: Block) -> bool {
-            let min_x = floor_double(box_.min_x);
-            let max_x = floor_double(box_.max_x);
-            let min_y = floor_double(box_.min_y);
-            let max_y = floor_double(box_.max_y);
-            let min_z = floor_double(box_.min_z);
-            let max_z = floor_double(box_.max_z);
-
-            for x in min_x..=max_x {
-                for y in min_y..=max_y {
-                    for z in min_z..=max_z {
-                        if world_map.get_block(BlockPos::new(x, y, z)) == id {
-                            return true;
-                        }
-                    }
-                }
-            }
-            false
-        }
+        pub use rosebed_game_physics::physics::*;
     }
 
     pub mod explosion {
-        //! PORT-STUB: `src/game/explosion.zig` is not modelled. The Entity
-        //! lists the blast would have filled are left untouched.
+        //! PORT-STUB: `rosebed-gameplay` ports `src/game/explosion.zig`, but
+        //! its `detonate` is typed over that crate's own shim
+        //! `Entities`/`World`/`Player` stand-ins, not this hub's manager.
+        //! Converting whole entity lists between the two representations is
+        //! not feasible here, so the blast stays a no-op and the Entity lists
+        //! are left untouched.
 
         use rosebed_core::math::Vec3;
         use rosebed_core::world::java_random::JavaRandom;
@@ -4900,9 +4205,11 @@ pub mod shim {
     }
 
     pub mod mob {
-        //! PORT-STUB: the registry of `src/game/mob.zig`. The vanilla types
-        //! keep their ids and function-pointer table; their bodies are the
-        //! shared [`super::animal::Animal`] shim.
+        //! PORT-STUB: `rosebed-mobs` ports `src/game/mob.zig`, but its `Mob`
+        //! is a tagged struct, while this manager drives a function-pointer
+        //! `Type` registry over shared [`super::animal::Animal`] bodies. The
+        //! vanilla types keep their ids and table entries; their bodies are
+        //! the shared Animal shim.
 
         use rosebed_core::math::Vec3;
         use rosebed_core::world::java_random::JavaRandom;
@@ -5445,7 +4752,7 @@ pub mod shim {
             fn default() -> ItemEntity {
                 ItemEntity {
                     base: Entity::default(),
-                    stack: Stack::new(super::item::Id::Block(super::block::Block::Stone), 1),
+                    stack: Stack::new(super::item::Id::Block(super::block::Block::stone), 1),
                     age: 0,
                     health: Self::MAX_HEALTH,
                     fire: 0,
@@ -5543,7 +4850,7 @@ pub mod shim {
         impl Drops {
             pub fn stack(self) -> Stack {
                 Stack {
-                    id: Id::Block(Block::Wool),
+                    id: Id::Block(Block::wool),
                     count: 1,
                     meta: self.color as u16,
                 }
@@ -5676,355 +4983,11 @@ pub mod shim {
     }
 
     pub mod particle {
-        //! PORT-STUB: `src/game/entity/Particle.zig`. The spawn functions match
-        //! the original's random draw order exactly (the ported tests pin it);
-        //! the tick is reduced to motion integration.
+        //! The real `rosebed-entity-fx` port of
+        //! `src/game/entity/Particle.zig`.
 
-        use rosebed_core::math::Vec3;
-        use rosebed_core::world::java_random::JavaRandom;
-
-        use super::entity::{self, Entity};
-        use super::item::Item;
-        use super::world::World;
-
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub enum Kind {
-            Digging,
-            Smoke,
-            Splash,
-            Lava,
-            Flame,
-            Bubble,
-            Reddust,
-            Slime,
-            Heart,
-            Portal,
-            Explode,
-            Note,
-            Rain,
-        }
-
-        #[derive(Clone, Copy, Debug)]
-        pub struct Particle {
-            pub base: Entity,
-            pub kind: Kind,
-            pub age: i32,
-            pub max_age: i32,
-            pub scale: f32,
-            pub jitter_u: f32,
-            pub jitter_v: f32,
-            pub tile: u8,
-            pub color: [f32; 3],
-            pub tint: [u8; 3],
-            pub origin: Vec3,
-        }
-
-        pub const SIZE: f64 = 0.2;
-        pub const GRAVITY: f64 = 0.04;
-        pub const DRAG: f64 = 0.98;
-        pub const GROUND_FRICTION: f64 = 0.7;
-        pub const DIGGING_SHADE: f32 = 0.6;
-        pub const SMOKE_LIFT: f64 = 0.004;
-        pub const SMOKE_DRAG: f64 = 0.96;
-        pub const LAVA_GRAVITY: f64 = 0.03;
-        pub const LAVA_DRAG: f64 = 0.999;
-        pub const LAVA_TILE: u8 = 49;
-        pub const FLAME_TILE: u8 = 48;
-        pub const FLAME_DRAG: f64 = 0.96;
-        pub const FLAME_DRIFT: f64 = 0.01;
-        pub const BUBBLE_TILE: u8 = 32;
-        pub const BUBBLE_SIZE: f64 = 0.02;
-        pub const BUBBLE_LIFT: f64 = 0.002;
-        pub const BUBBLE_DRAG: f64 = 0.85;
-        pub const REDDUST_DRAG: f64 = 0.96;
-        pub const REDDUST_LAUNCH: f64 = 0.1;
-        pub const SLIME_TILE: u8 = 1 * 16 + 14;
-        pub const HEART_TILE: u8 = 5 * 16 + 0;
-        pub const HEART_DRAG: f64 = 0.86;
-        pub const HEART_SCALE: f32 = 2.0;
-        pub const HEART_LIFT: f64 = 0.1;
-        pub const HEART_AGE: i32 = 16;
-        pub const PORTAL_MIN_AGE: i32 = 40;
-        pub const PORTAL_AGE_SPREAD: i32 = 10;
-        pub const PORTAL_TILES: i32 = 8;
-        pub const LARGE_SMOKE_SCALE: f32 = 2.5;
-
-        fn spawn_base(position: Vec3, drift: Vec3, rand: &mut JavaRandom) -> Particle {
-            let mut base = Entity::init(position, SIZE, SIZE);
-
-            let mut motion = Vec3::new(
-                drift.x + (rand.next_float() as f64 * 2.0 - 1.0) * 0.4,
-                drift.y + (rand.next_float() as f64 * 2.0 - 1.0) * 0.4,
-                drift.z + (rand.next_float() as f64 * 2.0 - 1.0) * 0.4,
-            );
-            let speed = (rand.next_double() + rand.next_double() + 1.0) * 0.15;
-            let length = (motion.x * motion.x + motion.y * motion.y + motion.z * motion.z).sqrt();
-            if length > 0.0 {
-                motion.x = motion.x / length * speed * 0.4;
-                motion.y = motion.y / length * speed * 0.4 + 0.1;
-                motion.z = motion.z / length * speed * 0.4;
-            }
-            base.motion = motion;
-
-            let jitter_u = rand.next_float() * 3.0;
-            let jitter_v = rand.next_float() * 3.0;
-            let spread = rand.next_float();
-
-            Particle {
-                base,
-                kind: Kind::Digging,
-                age: 0,
-                max_age: (4.0 / (rand.next_float() * 0.9 + 0.1)) as i32,
-                scale: (spread * 0.5 + 0.5) * 2.0,
-                jitter_u,
-                jitter_v,
-                tile: 0,
-                color: [1.0, 1.0, 1.0],
-                tint: [255, 255, 255],
-                origin: Vec3::ZERO,
-            }
-        }
-
-        impl Particle {
-            pub fn spawn(position: Vec3, drift: Vec3, tile: u8, rand: &mut JavaRandom) -> Particle {
-                let mut particle = spawn_base(position, drift, rand);
-                particle.scale /= 2.0;
-                particle.tile = tile;
-                particle.color = [DIGGING_SHADE, DIGGING_SHADE, DIGGING_SHADE];
-                particle
-            }
-
-            pub fn spawn_smoke(position: Vec3, drift: Vec3, rand: &mut JavaRandom) -> Particle {
-                Self::spawn_smoke_scaled(position, drift, rand, 1.0)
-            }
-
-            pub fn spawn_large_smoke(
-                position: Vec3,
-                drift: Vec3,
-                rand: &mut JavaRandom,
-            ) -> Particle {
-                Self::spawn_smoke_scaled(position, drift, rand, LARGE_SMOKE_SCALE)
-            }
-
-            fn spawn_smoke_scaled(
-                position: Vec3,
-                drift: Vec3,
-                rand: &mut JavaRandom,
-                scale: f32,
-            ) -> Particle {
-                let mut particle = spawn_base(position, Vec3::ZERO, rand);
-                particle.kind = Kind::Smoke;
-                particle.base.motion = Vec3::new(
-                    particle.base.motion.x * 0.1 + drift.x,
-                    particle.base.motion.y * 0.1 + drift.y,
-                    particle.base.motion.z * 0.1 + drift.z,
-                );
-                let shade = rand.next_float() * 0.3;
-                particle.color = [shade, shade, shade];
-                particle.scale *= 12.0 / 16.0;
-                particle.scale *= scale;
-
-                let base_age: i32 = (8.0 / (rand.next_double() * 0.8 + 0.2)) as i32;
-                particle.max_age = (base_age as f32 * scale) as i32;
-
-                particle.tile = 7;
-                particle
-            }
-
-            pub fn spawn_splash(position: Vec3, drift: Vec3, rand: &mut JavaRandom) -> Particle {
-                let mut particle = spawn_base(position, Vec3::ZERO, rand);
-                particle.kind = Kind::Splash;
-                particle.base.motion.x *= 0.3;
-                particle.base.motion.y = rand.next_float() as f64 * 0.2 + 0.1;
-                particle.base.motion.z *= 0.3;
-                particle.tile = 20 + rand.next_int_bound(4) as u8;
-                particle.base.width = 0.01;
-                particle.base.height = 0.01;
-                particle.max_age = (8.0 / (rand.next_double() * 0.8 + 0.2)) as i32;
-                if drift.y == 0.0 && (drift.x != 0.0 || drift.z != 0.0) {
-                    particle.base.motion = Vec3::new(drift.x, 0.1, drift.z);
-                }
-                particle
-            }
-
-            pub fn spawn_lava(position: Vec3, rand: &mut JavaRandom) -> Particle {
-                let mut particle = spawn_base(position, Vec3::ZERO, rand);
-                particle.kind = Kind::Lava;
-                particle.base.motion.x *= 0.8;
-                particle.base.motion.y = rand.next_float() as f64 * 0.4 + 0.05;
-                particle.base.motion.z *= 0.8;
-                particle.scale *= rand.next_float() * 2.0 + 0.2;
-                particle.max_age = (16.0 / (rand.next_double() * 0.8 + 0.2)) as i32;
-                particle.tile = LAVA_TILE;
-                particle
-            }
-
-            pub fn spawn_flame(position: Vec3, drift: Vec3, rand: &mut JavaRandom) -> Particle {
-                let mut particle = spawn_base(position, drift, rand);
-                particle.kind = Kind::Flame;
-                particle.base.motion = Vec3::new(
-                    particle.base.motion.x * FLAME_DRIFT + drift.x,
-                    particle.base.motion.y * FLAME_DRIFT + drift.y,
-                    particle.base.motion.z * FLAME_DRIFT + drift.z,
-                );
-                particle.color = [1.0, 1.0, 1.0];
-                particle.max_age = (8.0 / (rand.next_double() * 0.8 + 0.2)) as i32 + 4;
-                particle.tile = FLAME_TILE;
-                particle
-            }
-
-            pub fn spawn_bubble(position: Vec3, drift: Vec3, rand: &mut JavaRandom) -> Particle {
-                let mut particle = spawn_base(position, drift, rand);
-                particle.kind = Kind::Bubble;
-                particle.tile = BUBBLE_TILE;
-                particle.base.width = BUBBLE_SIZE;
-                particle.base.height = BUBBLE_SIZE;
-                particle.scale *= rand.next_float() * 0.6 + 0.2;
-                particle.base.motion = Vec3::new(
-                    drift.x * 0.2 + (rand.next_float() as f64 * 2.0 - 1.0) * 0.02,
-                    drift.y * 0.2 + (rand.next_float() as f64 * 2.0 - 1.0) * 0.02,
-                    drift.z * 0.2 + (rand.next_float() as f64 * 2.0 - 1.0) * 0.02,
-                );
-                particle.max_age = (8.0 / (rand.next_double() * 0.8 + 0.2)) as i32;
-                particle
-            }
-
-            pub fn spawn_reddust(
-                position: Vec3,
-                color: [f32; 3],
-                rand: &mut JavaRandom,
-            ) -> Particle {
-                let mut particle = spawn_base(position, Vec3::ZERO, rand);
-                particle.kind = Kind::Reddust;
-                particle.base.motion.x *= REDDUST_LAUNCH;
-                particle.base.motion.y *= REDDUST_LAUNCH;
-                particle.base.motion.z *= REDDUST_LAUNCH;
-
-                let red = if color[0] == 0.0 { 1.0 } else { color[0] };
-                let shade = rand.next_float() * 0.4 + 0.6;
-                particle.color = [
-                    (rand.next_float() * 0.2 + 0.8) * red * shade,
-                    (rand.next_float() * 0.2 + 0.8) * color[1] * shade,
-                    (rand.next_float() * 0.2 + 0.8) * color[2] * shade,
-                ];
-                particle.scale *= 12.0 / 16.0;
-                particle.max_age = (8.0 / (rand.next_double() * 0.8 + 0.2)) as i32;
-                particle.tile = 7;
-                particle
-            }
-
-            pub fn spawn_heart(position: Vec3, rand: &mut JavaRandom) -> Particle {
-                let mut particle = spawn_base(position, Vec3::ZERO, rand);
-                particle.kind = Kind::Heart;
-                particle.base.motion = Vec3::new(
-                    particle.base.motion.x * 0.01,
-                    particle.base.motion.y * 0.01 + HEART_LIFT,
-                    particle.base.motion.z * 0.01,
-                );
-                particle.scale *= 12.0 / 16.0 * HEART_SCALE;
-                particle.max_age = HEART_AGE;
-                particle.tile = HEART_TILE;
-                particle
-            }
-
-            pub fn spawn_slime(position: Vec3, rand: &mut JavaRandom) -> Particle {
-                let mut particle = spawn_base(position, Vec3::ZERO, rand);
-                particle.kind = Kind::Slime;
-                particle.scale /= 2.0;
-                particle.tile = SLIME_TILE;
-                particle
-            }
-
-            pub fn spawn_item_poof(position: Vec3, item: Item, rand: &mut JavaRandom) -> Particle {
-                let mut particle = spawn_base(position, Vec3::ZERO, rand);
-                particle.kind = Kind::Slime;
-                particle.scale /= 2.0;
-                particle.tile = item.icon_tile(0).unwrap_or(0);
-                particle
-            }
-
-            pub fn spawn_portal(position: Vec3, drift: Vec3, rand: &mut JavaRandom) -> Particle {
-                let mut particle = spawn_base(position, drift, rand);
-                particle.kind = Kind::Portal;
-                particle.base.motion = drift;
-                particle.origin = position;
-
-                let shade = rand.next_float() * 0.6 + 0.4;
-                particle.scale = rand.next_float() * 0.2 + 0.5;
-                particle.color = [shade * 0.9, shade * 0.3, shade];
-                particle.max_age = rand.next_int_bound(PORTAL_AGE_SPREAD) + PORTAL_MIN_AGE;
-                particle.tile = rand.next_int_bound(PORTAL_TILES) as u8;
-                particle
-            }
-        }
-
-        impl Particle {
-            pub fn slowed_by(self, factor: f32) -> Particle {
-                let mut slowed = self;
-                slowed.base.motion.x *= factor as f64;
-                slowed.base.motion.y = (slowed.base.motion.y - 0.1) * factor as f64 + 0.1;
-                slowed.base.motion.z *= factor as f64;
-                slowed
-            }
-
-            pub fn scaled_by(self, factor: f32) -> Particle {
-                let mut smaller = self;
-                smaller.base.width = SIZE * factor as f64;
-                smaller.base.height = SIZE * factor as f64;
-                smaller.scale *= factor;
-                smaller
-            }
-
-            pub fn tick(&mut self, world_map: &World, _rand: &mut JavaRandom) {
-                self.base.begin_tick();
-                self.age += 1;
-
-                match self.kind {
-                    Kind::Lava => {
-                        self.base.motion.y -= LAVA_GRAVITY;
-                        self.base.r#move(world_map);
-                        self.apply_drag(LAVA_DRAG);
-                        self.apply_ground_friction();
-                    }
-                    Kind::Flame => {
-                        self.base.position.x += self.base.motion.x;
-                        self.base.position.y += self.base.motion.y;
-                        self.base.position.z += self.base.motion.z;
-                        self.apply_drag(FLAME_DRAG);
-                    }
-                    Kind::Smoke => {
-                        self.base.motion.y += SMOKE_LIFT;
-                        self.base.r#move(world_map);
-                        self.apply_drag(SMOKE_DRAG);
-                        self.apply_ground_friction();
-                    }
-                    _ => {
-                        self.base.r#move(world_map);
-                        self.apply_drag(DRAG);
-                        self.apply_ground_friction();
-                    }
-                }
-            }
-
-            fn apply_drag(&mut self, factor: f64) {
-                self.base.motion.x *= factor;
-                self.base.motion.y *= factor;
-                self.base.motion.z *= factor;
-            }
-
-            fn apply_ground_friction(&mut self) {
-                if self.base.on_ground {
-                    self.base.motion.x *= GROUND_FRICTION;
-                    self.base.motion.z *= GROUND_FRICTION;
-                }
-            }
-
-            pub fn is_expired(&self) -> bool {
-                self.age > self.max_age
-            }
-        }
+        pub use rosebed_entity_fx::particle::*;
     }
-
     pub mod arrow {
         //! PORT-STUB: `src/game/entity/Arrow.zig`; the launch, settle,
         //! raycast and flight bookkeeping are the original's, the collision
@@ -6080,7 +5043,7 @@ pub mod shim {
                     ticks_in_air: 0,
                     ticks_in_ground: 0,
                     in_ground: false,
-                    in_tile: Block::Air,
+                    in_tile: Block::air,
                     in_tile_metadata: 0,
                     tile: [0, 0, 0],
                     shake: 0,
@@ -6366,8 +5329,8 @@ pub mod shim {
         impl Kind {
             pub fn item(self) -> Item {
                 match self {
-                    Kind::Egg => Item::Egg,
-                    Kind::Snowball => Item::Snowball,
+                    Kind::Egg => Item::egg,
+                    Kind::Snowball => Item::snowball,
                 }
             }
         }
@@ -6762,7 +5725,7 @@ pub mod shim {
             }
 
             pub fn dropped_item(_kind: Kind) -> Id {
-                Id::Item(Item::Minecart)
+                Id::Item(Item::minecart)
             }
 
             pub fn to_record(&self) -> entity_nbt::Record {
@@ -7255,7 +6218,7 @@ pub mod shim {
                 // painting-overlap scan are not modelled; a painting stays
                 // while the block it hangs on is still there.
                 world_map.get_block(BlockPos::new(self.tile[0], self.tile[1], self.tile[2]))
-                    != Block::Air
+                    != Block::air
             }
 
             pub fn to_record(&self) -> super::world::entity_nbt::Record {
@@ -7321,7 +6284,7 @@ mod tests_items {
         let player = shim::player::Player::spawn(Vec3::new(8.0, 1.0, 8.0));
         entities.throw_from_player(
             &player,
-            Stack::new(item::Id::Block(block::Block::Stone), 1),
+            Stack::new(item::Id::Block(block::Block::stone), 1),
             &mut rand,
         );
 
@@ -7346,7 +6309,7 @@ mod tests_items {
         let mut player = shim::player::Player::spawn(Vec3::new(8.0, 1.0, 8.0));
         entities.drop_stack(
             BlockPos::new(8, 1, 8),
-            Stack::new(item::Id::Block(block::Block::Stone), 3),
+            Stack::new(item::Id::Block(block::Block::stone), 3),
             &mut rand,
         );
         entities.items[0].pickup_delay = 0;
@@ -7362,12 +6325,12 @@ mod tests_items {
     fn picking_up_wood_or_leather_earns_the_achievement_that_hangs_off_it() {
         let cases = [
             (
-                item::Id::Block(block::Block::Log),
-                shim::achievements::Id::MineWood,
+                item::Id::Block(block::Block::log),
+                achievements::Id::MineWood,
             ),
             (
-                item::Id::Item(item::Item::Leather),
-                shim::achievements::Id::KillCow,
+                item::Id::Item(item::Item::leather),
+                achievements::Id::KillCow,
             ),
         ];
 
@@ -7395,7 +6358,7 @@ mod tests_items {
         let mut player = shim::player::Player::spawn(Vec3::new(8.0, 1.0, 8.0));
         entities.drop_stack(
             BlockPos::new(8, 1, 8),
-            Stack::new(item::Id::Block(block::Block::Planks), 1),
+            Stack::new(item::Id::Block(block::Block::planks), 1),
             &mut rand,
         );
         entities.items[0].pickup_delay = 0;
@@ -7413,13 +6376,13 @@ mod tests_items {
 
         let mut player = shim::player::Player::spawn(Vec3::new(8.0, 1.0, 8.0));
         for slot in &mut player.inventory.slots {
-            *slot = Some(Stack::new(item::Id::Block(block::Block::Stone), 64));
+            *slot = Some(Stack::new(item::Id::Block(block::Block::stone), 64));
         }
         player.inventory.slots[0].as_mut().unwrap().count = 63;
 
         entities.drop_stack(
             BlockPos::new(8, 1, 8),
-            Stack::new(item::Id::Block(block::Block::Stone), 5),
+            Stack::new(item::Id::Block(block::Block::stone), 5),
             &mut rand,
         );
         entities.items[0].pickup_delay = 0;
@@ -7440,7 +6403,7 @@ mod tests_items {
         let mut player = shim::player::Player::spawn(Vec3::new(8.0, 1.0, 8.0));
         entities.drop_stack(
             BlockPos::new(8, 1, 8),
-            Stack::new(item::Id::Block(block::Block::Stone), 3),
+            Stack::new(item::Id::Block(block::Block::stone), 3),
             &mut rand,
         );
         entities.items[0].pickup_delay = 0;
@@ -7455,11 +6418,11 @@ mod tests_items {
         assert!((player.base.position.x - swallowed.base.position.x).abs() < 0.1);
 
         for slot in &mut player.inventory.slots {
-            *slot = Some(Stack::new(item::Id::Item(item::Item::Coal), 64));
+            *slot = Some(Stack::new(item::Id::Item(item::Item::coal), 64));
         }
         entities.drop_stack(
             BlockPos::new(8, 1, 8),
-            Stack::new(item::Id::Block(block::Block::Stone), 3),
+            Stack::new(item::Id::Block(block::Block::stone), 3),
             &mut rand,
         );
         entities.items[0].pickup_delay = 0;
@@ -7479,7 +6442,7 @@ mod tests_items {
         let mut player = shim::player::Player::spawn(Vec3::new(8.0, 1.0, 8.0));
         entities.drop_stack(
             BlockPos::new(8, 1, 8),
-            Stack::new(item::Id::Block(block::Block::Stone), 1),
+            Stack::new(item::Id::Block(block::Block::stone), 1),
             &mut rand,
         );
         entities.items[0].pickup_delay = 0;
@@ -7503,7 +6466,7 @@ mod tests_items {
         let mut player = shim::player::Player::spawn(Vec3::new(0.0, 1.0, 0.0));
         entities.drop_stack(
             BlockPos::new(8, 1, 8),
-            Stack::new(item::Id::Block(block::Block::Stone), 1),
+            Stack::new(item::Id::Block(block::Block::stone), 1),
             &mut rand,
         );
         entities.items[0].pickup_delay = 0;
@@ -7521,10 +6484,10 @@ mod tests_items {
 
         entities.drop_stack(
             BlockPos::new(0, 1, 0),
-            Stack::new(item::Id::Block(block::Block::Stone), 1),
+            Stack::new(item::Id::Block(block::Block::stone), 1),
             &mut w.rand,
         );
-        entities.spawn_falling_block(BlockPos::new(0, 5, 0), block::Block::Sand);
+        entities.spawn_falling_block(BlockPos::new(0, 5, 0), block::Block::sand);
         entities.spawn_pig(Vec3::new(0.0, 1.0, 0.0));
         entities.spawn_sheep(Vec3::new(0.0, 1.0, 0.0), &mut w.rand);
         entities.spawn_cow(Vec3::new(0.0, 1.0, 0.0));
@@ -7548,7 +6511,7 @@ mod tests_items {
 
         assert_eq!(drops.count as usize, entities.items.len());
         for wool in &entities.items {
-            assert_eq!(item::Id::Block(block::Block::Wool), wool.stack.id);
+            assert_eq!(item::Id::Block(block::Block::wool), wool.stack.id);
             assert_eq!(12, wool.stack.meta);
             assert_eq!(1, wool.stack.count);
             approx(65.0, wool.base.position.y, 1.0e-9);
@@ -7581,7 +6544,7 @@ mod tests_entities {
             shim::world::Dispensed {
                 pos: BlockPos::new(8, 2, 8),
                 step: [1, 0],
-                stack: Stack::new(item::Id::Item(item::Item::Egg), 1),
+                stack: Stack::new(item::Id::Item(item::Item::egg), 1),
             },
             &mut rand,
         );
@@ -7600,7 +6563,7 @@ mod tests_entities {
             shim::world::Dispensed {
                 pos: BlockPos::new(8, 2, 8),
                 step: [1, 0],
-                stack: Stack::new(item::Id::Item(item::Item::Snowball), 1),
+                stack: Stack::new(item::Id::Item(item::Item::snowball), 1),
             },
             &mut rand,
         );
@@ -7665,7 +6628,7 @@ mod tests_entities {
             shim::world::Dispensed {
                 pos: BlockPos::new(8, 12, 8),
                 step: [0, 1],
-                stack: Stack::new(item::Id::Block(block::Block::Cobblestone), 1),
+                stack: Stack::new(item::Id::Block(block::Block::cobblestone), 1),
             },
             &mut rand,
         );
@@ -7691,7 +6654,7 @@ mod tests_entities {
             shim::world::Dispensed {
                 pos: BlockPos::new(8, 12, 8),
                 step: [-1, 0],
-                stack: Stack::new(item::Id::Item(item::Item::Arrow), 1),
+                stack: Stack::new(item::Id::Item(item::Item::arrow), 1),
             },
             &mut rand,
         );
@@ -7716,7 +6679,7 @@ mod tests_entities {
             shim::world::Dispensed {
                 pos: BlockPos::new(8, 12, 8),
                 step: [0, 1],
-                stack: Stack::new(item::Id::Block(block::Block::Cobblestone), 1),
+                stack: Stack::new(item::Id::Block(block::Block::cobblestone), 1),
             },
             &mut rand,
         );
@@ -7739,7 +6702,7 @@ mod tests_entities {
 
         entities
             .particles
-            .push(shim::particle::Particle::spawn_lava(
+            .push(shim::particle::spawn_lava(
                 Vec3::new(8.0, 10.0, 8.0),
                 &mut rand,
             ));
@@ -7781,7 +6744,7 @@ mod tests_entities {
     }
 
     fn record_splash(
-        context: *mut std::ffi::c_void,
+        context: *mut (),
         sound: shim::assets::Sound,
         _at: Vec3,
         volume: f32,
@@ -7795,7 +6758,7 @@ mod tests_entities {
         this.count += 1;
     }
 
-    fn ignore_record(_context: *mut std::ffi::c_void, _name: Option<&str>, _pos: BlockPos) {}
+    fn ignore_record(_context: *mut (), _name: Option<&[u8]>, _pos: BlockPos) {}
 
     #[test]
     fn hitting_the_water_is_heard_and_the_loudest_a_fall_can_splash_is_full_volume() {
@@ -7808,7 +6771,7 @@ mod tests_entities {
             count: 0,
         };
         w.sound_sink = Some(shim::world::SoundSink {
-            context: &mut heard as *mut SplashSound as *mut std::ffi::c_void,
+            context: &mut heard as *mut SplashSound as *mut (),
             play_sound: record_splash,
             play_record: ignore_record,
         });
@@ -7889,13 +6852,13 @@ mod tests_entities {
             [255, 255, 255],
             &mut rand,
         );
-        let hit = entities.particles[0];
+        let hit = entities.particles[0].clone();
 
         let mut same_rand = JavaRandom::new(4);
         let _ = same_rand.next_double();
         let _ = same_rand.next_double();
         let _ = same_rand.next_double();
-        let plain = shim::particle::Particle::spawn(Vec3::ZERO, Vec3::ZERO, 1, &mut same_rand);
+        let plain = shim::particle::spawn(Vec3::ZERO, Vec3::ZERO, 1, &mut same_rand);
 
         assert!(hit.scale < plain.scale);
         approx(
@@ -7916,7 +6879,7 @@ mod tests_entities {
         for x in [9.4, 9.5] {
             entities.drop_stack(
                 BlockPos::new(8, 1, 8),
-                Stack::new(item::Id::Block(block::Block::Stone), 1),
+                Stack::new(item::Id::Block(block::Block::stone), 1),
                 &mut rand,
             );
             let item = entities.items.last_mut().unwrap();
@@ -7941,7 +6904,7 @@ mod tests_entities {
         player.health = 0;
         entities.drop_stack(
             BlockPos::new(8, 1, 8),
-            Stack::new(item::Id::Block(block::Block::Stone), 1),
+            Stack::new(item::Id::Block(block::Block::stone), 1),
             &mut rand,
         );
         entities.items[0].pickup_delay = 0;
@@ -8137,7 +7100,7 @@ mod tests_pick {
     #[test]
     fn a_painting_whose_wall_is_gone_falls_as_an_item_where_it_hung() {
         let mut w = shim::world::testing::flat_world(1);
-        w.set_block_with_notify(BlockPos::new(8, 4, 8), block::Block::Stone);
+        w.set_block_with_notify(BlockPos::new(8, 4, 8), block::Block::stone);
 
         let mut entities = Entities::new();
         let hung = shim::painting::Painting::place([8, 4, 8], 0, shim::painting::Art::Kebab);
@@ -8150,7 +7113,7 @@ mod tests_pick {
         assert_eq!(1, entities.paintings.len());
         assert_eq!(0, entities.items.len());
 
-        w.set_block_with_notify(BlockPos::new(8, 4, 8), block::Block::Air);
+        w.set_block_with_notify(BlockPos::new(8, 4, 8), block::Block::air);
         for _ in 0..shim::painting::Painting::RECHECK_TICKS * 2 {
             entities.tick_paintings(&w, &mut rand);
         }
@@ -8158,7 +7121,7 @@ mod tests_pick {
         assert_eq!(1, entities.items.len());
 
         let dropped = &entities.items[0];
-        assert_eq!(item::Id::Item(item::Item::Painting), dropped.stack.id);
+        assert_eq!(item::Id::Item(item::Item::painting), dropped.stack.id);
         approx(hung.position.x, dropped.base.position.x, 1.0e-6);
         approx(hung.position.z, dropped.base.position.z, 1.0e-6);
     }
@@ -8168,7 +7131,7 @@ mod tests_pick {
         let mut entities = Entities::new();
         let mut rand = JavaRandom::new(4);
 
-        let plate = block::Block::PressurePlateStone;
+        let plate = block::Block::pressure_plate_stone;
         let bounds = plate.selection_bounds(0);
 
         for _ in 0..64 {
@@ -8300,7 +7263,7 @@ mod tests_pick {
             solo_tick(&mut entities, &mut w, &mut player, &mut rand);
             assert_eq!(
                 earns,
-                player.earned.contains(shim::achievements::Id::KillEnemy)
+                player.earned.contains(achievements::Id::KillEnemy)
             );
         }
     }
@@ -8308,7 +7271,7 @@ mod tests_pick {
     #[test]
     fn a_mob_standing_on_a_cactus_is_pricked_by_it() {
         let mut w = shim::world::testing::flat_world(1);
-        w.set_block(BlockPos::new(8, 1, 8), block::Block::Cactus);
+        w.set_block(BlockPos::new(8, 1, 8), block::Block::cactus);
 
         let mut entities = Entities::new();
         let mut rand = JavaRandom::new(3);
@@ -8344,7 +7307,7 @@ mod tests_pick {
         }
 
         solo_tick(&mut entities, &mut w, &mut player, &mut rand);
-        assert!(!player.earned.contains(shim::achievements::Id::KillEnemy));
+        assert!(!player.earned.contains(achievements::Id::KillEnemy));
     }
 
     #[test]
@@ -8542,7 +7505,7 @@ mod tests_pick {
 
         entities.drop_stack(
             BlockPos::new(8, 1, 8),
-            Stack::new(item::Id::Item(item::Item::Bone), 1),
+            Stack::new(item::Id::Item(item::Item::bone), 1),
             &mut rand,
         );
         for dropped in &mut entities.items {
@@ -8561,8 +7524,8 @@ mod tests_pick {
         }
 
         assert_eq!(0, entities.items.len());
-        assert!(held_count(&close_by, item::Id::Item(item::Item::Bone)) > 0);
-        assert_eq!(0, held_count(&distant, item::Id::Item(item::Item::Bone)));
+        assert!(held_count(&close_by, item::Id::Item(item::Item::bone)) > 0);
+        assert_eq!(0, held_count(&distant, item::Id::Item(item::Item::bone)));
     }
 
     #[test]
@@ -8600,7 +7563,7 @@ mod tests_pick {
     #[test]
     fn fire_standing_on_the_ground_smokes_from_its_upper_half() {
         let mut world_map = shim::world::testing::flat_world(64);
-        world_map.set_block(BlockPos::new(8, 64, 8), block::Block::Fire);
+        world_map.set_block(BlockPos::new(8, 64, 8), block::Block::fire);
 
         let mut entities = Entities::new();
         let mut rand = JavaRandom::new(7);
@@ -8618,8 +7581,8 @@ mod tests_pick {
     fn fire_clinging_to_a_wall_smokes_along_that_wall_only() {
         let mut world_map = shim::world::World::new();
         let chunk = world_map.create_chunk(0, 0);
-        chunk.set_block(8, 65, 8, block::Block::Fire);
-        chunk.set_block(7, 65, 8, block::Block::Planks);
+        chunk.set_block(8, 65, 8, block::Block::fire);
+        chunk.set_block(7, 65, 8, block::Block::planks);
 
         let mut entities = Entities::new();
         let mut rand = JavaRandom::new(7);
@@ -8636,7 +7599,7 @@ mod tests_pick {
     fn fire_with_nothing_to_burn_beside_it_makes_no_smoke() {
         let mut world_map = shim::world::World::new();
         let chunk = world_map.create_chunk(0, 0);
-        chunk.set_block(8, 65, 8, block::Block::Fire);
+        chunk.set_block(8, 65, 8, block::Block::fire);
 
         let mut entities = Entities::new();
         let mut rand = JavaRandom::new(7);
@@ -8801,7 +7764,7 @@ mod tests_misc {
         entities.tick_arrows(&w, &roster(&mut [&mut player]), &mut rand);
         assert_eq!(0, entities.arrows.len());
         assert_eq!(
-            item::Id::Item(item::Item::Arrow),
+            item::Id::Item(item::Item::arrow),
             player.inventory.slots[0].unwrap().id
         );
         assert_eq!(1, player.inventory.slots[0].unwrap().count);
@@ -8837,7 +7800,7 @@ mod tests_thrown {
     fn walled_world() -> shim::world::World {
         let mut w = shim::world::testing::flat_world(1);
         for y in 1..=4 {
-            w.set_block_with_notify(BlockPos::new(12, y, 8), block::Block::Stone);
+            w.set_block_with_notify(BlockPos::new(12, y, 8), block::Block::stone);
         }
         w
     }
@@ -8961,7 +7924,6 @@ mod tests_thrown {
 
 #[cfg(test)]
 mod tests_arrows {
-    use std::ffi::c_void;
 
     use super::*;
 
@@ -8977,7 +7939,7 @@ mod tests_arrows {
     }
 
     fn log_record(
-        context: *mut c_void,
+        context: *mut (),
         sound: shim::assets::Sound,
         _at: Vec3,
         _volume: f32,
@@ -8988,7 +7950,7 @@ mod tests_arrows {
         log.keys.push(sound.key);
     }
 
-    fn log_ignore_record(_context: *mut c_void, _name: Option<&str>, _pos: BlockPos) {}
+    fn log_ignore_record(_context: *mut (), _name: Option<&[u8]>, _pos: BlockPos) {}
 
     fn log_index_of(log: &SoundLog, key: &str) -> Option<usize> {
         log.keys.iter().position(|heard| *heard == key)
@@ -9023,12 +7985,12 @@ mod tests_arrows {
     fn an_arrow_is_heard_landing_both_in_a_wall_and_in_a_mob() {
         let mut w = shim::world::testing::flat_world(1);
         for y in 1..=4 {
-            w.set_block_with_notify(BlockPos::new(12, y, 8), block::Block::Stone);
+            w.set_block_with_notify(BlockPos::new(12, y, 8), block::Block::stone);
         }
 
         let mut heard = SoundLog { keys: Vec::new() };
         w.sound_sink = Some(shim::world::SoundSink {
-            context: &mut heard as *mut SoundLog as *mut c_void,
+            context: &mut heard as *mut SoundLog as *mut (),
             play_sound: log_record,
             play_record: log_ignore_record,
         });

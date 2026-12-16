@@ -5,4 +5,14 @@ edition = "2024"
 
 [dependencies]
 rosebed-core = { path = "../rosebed-core" }
+rosebed-achievements = { path = "../rosebed-achievements" }
+rosebed-block = { path = "../rosebed-block" }
+rosebed-chunk = { path = "../rosebed-chunk" }
+rosebed-entity = { path = "../rosebed-entity" }
+rosebed-entity-fx = { path = "../rosebed-entity-fx" }
+rosebed-game-physics = { path = "../rosebed-game-physics" }
+rosebed-inventory = { path = "../rosebed-inventory" }
+rosebed-item = { path = "../rosebed-item" }
+rosebed-projectiles = { path = "../rosebed-projectiles" }
+rosebed-world = { path = "../rosebed-world" }
 
