@@ -201,7 +201,7 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/world/portal.zig` | 19,6 | done |
 | `src/world/rail.zig` | 13,4 | not started |
 | `src/world/random_tick.zig` | 17,1 | done |
-| `src/world/redstone.zig` | 51,8 | not started |
+| `src/world/redstone.zig` | 51,8 | done |
 | `src/world/RegionFile.zig` | 11,2 | done |
 | `src/world/root.zig` | 3,7 | not started |
 | `src/world/save.zig` | 43,6 | done |
