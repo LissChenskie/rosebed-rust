@@ -156,7 +156,7 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/server/handshake_test.zig` | 72,1 | not started |
 | `src/server/main.zig` | 33 | not started |
 | `src/server/root.zig` | 0,2 | not started |
-| `src/server/Session.zig` | 100,1 | not started |
+| `src/server/Session.zig` | 100,1 | done |
 | `src/world/block.zig` | 124,4 | done |
 | `src/world/block_update.zig` | 48,6 | not started |
 | `src/world/BlockPos.zig` | 0,9 | done |

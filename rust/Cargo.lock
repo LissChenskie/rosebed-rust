@@ -242,6 +242,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rosebed-server"
+version = "0.1.0"
+dependencies = [
+ "rosebed-core",
+ "rosebed-net",
+]
+
+[[package]]
 name = "rosebed-settings"
 version = "0.1.0"
 dependencies = [
