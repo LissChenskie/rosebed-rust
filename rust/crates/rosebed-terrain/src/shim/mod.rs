@@ -1,18 +1,20 @@
-//! Minimal local shims for the dependencies the ported modules use.
+//! Thin adapters between the ported terrain code and the real workspace
+//! crates, plus the two local shims that cannot be replaced.
 //!
-//! The full ports live elsewhere (or are being ported in parallel), so this
-//! module extracts only the pieces `TerrainGenerator.zig` and `generator.zig`
-//! touch from their Zig dependencies. Every shim keeps the original signatures
-//! and the behavior for the extracted subset; anything left out is called out
-//! in a `PORT-STUB` comment.
+//! `caves`, `lakes`, `springs`, `dungeons` and `decorate` forward to their real
+//! ports in `rosebed-worldgen-features` / `rosebed-decorate`; `chunk` adapts
+//! `rosebed-chunk` for an out-of-scope dependent; `bridge` holds the type
+//! conversions those adapters need. `world` stays local because `rosebed-world`
+//! sits above this crate, and `density` keeps the `fill` loop because the real
+//! one is typed to `rosebed-worldgen`'s reduced `Block` shim.
 
+pub(crate) mod bridge;
 pub mod caves;
 pub mod chunk;
 pub mod decorate;
 pub mod density;
 pub mod dungeons;
 pub mod lakes;
-pub mod nether_generator;
 pub mod springs;
 pub mod world;
 

@@ -1,9 +1,12 @@
 //! PORT-STUB: minimal `World`, extracted from `src/world/World.zig`.
 //!
-//! Only the chunk storage and the block access / generation seam
-//! `TerrainGenerator.zig`, `generator.zig` and their tests use are included.
-//! Lighting, neighbor notifications, scheduled updates, entities and
-//! persistence are not ported.
+//! The real `World` lives in `rosebed-world`, but it cannot be used here: this
+//! crate is below it in the dependency graph (`rosebed-world` -> `rosebed-light`
+//! -> `rosebed-terrain`), so depending on it would be a cycle, and its `World`
+//! is built on its own chunk/block shims anyway. Only the chunk storage and the
+//! block access / generation seam `TerrainGenerator.zig`, `generator.zig` and
+//! their tests use are included. Lighting, neighbor notifications, scheduled
+//! updates, entities and persistence are not ported.
 
 use std::collections::HashMap;
 

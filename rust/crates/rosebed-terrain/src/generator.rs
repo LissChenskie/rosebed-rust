@@ -1,9 +1,10 @@
 //! Port of `src/world/gen/generator.zig`.
 
+use rosebed_nether::nether_generator::{NetherGenerator, TEMPERATURE};
 use rosebed_worldgen::climate::Sample;
 
+use crate::shim::bridge;
 use crate::shim::chunk::Chunk;
-use crate::shim::nether_generator::{NetherGenerator, TEMPERATURE};
 use crate::shim::world::{ShapeGenerator, World};
 use crate::shim::GenResult;
 use crate::terrain_generator::TerrainGenerator;
@@ -85,7 +86,11 @@ impl Generator {
     pub fn generate_shape(&mut self, chunk: &mut Chunk) {
         match self {
             Generator::Overworld(generator) => generator.generate_shape(chunk),
-            Generator::Nether(generator) => generator.generate_shape(chunk),
+            Generator::Nether(generator) => {
+                let mut target = bridge::nether_chunk_from(chunk);
+                generator.generate_shape(&mut target);
+                bridge::copy_back_from_nether_chunk(chunk, &target);
+            }
         }
     }
 
@@ -97,14 +102,21 @@ impl Generator {
     ) -> GenResult<()> {
         match self {
             Generator::Overworld(generator) => generator.decorate_chunk(world_map, chunk_x, chunk_z),
-            Generator::Nether(generator) => generator.decorate_chunk(world_map, chunk_x, chunk_z),
+            Generator::Nether(generator) => {
+                let mut mirror = bridge::nether_world_from(world_map);
+                generator.decorate_chunk(&mut mirror, chunk_x, chunk_z);
+                bridge::copy_back_from_nether_world(world_map, &mirror);
+                Ok(())
+            }
         }
     }
 
     pub fn sample_climate(&self, x: i32, z: i32) -> Sample {
         match self {
             Generator::Overworld(generator) => generator.sample_climate(x, z),
-            Generator::Nether(generator) => generator.sample_climate(x, z),
+            Generator::Nether(generator) => {
+                bridge::from_nether_sample(generator.sample_climate(x, z))
+            }
         }
     }
 
