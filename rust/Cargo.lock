@@ -167,8 +167,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "rosebed-render-gl"
+version = "0.1.0"
+dependencies = [
+ "rosebed-core",
+]
+
+[[package]]
 name = "rosebed-runtime"
 version = "0.1.0"
+
+[[package]]
+name = "rosebed-save"
+version = "0.1.0"
+dependencies = [
+ "rosebed-core",
+]
 
 [[package]]
 name = "rosebed-settings"
