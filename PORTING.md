@@ -63,7 +63,7 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/game/Freecam.zig` | 2,9 | done |
 | `src/game/interact.zig` | 18,9 | not started |
 | `src/game/Inventory.zig` | 10,7 | done |
-| `src/game/Level.zig` | 36,6 | not started |
+| `src/game/Level.zig` | 36,6 | done |
 | `src/game/mob.zig` | 8,5 | not started |
 | `src/game/mob_spawner.zig` | 10,9 | not started |
 | `src/game/options_file.zig` | 13,3 | done |
