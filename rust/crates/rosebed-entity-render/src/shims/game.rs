@@ -1,9 +1,16 @@
 //! PORT-STUB: stands in for `src/game/` (Entity, Animal, Player and every mob
 //! struct `entity_render.zig` names).
 //!
-//! The structs carry the fields the renderer reads, and the small interpolation
-//! helpers (`renderYaw`, `headYaw`, `limbSwingPhase`, ...) are copied from the
-//! original. Simulation, spawning rules, AI and drops are omitted.
+//! `rosebed-entity` and the mob crates are full simulation ports: their types
+//! are non-Copy and their spawn/tick entry points take `&World`, while this
+//! renderer consumes Copy render snapshots (entities are passed by value and
+//! copied freely in tests). Replacing them would change every signature in the
+//! 4.6k-line renderer, and the Player, particle, projectile, boat/minecart,
+//! painting and item-entity stand-ins here have no counterpart in the crates
+//! this port was scoped to. The structs carry the fields the renderer reads,
+//! and the small interpolation helpers (`renderYaw`, `headYaw`,
+//! `limbSwingPhase`, ...) are faithful copies of the original. Simulation,
+//! spawning rules, AI and drops are omitted.
 
 #![allow(dead_code)]
 #![allow(non_upper_case_globals)]

@@ -547,7 +547,6 @@ dependencies = [
  "rosebed-inventory",
  "rosebed-render-core",
  "rosebed-render-gl",
- "rosebed-textures",
 ]
 
 [[package]]

@@ -1,15 +1,20 @@
 //! PORT-STUB: stands in for `src/render/chunk_mesher.zig`.
 //!
-//! The face table, plain cube meshing, item-box meshing and the piston head /
-//! shaft are ported because the entity renderer uses them directly. Full chunk
-//! meshing is reduced to the plain cube path.
+//! `rosebed-chunk-mesher` is the real port, but every entry point is
+//! parameterised over that crate's own local shim world: its `Block` is a
+//! closed enum, and its `ChunkView`, `FaceTextures` and `Bounds` are its own
+//! structs. Converting `rosebed-world`/`rosebed-block` values into them is
+//! lossy (the real block id space is 256 wide with no fallback variant), so
+//! this crate keeps the small subset it uses. The face table, plain cube
+//! meshing, item-box meshing and the piston head / shaft are ported because
+//! the entity renderer uses them directly.
 
 #![allow(dead_code)]
+use rosebed_atlas::atlas;
 use rosebed_render_core::item_lighting;
 use rosebed_render_core::mesh_builder::MeshBuilder;
 
-use super::atlas;
-use super::colorizer::Colorizer;
+use rosebed_render_gl::colorizer::{self, Colorizer};
 use super::world::block::{Bounds, FaceTextures, Side};
 use super::world::{BlockPos, ChunkView};
 
@@ -129,7 +134,7 @@ pub fn build_cube(
             [uv.u0, v_near],
             [uv.u0, v_far],
         ];
-        mesh.quad(positions, uvs, shade_color(face.shade, Colorizer::WHITE));
+        mesh.quad(positions, uvs, shade_color(face.shade, colorizer::WHITE));
     }
 }
 
@@ -224,7 +229,7 @@ pub struct Climate {
 }
 
 pub fn climate_at(world_map: &ChunkView, x: i32, z: i32) -> Climate {
-    let width = super::world::Chunk::WIDTH as i32;
+    let width = super::world::CHUNK_WIDTH as i32;
     let chunk = match world_map.get_chunk(x.div_euclid(width), z.div_euclid(width)) {
         Some(chunk) => chunk,
         None => return Climate::default(),
@@ -248,7 +253,6 @@ fn reaches_face(bounds: Bounds, side: Side) -> bool {
         Side::South => bounds.max[2] == 1.0,
         Side::West => bounds.min[0] == 0.0,
         Side::East => bounds.max[0] == 1.0,
-        Side::Missing => false,
     }
 }
 
@@ -302,7 +306,7 @@ fn build_bounded_box_turned(
         mesh.quad(
             quad.positions,
             quad.uvs,
-            shade_color(face.shade * brightness, Colorizer::WHITE),
+            shade_color(face.shade * brightness, colorizer::WHITE),
         );
     }
 }
@@ -370,7 +374,6 @@ fn piston_shaft_box(metadata: u8, length: f32) -> Bounds {
         Side::South => Bounds { min: [low, low, 1.0 - plate - length], max: [high, high, 1.0 - plate] },
         Side::West => Bounds { min: [plate, low, low], max: [plate + length, high, high] },
         Side::East => Bounds { min: [1.0 - plate - length, low, low], max: [1.0 - plate, high, high] },
-        Side::Missing => Bounds::CUBE,
     }
 }
 
@@ -419,7 +422,7 @@ fn build_piston_shaft(
             [u_high, v_high],
         ];
         let color = if let Some(lit) = brightness {
-            shade_color(quad.shade * lit, Colorizer::WHITE)
+            shade_color(quad.shade * lit, colorizer::WHITE)
         } else {
             [255, 255, 255, 255]
         };
@@ -477,7 +480,7 @@ pub fn build_block_at(
     metadata: u8,
     pos: BlockPos,
     origin: [f32; 3],
-    colorizer: Colorizer,
+    colorizer: Colorizer<'_>,
     climate: Climate,
     options: Options,
 ) {
@@ -489,7 +492,7 @@ pub fn build_block_at(
         target,
         world_map,
         id,
-        Bounds::CUBE,
+        Bounds::new([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]),
         id.face_textures(),
         None,
         pos,

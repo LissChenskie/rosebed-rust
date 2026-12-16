@@ -16,13 +16,13 @@ use rosebed_render_core::mesh_testing;
 #[path = "shims/mod.rs"]
 mod shims;
 
-use shims::atlas;
+use rosebed_atlas::atlas;
 use shims::chunk_mesher;
 #[allow(unused_imports)]
-use shims::colorizer::{self, Colorizer};
+use rosebed_render_gl::colorizer::{self, Colorizer};
 use shims::game;
 use shims::held_item;
-use shims::mob_model;
+use rosebed_mob_model::mob_model;
 use shims::world;
 
 const WHITE: [u8; 4] = [255, 255, 255, 255];
@@ -399,7 +399,7 @@ fn append_shadow_on_block(
 pub fn append_moving_piston(
     mesh: &mut MeshBuilder,
     world_map: &world::World,
-    colorizer: Colorizer,
+    colorizer: Colorizer<'_>,
     pos: world::BlockPos,
     state: world::piston::Moving,
     partial_ticks: f32,
@@ -413,7 +413,13 @@ pub fn append_moving_piston(
         return;
     }
 
-    let shift = state.displacement(partial_ticks);
+    let along = state.offset(partial_ticks);
+    let delta = state.facing.step();
+    let shift = [
+        along * delta[0] as f32,
+        along * delta[1] as f32,
+        along * delta[2] as f32,
+    ];
     let cell = mesh.local(pos.x as f64, pos.y as f64, pos.z as f64);
     let carried: [f32; 3] = [cell[0] + shift[0], cell[1] + shift[1], cell[2] + shift[2]];
     let options = chunk_mesher::Options {
@@ -604,7 +610,7 @@ pub fn append_pig(
         world_map,
         pig.animal,
         partial_ticks,
-        mob_model::pig,
+        mob_model::PIG,
         Trim::default(),
     );
 }
@@ -620,7 +626,7 @@ pub fn append_pig_saddle(
         world_map,
         pig.animal,
         partial_ticks,
-        mob_model::pig_saddle,
+        mob_model::PIG_SADDLE,
         Trim::default(),
     );
 }
@@ -636,7 +642,7 @@ pub fn append_sheep(
         world_map,
         sheep.animal,
         partial_ticks,
-        mob_model::sheep,
+        mob_model::SHEEP,
         Trim::default(),
     );
 }
@@ -652,7 +658,7 @@ pub fn append_cow(
         world_map,
         cow.animal,
         partial_ticks,
-        mob_model::cow,
+        mob_model::COW,
         Trim::default(),
     );
 }
@@ -668,7 +674,7 @@ pub fn append_chicken(
         world_map,
         chicken.animal,
         partial_ticks,
-        mob_model::chicken,
+        mob_model::CHICKEN,
         Trim {
             wing_flap: chicken.wing_flap(partial_ticks),
             ..Default::default()
@@ -687,7 +693,7 @@ pub fn append_sheep_fur(
         world_map,
         sheep.animal,
         partial_ticks,
-        mob_model::sheep_fur,
+        mob_model::SHEEP_FUR,
         Trim {
             tint: fleece_colors[sheep.fleece_color as usize],
             ..Default::default()
@@ -698,8 +704,8 @@ pub fn append_sheep_fur(
 pub const player_scale: f32 = 15.0 / 16.0;
 const sleep_corpse_rotation: f32 = std::f32::consts::PI / 2.0;
 
-const ALL_BIPED_PARTS_SHOWN: [bool; mob_model::biped_part_count] =
-    [true; mob_model::biped_part_count];
+const ALL_BIPED_PARTS_SHOWN: [bool; mob_model::BIPED_PART_COUNT] =
+    [true; mob_model::BIPED_PART_COUNT];
 
 pub fn append_player(
     mesh: &mut MeshBuilder,
@@ -714,7 +720,7 @@ pub fn append_player(
         player,
         holding_item,
         partial_ticks,
-        mob_model::biped,
+        mob_model::BIPED,
         &ALL_BIPED_PARTS_SHOWN,
     );
 }
@@ -743,7 +749,7 @@ fn biped_parts(
     player: game::Player,
     holding_item: bool,
     partial_ticks: f32,
-) -> [mob_model::Part; mob_model::biped_part_count] {
+) -> [mob_model::Part; mob_model::BIPED_PART_COUNT] {
     mob_model::biped_posed(
         model,
         mob_model::BipedPose {
@@ -780,7 +786,7 @@ fn biped_pose(
         },
         roll: if asleep { sleep_corpse_rotation } else { 0.0 },
         spin: if asleep { sleep_corpse_rotation } else { 0.0 },
-        lift: mob_model::living_lift * player_scale,
+        lift: mob_model::LIVING_LIFT * player_scale,
         scale: [player_scale; 3],
         ..Default::default()
     }
@@ -820,8 +826,8 @@ pub fn append_player_head_block(
     id: world::Block,
 ) {
     let first_vertex = mesh.vertices.len();
-    let parts = biped_parts(mob_model::biped, player, holding_item, partial_ticks);
-    let head = parts[mob_model::biped.head_index];
+    let parts = biped_parts(mob_model::BIPED, player, holding_item, partial_ticks);
+    let head = parts[mob_model::BIPED.head_index];
     let pose = biped_pose(mesh, world_map, player, partial_ticks);
 
     held_item::append_block(
@@ -895,7 +901,7 @@ pub fn append_slime(
         world_map,
         slime.animal,
         partial_ticks,
-        mob_model::slime_body,
+        mob_model::SLIME_BODY,
         Trim {
             scale: slime_scale(slime, partial_ticks),
             ..Default::default()
@@ -914,7 +920,7 @@ pub fn append_slime_shell(
         world_map,
         slime.animal,
         partial_ticks,
-        mob_model::slime_shell,
+        mob_model::SLIME_SHELL,
         Trim {
             scale: slime_scale(slime, partial_ticks),
             ..Default::default()
@@ -939,7 +945,7 @@ pub fn append_squid(
         yaw: squid.animal.render_yaw(partial_ticks) * TO_RADIANS,
         pitch: squid.render_tilt(partial_ticks) * TO_RADIANS,
         spin: squid.render_spin(partial_ticks) * TO_RADIANS,
-        lift: squid_lift + mob_model::living_lift,
+        lift: squid_lift + mob_model::LIVING_LIFT,
         ..Default::default()
     };
 
@@ -953,8 +959,8 @@ pub fn append_squid(
         mob_model::append_part(
             mesh,
             part,
-            mob_model::squid.texture_width,
-            mob_model::squid.texture_height,
+            mob_model::squid().texture_width,
+            mob_model::squid().texture_height,
             pose,
             Lit {
                 material,
@@ -984,7 +990,7 @@ pub fn append_ghast(
         world_map,
         ghast.animal,
         partial_ticks,
-        mob_model::ghast,
+        mob_model::ghast(),
         Trim {
             posed: Some(&parts),
             scale: ghast_scale(ghast, partial_ticks),
@@ -1017,7 +1023,7 @@ pub fn append_spider(
         world_map,
         spider.animal,
         partial_ticks,
-        mob_model::spider,
+        mob_model::SPIDER,
         Trim {
             posed: Some(&parts),
             ..Default::default()
@@ -1037,7 +1043,7 @@ pub fn append_spider_eyes(
         world_map,
         spider.animal,
         partial_ticks,
-        mob_model::spider,
+        mob_model::SPIDER,
         Trim {
             posed: Some(&parts),
             glow_alpha: Some(spider.eye_glow(world_map)),
@@ -1059,7 +1065,7 @@ pub fn append_creeper(
         world_map,
         creeper.animal,
         partial_ticks,
-        mob_model::creeper,
+        mob_model::CREEPER,
         Trim {
             scale: creeper.swell_scale(partial_ticks),
             ..Default::default()
@@ -1086,19 +1092,15 @@ fn zombie_shaped_parts(
     model: mob_model::Model,
     age: f32,
     partial_ticks: f32,
-) -> [mob_model::Part; mob_model::biped_part_count] {
-    mob_model::zombie_posed(
-        model,
-        mob_model::BipedPose {
-            limb_swing: animal.limb_swing_phase(partial_ticks),
-            limb_swing_amount: animal.limb_swing_amount(partial_ticks),
-            head_yaw: animal.head_yaw(partial_ticks),
-            head_pitch: animal.head_pitch(partial_ticks),
-            riding: animal.riding != game::Entity::no_id,
-            ..Default::default()
-        },
-        age,
-    )
+) -> [mob_model::Part; mob_model::BIPED_PART_COUNT] {
+    let mut pose = mob_model::BipedPose::new(
+        animal.limb_swing_phase(partial_ticks),
+        animal.limb_swing_amount(partial_ticks),
+        animal.head_yaw(partial_ticks),
+        animal.head_pitch(partial_ticks),
+    );
+    pose.riding = animal.riding != game::Entity::no_id;
+    mob_model::zombie_posed(model, pose, age)
 }
 
 fn append_zombie_shaped(
@@ -1176,11 +1178,11 @@ pub fn append_skeleton_bow(
     let animal = skeleton.animal;
     let parts = zombie_shaped_parts(
         animal,
-        mob_model::skeleton,
+        mob_model::SKELETON,
         skeleton.render_age(partial_ticks),
         partial_ticks,
     );
-    let arm = parts[mob_model::right_arm_index];
+    let arm = parts[mob_model::RIGHT_ARM_INDEX];
     let pose = animal_pose(mesh, animal, partial_ticks, [1.0, 1.0, 1.0]);
     let held = biped_held_sprite_matrix();
 
@@ -1217,7 +1219,7 @@ pub fn append_skeleton(
         mesh,
         world_map,
         skeleton.animal,
-        mob_model::skeleton,
+        mob_model::SKELETON,
         skeleton.render_age(partial_ticks),
         partial_ticks,
     );
@@ -1233,7 +1235,7 @@ pub fn append_zombie(
         mesh,
         world_map,
         zombie.animal,
-        mob_model::biped,
+        mob_model::BIPED,
         zombie.render_age(partial_ticks),
         partial_ticks,
     );
@@ -1247,7 +1249,7 @@ pub fn append_giant(
 ) {
     let parts = zombie_shaped_parts(
         giant.animal,
-        mob_model::biped,
+        mob_model::BIPED,
         giant.render_age(partial_ticks),
         partial_ticks,
     );
@@ -1257,7 +1259,7 @@ pub fn append_giant(
         world_map,
         giant.animal,
         partial_ticks,
-        mob_model::biped,
+        mob_model::BIPED,
         Trim {
             posed: Some(&parts),
             scale: [game::Giant::scale as f32; 3],
@@ -1276,7 +1278,7 @@ pub fn append_pig_zombie(
         mesh,
         world_map,
         pig_zombie.animal,
-        mob_model::biped,
+        mob_model::BIPED,
         pig_zombie.render_age(partial_ticks),
         partial_ticks,
     );
@@ -1308,7 +1310,7 @@ pub fn append_wolf(
         world_map,
         wolf.animal,
         partial_ticks,
-        mob_model::wolf,
+        mob_model::WOLF,
         Trim {
             posed: Some(&parts),
             shade: if wolf.shaking {
@@ -1354,7 +1356,7 @@ fn animal_pose(
         position: mesh.local_at(animal.base.render_position(partial_ticks)),
         yaw: animal.render_yaw(partial_ticks) * TO_RADIANS,
         roll: animal.death_tilt(partial_ticks) * TO_RADIANS,
-        lift: mob_model::living_lift * scale[1],
+        lift: mob_model::LIVING_LIFT * scale[1],
         scale,
         ..Default::default()
     }
@@ -1856,7 +1858,7 @@ pub fn append_boat(
     };
 
     let material = item_lighting::material(brightness_of(world_map, boat.base), UNTINTED);
-    append_model(mesh, mob_model::boat, pose, material);
+    append_model(mesh, mob_model::BOAT, pose, material);
 }
 
 pub fn boat_rock(boat: game::Boat, partial_ticks: f32) -> f32 {
@@ -1917,7 +1919,7 @@ pub fn append_minecart(
 ) {
     let pose = minecart_pose(mesh, world_map, cart, partial_ticks);
     let material = item_lighting::material(brightness_of(world_map, cart.base), UNTINTED);
-    append_model(mesh, mob_model::minecart, pose, material);
+    append_model(mesh, mob_model::MINECART, pose, material);
 }
 
 const cargo_scale: f32 = 12.0 / 16.0;
@@ -2168,7 +2170,7 @@ pub fn append_entity_fire(
         let tile_index = if layer % 2 == 0 {
             tile
         } else {
-            tile.wrapping_add(atlas::tiles_per_row)
+            tile.wrapping_add(atlas::TILES_PER_ROW as u8)
         };
         let uv = atlas::tile_uv(tile_index);
         let mirrored = layer / 2 % 2 == 0;
@@ -2262,9 +2264,9 @@ fn quad_tile(mesh: &MeshBuilder, quad: usize) -> u8 {
         u += vertex.u / 4.0;
         v += vertex.v / 4.0;
     }
-    let column: u8 = (u * atlas::tiles_per_row as f32) as u8;
-    let row: u8 = (v * atlas::tiles_per_row as f32) as u8;
-    row * atlas::tiles_per_row + column
+    let column: u8 = (u * atlas::TILES_PER_ROW as f32) as u8;
+    let row: u8 = (v * atlas::TILES_PER_ROW as f32) as u8;
+    (row as usize * atlas::TILES_PER_ROW + column as usize) as u8
 }
 
 #[cfg(test)]
@@ -2408,7 +2410,7 @@ mod tests {
         let mut floor = MeshBuilder::default();
         mob_model::append_part(
             &mut floor,
-            mob_model::minecart.parts[0],
+            mob_model::MINECART.parts[0],
             64.0,
             32.0,
             mob_model::Pose {
@@ -2800,7 +2802,7 @@ mod tests {
         append_moving_piston(
             &mut starting,
             &world_map,
-            colorizer::untinted,
+            colorizer::UNTINTED,
             pos,
             state,
             0.0,
@@ -2810,7 +2812,7 @@ mod tests {
         append_moving_piston(
             &mut halfway,
             &world_map,
-            colorizer::untinted,
+            colorizer::UNTINTED,
             pos,
             state,
             1.0,
@@ -2820,7 +2822,7 @@ mod tests {
         append_moving_piston(
             &mut landed,
             &world_map,
-            colorizer::untinted,
+            colorizer::UNTINTED,
             pos,
             world::piston::Moving {
                 stored: Block::cobblestone,
@@ -2849,7 +2851,7 @@ mod tests {
         append_moving_piston(
             &mut mesh,
             &world_map,
-            colorizer::untinted,
+            colorizer::UNTINTED,
             world::BlockPos::new(0, 0, 0),
             world::piston::Moving {
                 stored: Block::air,
@@ -2880,7 +2882,7 @@ mod tests {
         append_moving_piston(
             &mut out,
             &world_map,
-            colorizer::untinted,
+            colorizer::UNTINTED,
             pos,
             state,
             0.0,
@@ -2893,7 +2895,7 @@ mod tests {
         append_moving_piston(
             &mut home,
             &world_map,
-            colorizer::untinted,
+            colorizer::UNTINTED,
             pos,
             world::piston::Moving {
                 stored: Block::piston,
@@ -2920,7 +2922,7 @@ mod tests {
         append_moving_piston(
             &mut mesh,
             &world_map,
-            colorizer::untinted,
+            colorizer::UNTINTED,
             world::BlockPos::new(0, 4, 0),
             world::piston::Moving {
                 stored: Block::piston_sticky,
@@ -2956,7 +2958,7 @@ mod tests {
         append_moving_piston(
             &mut mesh,
             &world_map,
-            colorizer::untinted,
+            colorizer::UNTINTED,
             world::BlockPos::new(0, 4, 0),
             world::piston::Moving {
                 stored: Block::cobblestone,
@@ -3029,7 +3031,7 @@ mod tests {
         append_pig(&mut mesh, &world_map, pig, 0.0);
 
         let bounds = mesh_bounds(&mesh);
-        approx(64.0 + mob_model::living_lift, bounds[0][1], 1.0e-5);
+        approx(64.0 + mob_model::LIVING_LIFT, bounds[0][1], 1.0e-5);
         assert!(bounds[1][1] > 64.0);
         assert!(bounds[1][1] < 64.0 + 1.2);
     }
@@ -3060,7 +3062,7 @@ mod tests {
 
     fn leg_reach(mesh: &MeshBuilder, part_index: usize) -> f32 {
         let per_part = 6 * 4;
-        let pivot_z = -mob_model::pig.parts[part_index].pivot[2] / 16.0;
+        let pivot_z = -mob_model::PIG.parts[part_index].pivot[2] / 16.0;
 
         let mut reach: f32 = -1.0e9;
         for v in &mesh.vertices[part_index * per_part..part_index * per_part + per_part] {
@@ -3149,8 +3151,8 @@ mod tests {
         let mut world_map = world::World::init();
 
         let chunk = world_map.create_chunk(0, 0);
-        for x in 0..world::Chunk::WIDTH {
-            for z in 0..world::Chunk::WIDTH {
+        for x in 0..world::CHUNK_WIDTH {
+            for z in 0..world::CHUNK_WIDTH {
                 chunk.set_sky_light(x as u32, 1, z as u32, 15);
             }
         }
@@ -3232,7 +3234,7 @@ mod tests {
 
         let sheep_bounds = mesh_bounds(&body);
         let pig_bounds = mesh_bounds(&pig);
-        approx(64.0 + mob_model::living_lift, sheep_bounds[0][1], 1.0e-5);
+        approx(64.0 + mob_model::LIVING_LIFT, sheep_bounds[0][1], 1.0e-5);
         assert!(sheep_bounds[1][1] > pig_bounds[1][1]);
         assert!(sheep_bounds[1][1] < 64.0 + game::Sheep::height as f32 + 0.2);
     }
@@ -3253,7 +3255,7 @@ mod tests {
 
         let body_bounds = mesh_bounds(&body);
         let shell_bounds = mesh_bounds(&shell);
-        let slime_lift = mob_model::living_lift * slime_scale(slime, 0.0)[1];
+        let slime_lift = mob_model::LIVING_LIFT * slime_scale(slime, 0.0)[1];
 
         approx(64.0 + slime_lift, shell_bounds[0][1], 1.0e-5);
         approx(64.5 + slime_lift, shell_bounds[1][1], 1.0e-5);
@@ -3357,8 +3359,8 @@ mod tests {
         let mut world_map = world::World::init();
 
         let chunk = world_map.create_chunk(0, 0);
-        for x in 0..world::Chunk::WIDTH {
-            for z in 0..world::Chunk::WIDTH {
+        for x in 0..world::CHUNK_WIDTH {
+            for z in 0..world::CHUNK_WIDTH {
                 chunk.set_sky_light(x as u32, 1, z as u32, 15);
             }
         }
@@ -3382,8 +3384,8 @@ mod tests {
         let mut world_map = world::World::init();
 
         let chunk = world_map.create_chunk(0, 0);
-        for x in 0..world::Chunk::WIDTH {
-            for z in 0..world::Chunk::WIDTH {
+        for x in 0..world::CHUNK_WIDTH {
+            for z in 0..world::CHUNK_WIDTH {
                 chunk.set_sky_light(x as u32, 1, z as u32, 15);
             }
         }
@@ -3417,8 +3419,8 @@ mod tests {
         assert_eq!(9 * 6 * 4, mesh.vertices.len());
 
         let bounds = mesh_bounds(&mesh);
-        approx(64.0 + mob_model::living_lift, bounds[0][1], 1.0e-5);
-        approx(64.0 + 25.0 / 16.0 + mob_model::living_lift, bounds[1][1], 1.0e-5);
+        approx(64.0 + mob_model::LIVING_LIFT, bounds[0][1], 1.0e-5);
+        approx(64.0 + 25.0 / 16.0 + mob_model::LIVING_LIFT, bounds[1][1], 1.0e-5);
         assert!(bounds[1][1] > 64.0 + game::Cow::height as f32);
     }
 
@@ -3521,7 +3523,7 @@ mod tests {
         let mut reach: [f32; 4] = [0.0; 4];
         for leg in 0..4 {
             let part = first_leg + leg;
-            reach[leg] = part_bounds(&walking, part)[1][2] + mob_model::cow.parts[part].pivot[2] / 16.0;
+            reach[leg] = part_bounds(&walking, part)[1][2] + mob_model::COW.parts[part].pivot[2] / 16.0;
         }
 
         assert!(reach[0] != reach[1]);
@@ -3551,7 +3553,7 @@ mod tests {
         assert_eq!(8 * 6 * 4, mesh.vertices.len());
 
         let bounds = mesh_bounds(&mesh);
-        approx(64.0 + mob_model::living_lift, bounds[0][1], 1.0e-5);
+        approx(64.0 + mob_model::LIVING_LIFT, bounds[0][1], 1.0e-5);
         assert!(bounds[1][1] > 64.0 + game::Chicken::height as f32);
     }
 
@@ -3593,8 +3595,8 @@ mod tests {
         let mut world_map = world::World::init();
 
         let chunk = world_map.create_chunk(0, 0);
-        for x in 0..world::Chunk::WIDTH {
-            for z in 0..world::Chunk::WIDTH {
+        for x in 0..world::CHUNK_WIDTH {
+            for z in 0..world::CHUNK_WIDTH {
                 chunk.set_block(x as u32, 0, z as u32, Block::stone);
                 if x >= 8 {
                     chunk.set_block(x as u32, 4, z as u32, Block::stone);
@@ -3618,8 +3620,8 @@ mod tests {
         let mut world_map = world::World::init();
 
         let chunk = world_map.create_chunk(0, 0);
-        for x in 0..world::Chunk::WIDTH {
-            for z in 0..world::Chunk::WIDTH {
+        for x in 0..world::CHUNK_WIDTH {
+            for z in 0..world::CHUNK_WIDTH {
                 chunk.set_sky_light(x as u32, 1, z as u32, 15);
             }
         }
@@ -3743,7 +3745,7 @@ mod tests {
             append_moving_piston(
                 &mut mesh,
                 &world_map,
-                colorizer::untinted,
+                colorizer::UNTINTED,
                 pos,
                 world::piston::Moving {
                     stored: Block::piston_head,
@@ -3786,8 +3788,8 @@ mod tests {
         assert_eq!(6 * 6 * 4, mesh.vertices.len());
 
         let bounds = mesh_bounds(&mesh);
-        approx(64.0 + mob_model::living_lift, bounds[0][1], 1.0e-5);
-        approx(64.0 + 2.0 + mob_model::living_lift, bounds[1][1], 1.0e-5);
+        approx(64.0 + mob_model::LIVING_LIFT, bounds[0][1], 1.0e-5);
+        approx(64.0 + 2.0 + mob_model::LIVING_LIFT, bounds[1][1], 1.0e-5);
     }
 
     const CREEPER_HEAD: usize = 0;
@@ -3809,8 +3811,8 @@ mod tests {
         assert_eq!(6 * 6 * 4, mesh.vertices.len());
 
         let bounds = mesh_bounds(&mesh);
-        approx(64.0 + 2.0 / 16.0 + mob_model::living_lift, bounds[0][1], 1.0e-5);
-        approx(64.0 + 28.0 / 16.0 + mob_model::living_lift, bounds[1][1], 1.0e-5);
+        approx(64.0 + 2.0 / 16.0 + mob_model::LIVING_LIFT, bounds[0][1], 1.0e-5);
+        approx(64.0 + 28.0 / 16.0 + mob_model::LIVING_LIFT, bounds[1][1], 1.0e-5);
 
         let head = part_bounds(&mesh, CREEPER_HEAD);
         let body = part_bounds(&mesh, CREEPER_BODY);
@@ -4017,14 +4019,14 @@ mod tests {
             assert!(thin[1][0] - thin[0][0] < thick[1][0] - thick[0][0]);
         }
 
-        for shared in [BIPED_BODY, mob_model::biped.head_index] {
+        for shared in [BIPED_BODY, mob_model::BIPED.head_index] {
             let bony = part_bounds(&skeleton, shared);
             let rotten = part_bounds(&zombie, shared);
             approx(bony[1][0] - bony[0][0], rotten[1][0] - rotten[0][0], 1.0e-5);
         }
 
         let bounds = mesh_bounds(&skeleton);
-        approx(64.0 + mob_model::living_lift, bounds[0][1], 1.0e-5);
+        approx(64.0 + mob_model::LIVING_LIFT, bounds[0][1], 1.0e-5);
     }
 
     #[test]
@@ -4045,7 +4047,7 @@ mod tests {
     #[test]
     fn a_mirrored_box_keeps_its_corners_and_flips_only_its_texture_across_u() {
         let plain = mob_model::Part {
-            r#box: mob_model::Box {
+            box_: mob_model::Box {
                 origin: [-1.0, 0.0, -1.0],
                 size: [2.0, 12.0, 2.0],
                 tex_u: 40.0,
@@ -4056,7 +4058,7 @@ mod tests {
             ..Default::default()
         };
         let mut mirrored = plain;
-        mirrored.r#box.mirror = true;
+        mirrored.box_.mirror = true;
 
         let mut straight = MeshBuilder::default();
         mob_model::append_part(
@@ -4286,7 +4288,7 @@ mod tests {
         assert_eq!(11 * 6 * 4, mesh.vertices.len());
 
         let bounds = mesh_bounds(&mesh);
-        approx(64.0 + mob_model::living_lift, bounds[0][1], 1.0e-5);
+        approx(64.0 + mob_model::LIVING_LIFT, bounds[0][1], 1.0e-5);
         assert!(bounds[1][1] > 64.0 + game::Wolf::height as f32);
     }
 
@@ -4334,7 +4336,7 @@ mod tests {
         .into_iter()
         .enumerate()
         {
-            reach[leg] = part_bounds(&walking, part)[1][2] + mob_model::wolf.parts[part].pivot[2] / 16.0;
+            reach[leg] = part_bounds(&walking, part)[1][2] + mob_model::WOLF.parts[part].pivot[2] / 16.0;
         }
 
         assert!(reach[0] != reach[1]);
@@ -4482,9 +4484,9 @@ mod tests {
             *axis /= count;
         }
 
-        let parts = zombie_shaped_parts(skeleton.animal, mob_model::skeleton, 0.0, 0.0);
+        let parts = zombie_shaped_parts(skeleton.animal, mob_model::SKELETON, 0.0, 0.0);
         let hand = mob_model::posed_point(
-            parts[mob_model::right_arm_index],
+            parts[mob_model::RIGHT_ARM_INDEX],
             animal_pose(&mesh, skeleton.animal, 0.0, [1.0, 1.0, 1.0]),
             [-1.0, 10.0, 0.0],
         );
@@ -4575,7 +4577,7 @@ mod tests {
         assert_eq!(10 * 6 * 4, mesh.vertices.len());
 
         let body = part_bounds(&mesh, 0);
-        let ghast_lift = mob_model::living_lift * ghast_scale(ghast, 0.0)[1];
+        let ghast_lift = mob_model::LIVING_LIFT * ghast_scale(ghast, 0.0)[1];
         approx(4.5, body[1][0] - body[0][0], 1.0e-5);
         approx(4.5, body[1][1] - body[0][1], 1.0e-5);
         approx(66.25 + ghast_lift, body[0][1], 1.0e-5);
