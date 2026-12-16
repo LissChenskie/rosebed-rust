@@ -211,3 +211,21 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/world/tnt.zig` | 2,8 | done |
 | `src/world/Weather.zig` | 4,4 | done |
 | `src/world/World.zig` | 79,4 | done |
+
+## Phase 2: consolidation
+
+Every file now has a Rust counterpart, but many crates were built as
+islands with local `PORT-STUB` shims. The remaining work is replacing
+those shims with the real crates and ending with a runnable binary:
+
+1. **Foundations** - point local `Block`/`Chunk`/`World` shims at
+   `rosebed-block`, `rosebed-chunk`, `rosebed-world`.
+2. **World layer** - `light`, `fluid`, `redstone`, `block-update`,
+   `piston`/`rail`, `save` on the real World.
+3. **Game layer** - `Entities`, `Level`, `Player`, mobs on the world crates.
+4. **Render/platform** - swap local `Gl`/`Atlas`/`Font` traits for
+   `rosebed-gl` and `rosebed-sdl3`.
+5. **Client binary** - a `rosebed-client` bin crate wiring
+   `rosebed-sdl3` + `rosebed-gl` + the app.
+6. **Android APK** - follow `rust/ANDROID.md`.
+
