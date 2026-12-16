@@ -1,0 +1,12 @@
+﻿[package]
+name = "rosebed-worldgen-features"
+description = "Rust port of rosebed's cave, lake, spring and dungeon world generation (src/world/gen/{caves,lakes,springs,dungeons}.zig)."
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+repository = "https://github.com/LissChenskie/rosebed-rust"
+
+[dependencies]
+rosebed-core = { path = "../rosebed-core" }
+rosebed-block = { path = "../rosebed-block" }
+

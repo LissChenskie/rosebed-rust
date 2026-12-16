@@ -112,6 +112,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rosebed-atlas"
+version = "0.1.0"
+dependencies = [
+ "rosebed-core",
+]
+
+[[package]]
 name = "rosebed-block"
 version = "0.1.0"
 dependencies = [
@@ -127,6 +134,20 @@ dependencies = [
 
 [[package]]
 name = "rosebed-chunk"
+version = "0.1.0"
+dependencies = [
+ "rosebed-core",
+]
+
+[[package]]
+name = "rosebed-chunk-view"
+version = "0.1.0"
+dependencies = [
+ "rosebed-core",
+]
+
+[[package]]
+name = "rosebed-client-main"
 version = "0.1.0"
 dependencies = [
  "rosebed-core",
@@ -149,6 +170,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "rosebed-debug-render"
+version = "0.1.0"
+dependencies = [
+ "rosebed-core",
+]
+
+[[package]]
+name = "rosebed-decorate"
+version = "0.1.0"
+dependencies = [
+ "rosebed-block",
+ "rosebed-core",
+]
+
+[[package]]
 name = "rosebed-entity"
 version = "0.1.0"
 dependencies = [
@@ -167,6 +203,14 @@ name = "rosebed-fluid"
 version = "0.1.0"
 dependencies = [
  "rosebed-core",
+]
+
+[[package]]
+name = "rosebed-font"
+version = "0.1.0"
+dependencies = [
+ "rosebed-core",
+ "rosebed-render-core",
 ]
 
 [[package]]
@@ -202,6 +246,14 @@ name = "rosebed-map"
 version = "0.1.0"
 dependencies = [
  "rosebed-core",
+]
+
+[[package]]
+name = "rosebed-mob-model"
+version = "0.1.0"
+dependencies = [
+ "rosebed-core",
+ "rosebed-render-core",
 ]
 
 [[package]]
@@ -285,6 +337,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "rosebed-sky"
+version = "0.1.0"
+dependencies = [
+ "rosebed-core",
+]
+
+[[package]]
+name = "rosebed-terrain"
+version = "0.1.0"
+dependencies = [
+ "rosebed-block",
+ "rosebed-core",
+ "rosebed-worldgen",
+]
+
+[[package]]
+name = "rosebed-weather-render"
+version = "0.1.0"
+dependencies = [
+ "rosebed-core",
+]
+
+[[package]]
 name = "rosebed-world"
 version = "0.1.0"
 dependencies = [
@@ -295,6 +370,14 @@ dependencies = [
 name = "rosebed-worldgen"
 version = "0.1.0"
 dependencies = [
+ "rosebed-core",
+]
+
+[[package]]
+name = "rosebed-worldgen-features"
+version = "0.1.0"
+dependencies = [
+ "rosebed-block",
  "rosebed-core",
 ]
 

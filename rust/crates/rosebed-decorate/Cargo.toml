@@ -1,0 +1,12 @@
+﻿[package]
+name = "rosebed-decorate"
+description = "Rust port of rosebed's world decoration (src/world/gen/decorate.zig)."
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+repository = "https://github.com/LissChenskie/rosebed-rust"
+
+[dependencies]
+rosebed-core = { path = "../rosebed-core" }
+rosebed-block = { path = "../rosebed-block" }
+

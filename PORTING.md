@@ -18,7 +18,7 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/audio/root.zig` | 0,1 | not started |
 | `src/client/app.zig` | 238 | not started |
 | `src/client/Link.zig` | 4,9 | not started |
-| `src/client/main.zig` | 0,6 | not started |
+| `src/client/main.zig` | 0,6 | done |
 | `src/client/WebLink.zig` | 7,4 | not started |
 | `src/core/process.zig` | 6,4 | done |
 | `src/core/root.zig` | 0,1 | not started |
@@ -89,28 +89,28 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/remote/Connection.zig` | 58,5 | done |
 | `src/remote/root.zig` | 0,1 | not started |
 | `src/render/achievement_toast.zig` | 4,5 | not started |
-| `src/render/anaglyph.zig` | 2,2 | not started |
-| `src/render/Atlas.zig` | 10,9 | not started |
+| `src/render/anaglyph.zig` | 2,2 | done |
+| `src/render/Atlas.zig` | 10,9 | done |
 | `src/render/button.zig` | 2,9 | not started |
 | `src/render/chat.zig` | 11,8 | not started |
 | `src/render/chunk_mesher.zig` | 147,5 | not started |
 | `src/render/ChunkRenderer.zig` | 21 | not started |
 | `src/render/Colorizer.zig` | 2,9 | done |
-| `src/render/debug_graph.zig` | 3,6 | not started |
-| `src/render/debug_overlay.zig` | 4 | not started |
+| `src/render/debug_graph.zig` | 3,6 | done |
+| `src/render/debug_overlay.zig` | 4 | done |
 | `src/render/entity_render.zig` | 145,8 | not started |
-| `src/render/Font.zig` | 3 | not started |
+| `src/render/Font.zig` | 3 | done |
 | `src/render/GpuMesh.zig` | 2,2 | not started |
 | `src/render/gui.zig` | 21,3 | not started |
 | `src/render/held_item.zig` | 14,4 | not started |
 | `src/render/hud.zig` | 8,7 | not started |
 | `src/render/item_lighting.zig` | 2 | done |
-| `src/render/lightning.zig` | 5,8 | not started |
+| `src/render/lightning.zig` | 5,8 | done |
 | `src/render/map_render.zig` | 8,4 | not started |
 | `src/render/menu.zig` | 3,8 | not started |
 | `src/render/mesh_testing.zig` | 0,9 | done |
 | `src/render/MeshBuilder.zig` | 4 | done |
-| `src/render/mob_model.zig` | 47 | not started |
+| `src/render/mob_model.zig` | 47 | done |
 | `src/render/overlay.zig` | 1,3 | done |
 | `src/render/portal_overlay.zig` | 0,8 | done |
 | `src/render/pumpkin_blur.zig` | 0,4 | done |
@@ -142,17 +142,17 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/render/selection.zig` | 8,3 | not started |
 | `src/render/Shader.zig` | 3,4 | done |
 | `src/render/sign_render.zig` | 8,7 | not started |
-| `src/render/sky.zig` | 24,1 | not started |
-| `src/render/SkyRenderer.zig` | 7,1 | not started |
+| `src/render/sky.zig` | 24,1 | done |
+| `src/render/SkyRenderer.zig` | 7,1 | done |
 | `src/render/terrain_shader.zig` | 0,9 | done |
-| `src/render/text_field.zig` | 3,6 | not started |
+| `src/render/text_field.zig` | 3,6 | done |
 | `src/render/text_wrap.zig` | 2,8 | done |
 | `src/render/texture_pack.zig` | 15,9 | not started |
 | `src/render/TextureFx.zig` | 19,6 | not started |
 | `src/render/Textures.zig` | 8,8 | not started |
 | `src/render/touch.zig` | 13,8 | not started |
 | `src/render/underwater.zig` | 0,7 | done |
-| `src/render/weather.zig` | 7,6 | not started |
+| `src/render/weather.zig` | 7,6 | done |
 | `src/server/handshake_test.zig` | 72,1 | not started |
 | `src/server/main.zig` | 33 | not started |
 | `src/server/root.zig` | 0,2 | not started |
@@ -164,7 +164,7 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/world/Chunk.zig` | 2,6 | done |
 | `src/world/chunk_nbt.zig` | 13 | done |
 | `src/world/chunk_payload.zig` | 12,3 | done |
-| `src/world/ChunkView.zig` | 6,1 | not started |
+| `src/world/ChunkView.zig` | 6,1 | done |
 | `src/world/deflate.zig` | 2,1 | done |
 | `src/world/dispenser.zig` | 4,9 | not started |
 | `src/world/entity_nbt.zig` | 37,2 | done |
@@ -172,20 +172,20 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/world/fluid.zig` | 23,2 | done |
 | `src/world/furnace.zig` | 10,3 | not started |
 | `src/world/gen/biome.zig` | 1,8 | done |
-| `src/world/gen/caves.zig` | 13,2 | not started |
+| `src/world/gen/caves.zig` | 13,2 | done |
 | `src/world/gen/Climate.zig` | 4,5 | done |
-| `src/world/gen/decorate.zig` | 49,1 | not started |
+| `src/world/gen/decorate.zig` | 49,1 | done |
 | `src/world/gen/density.zig` | 2,6 | done |
-| `src/world/gen/dungeons.zig` | 11,3 | not started |
-| `src/world/gen/generator.zig` | 4,2 | not started |
-| `src/world/gen/lakes.zig` | 9,2 | not started |
+| `src/world/gen/dungeons.zig` | 11,3 | done |
+| `src/world/gen/generator.zig` | 4,2 | done |
+| `src/world/gen/lakes.zig` | 9,2 | done |
 | `src/world/gen/NetherGenerator.zig` | 21,3 | done |
 | `src/world/gen/PerlinNoise.zig` | 8,7 | not started |
 | `src/world/gen/PerlinOctaves.zig` | 3 | not started |
 | `src/world/gen/SimplexNoise.zig` | 4,9 | not started |
 | `src/world/gen/SimplexOctaves.zig` | 3,3 | not started |
-| `src/world/gen/springs.zig` | 5,7 | not started |
-| `src/world/gen/TerrainGenerator.zig` | 23,7 | not started |
+| `src/world/gen/springs.zig` | 5,7 | done |
+| `src/world/gen/TerrainGenerator.zig` | 23,7 | done |
 | `src/world/item.zig` | 35,1 | done |
 | `src/world/JavaRandom.zig` | 5,2 | done |
 | `src/world/jukebox.zig` | 5,3 | not started |
@@ -206,7 +206,7 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/world/root.zig` | 3,7 | not started |
 | `src/world/save.zig` | 43,6 | done |
 | `src/world/sign.zig` | 3,5 | not started |
-| `src/world/testing.zig` | 1,9 | not started |
+| `src/world/testing.zig` | 1,9 | done |
 | `src/world/tile.zig` | 3,6 | not started |
 | `src/world/tnt.zig` | 2,8 | not started |
 | `src/world/Weather.zig` | 4,4 | done |

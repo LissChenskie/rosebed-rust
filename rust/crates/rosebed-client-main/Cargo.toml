@@ -1,0 +1,14 @@
+[package]
+name = "rosebed-client-main"
+description = "Rust port of rosebed's SDL3 main-callback entry point (src/client/main.zig)."
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+repository = "https://github.com/LissChenskie/rosebed-rust"
+# `src/main.rs` is the port of `src/client/main.zig` and is included from
+# `src/lib.rs` as `pub mod main;`. It deliberately has no `fn main`: the port
+# exposes functions instead of a process entry point.
+autobins = false
+
+[dependencies]
+rosebed-core = { path = "../rosebed-core" }

@@ -1,0 +1,11 @@
+﻿[package]
+name = "rosebed-sky"
+description = "Rust port of rosebed's sky geometry/colors and the sky renderer."
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+repository = "https://github.com/LissChenskie/rosebed-rust"
+
+[dependencies]
+rosebed-core = { path = "../rosebed-core" }
+
