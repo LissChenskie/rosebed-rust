@@ -6,5 +6,13 @@ description = "Rust port of rosebed's base Animal entity (src/game/entity/Animal
 license = "GPL-3.0-only"
 
 [dependencies]
+rosebed-block = { path = "../rosebed-block" }
+rosebed-chunk = { path = "../rosebed-chunk" }
 rosebed-core = { path = "../rosebed-core" }
-
+rosebed-entity = { path = "../rosebed-entity" }
+rosebed-entity-nbt = { path = "../rosebed-entity-nbt" }
+rosebed-game-physics = { path = "../rosebed-game-physics" }
+rosebed-item = { path = "../rosebed-item" }
+rosebed-mobs = { path = "../rosebed-mobs" }
+rosebed-pathfinder = { path = "../rosebed-pathfinder" }
+rosebed-world = { path = "../rosebed-world" }
