@@ -24,7 +24,7 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/core/root.zig` | 0,1 | not started |
 | `src/core/Timer.zig` | 3 | done |
 | `src/game/achievements.zig` | 11,4 | done |
-| `src/game/bed.zig` | 1,2 | not started |
+| `src/game/bed.zig` | 1,2 | done |
 | `src/game/commands.zig` | 12,9 | done |
 | `src/game/crafting.zig` | 36,1 | not started |
 | `src/game/Entities.zig` | 204,2 | not started |
@@ -75,7 +75,7 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/game/spawner.zig` | 45,6 | not started |
 | `src/game/stats.zig` | 17,3 | not started |
 | `src/game/stats_file.zig` | 10,7 | not started |
-| `src/game/Window.zig` | 12,7 | not started |
+| `src/game/Window.zig` | 12,7 | done |
 | `src/game/wire.zig` | 0,9 | done |
 | `src/math/Aabb.zig` | 7,1 | done |
 | `src/math/Frustum.zig` | 3,3 | done |
@@ -94,13 +94,13 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/render/button.zig` | 2,9 | not started |
 | `src/render/chat.zig` | 11,8 | not started |
 | `src/render/chunk_mesher.zig` | 147,5 | not started |
-| `src/render/ChunkRenderer.zig` | 21 | not started |
+| `src/render/ChunkRenderer.zig` | 21 | done |
 | `src/render/Colorizer.zig` | 2,9 | done |
 | `src/render/debug_graph.zig` | 3,6 | done |
 | `src/render/debug_overlay.zig` | 4 | done |
 | `src/render/entity_render.zig` | 145,8 | not started |
 | `src/render/Font.zig` | 3 | done |
-| `src/render/GpuMesh.zig` | 2,2 | not started |
+| `src/render/GpuMesh.zig` | 2,2 | done |
 | `src/render/gui.zig` | 21,3 | not started |
 | `src/render/held_item.zig` | 14,4 | not started |
 | `src/render/hud.zig` | 8,7 | not started |
@@ -160,17 +160,17 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/world/block.zig` | 124,4 | done |
 | `src/world/block_update.zig` | 48,6 | not started |
 | `src/world/BlockPos.zig` | 0,9 | done |
-| `src/world/chest.zig` | 2,6 | not started |
+| `src/world/chest.zig` | 2,6 | done |
 | `src/world/Chunk.zig` | 2,6 | done |
 | `src/world/chunk_nbt.zig` | 13 | done |
 | `src/world/chunk_payload.zig` | 12,3 | done |
 | `src/world/ChunkView.zig` | 6,1 | done |
 | `src/world/deflate.zig` | 2,1 | done |
-| `src/world/dispenser.zig` | 4,9 | not started |
+| `src/world/dispenser.zig` | 4,9 | done |
 | `src/world/entity_nbt.zig` | 37,2 | done |
 | `src/world/farming.zig` | 14,6 | done |
 | `src/world/fluid.zig` | 23,2 | done |
-| `src/world/furnace.zig` | 10,3 | not started |
+| `src/world/furnace.zig` | 10,3 | done |
 | `src/world/gen/biome.zig` | 1,8 | done |
 | `src/world/gen/caves.zig` | 13,2 | done |
 | `src/world/gen/Climate.zig` | 4,5 | done |
@@ -188,14 +188,14 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/world/gen/TerrainGenerator.zig` | 23,7 | done |
 | `src/world/item.zig` | 35,1 | done |
 | `src/world/JavaRandom.zig` | 5,2 | done |
-| `src/world/jukebox.zig` | 5,3 | not started |
+| `src/world/jukebox.zig` | 5,3 | done |
 | `src/world/leaf_decay.zig` | 7,8 | not started |
 | `src/world/light.zig` | 21,6 | done |
 | `src/world/map.zig` | 16,7 | done |
 | `src/world/mob_spawner.zig` | 5 | not started |
 | `src/world/nbt.zig` | 8,9 | done |
 | `src/world/NibbleArray.zig` | 0,7 | done |
-| `src/world/note.zig` | 6,5 | not started |
+| `src/world/note.zig` | 6,5 | done |
 | `src/world/pathfinder.zig` | 17 | done |
 | `src/world/piston.zig` | 24,9 | not started |
 | `src/world/portal.zig` | 19,6 | done |
@@ -205,9 +205,9 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/world/RegionFile.zig` | 11,2 | done |
 | `src/world/root.zig` | 3,7 | not started |
 | `src/world/save.zig` | 43,6 | done |
-| `src/world/sign.zig` | 3,5 | not started |
+| `src/world/sign.zig` | 3,5 | done |
 | `src/world/testing.zig` | 1,9 | done |
-| `src/world/tile.zig` | 3,6 | not started |
-| `src/world/tnt.zig` | 2,8 | not started |
+| `src/world/tile.zig` | 3,6 | done |
+| `src/world/tnt.zig` | 2,8 | done |
 | `src/world/Weather.zig` | 4,4 | done |
 | `src/world/World.zig` | 79,4 | done |

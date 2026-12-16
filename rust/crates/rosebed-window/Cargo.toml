@@ -1,0 +1,9 @@
+﻿[package]
+name = "rosebed-window"
+description = "Rust port of rosebed's game Window.zig (inventory/container slot windows)."
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+rosebed-core = { path = "../rosebed-core" }
+

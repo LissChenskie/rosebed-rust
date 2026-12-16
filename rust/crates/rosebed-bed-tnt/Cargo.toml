@@ -1,0 +1,9 @@
+﻿[package]
+name = "rosebed-bed-tnt"
+description = "Rust port of rosebed's bed and TNT block behavior (src/game/bed.zig, src/world/tnt.zig)."
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+rosebed-core = { path = "../rosebed-core" }
+

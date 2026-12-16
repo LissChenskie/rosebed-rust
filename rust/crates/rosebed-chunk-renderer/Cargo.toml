@@ -1,0 +1,12 @@
+﻿[package]
+name = "rosebed-chunk-renderer"
+description = "Rust port of rosebed's chunk renderer and GPU mesh wrapper (src/render/ChunkRenderer.zig, src/render/GpuMesh.zig)."
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+repository = "https://github.com/LissChenskie/rosebed-rust"
+
+[dependencies]
+rosebed-core = { path = "../rosebed-core" }
+rosebed-render-core = { path = "../rosebed-render-core" }
+
