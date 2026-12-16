@@ -264,6 +264,9 @@ name = "rosebed-atlas"
 version = "0.1.0"
 dependencies = [
  "rosebed-core",
+ "rosebed-gl",
+ "rosebed-sdl3",
+ "rosebed-weather-render",
 ]
 
 [[package]]
@@ -332,8 +335,14 @@ dependencies = [
 name = "rosebed-chunk-renderer"
 version = "0.1.0"
 dependencies = [
+ "rosebed-chunk",
+ "rosebed-chunk-mesher",
  "rosebed-core",
+ "rosebed-gl",
  "rosebed-render-core",
+ "rosebed-render-gl",
+ "rosebed-sdl3",
+ "rosebed-world",
 ]
 
 [[package]]
@@ -348,6 +357,10 @@ name = "rosebed-client-app"
 version = "0.1.0"
 dependencies = [
  "rosebed-core",
+ "rosebed-gl",
+ "rosebed-net",
+ "rosebed-runtime",
+ "rosebed-sdl3",
 ]
 
 [[package]]
@@ -457,8 +470,12 @@ dependencies = [
 name = "rosebed-entity-render"
 version = "0.1.0"
 dependencies = [
+ "rosebed-atlas",
  "rosebed-core",
+ "rosebed-held-item",
+ "rosebed-mob-model",
  "rosebed-render-core",
+ "rosebed-render-gl",
 ]
 
 [[package]]
@@ -516,7 +533,17 @@ dependencies = [
 name = "rosebed-gui"
 version = "0.1.0"
 dependencies = [
+ "rosebed-atlas",
+ "rosebed-block",
+ "rosebed-chunk-mesher",
+ "rosebed-chunk-renderer",
  "rosebed-core",
+ "rosebed-font",
+ "rosebed-gl",
+ "rosebed-inventory",
+ "rosebed-render-core",
+ "rosebed-render-gl",
+ "rosebed-textures",
 ]
 
 [[package]]
@@ -907,7 +934,12 @@ dependencies = [
 name = "rosebed-textures"
 version = "0.1.0"
 dependencies = [
+ "rosebed-atlas",
+ "rosebed-block",
  "rosebed-core",
+ "rosebed-gl",
+ "rosebed-item",
+ "rosebed-weather-render",
 ]
 
 [[package]]

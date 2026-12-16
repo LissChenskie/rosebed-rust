@@ -5,149 +5,53 @@
 //! then translucent geometry sorted back to front.
 //!
 //! The port follows the rest of the Rust port where Rust differs:
-//! - the external `gl` bindings are threaded through as `&mut dyn Gl`;
+//! - the GL entry points come from the workspace [`rosebed_gl::Gl`] trait,
+//!   threaded through as `&mut dyn Gl`;
 //! - allocation failures abort, so only [`ChunkRenderer::flush`] can fail, with
 //!   [`chunk_mesher::BuildError`];
 //! - `std.AutoHashMapUnmanaged` becomes [`HashMap`]/[`HashSet`];
 //! - Zig's explicit `deinit` calls become drops where the original only frees
 //!   memory.
 //!
-//! Shims marked `PORT-STUB:` stand in for modules that are still being ported.
+//! Adapters marked `PORT-STUB:` stand in for modules that are still being
+//! ported.
 
 use std::cmp::Ordering;
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
+use rosebed_chunk::chunk::{Chunk, HEIGHT, WIDTH};
 use rosebed_core::math::Frustum;
+use rosebed_gl::constants::{ANY_SAMPLES_PASSED, FALSE, QUERY_RESULT, QUERY_RESULT_AVAILABLE, TRUE};
+use rosebed_gl::{GLenum, GLsizei, GLuint, Gl};
 use rosebed_render_core::mesh_builder::MeshBuilder;
+use rosebed_render_gl::colorizer::Colorizer;
+use rosebed_render_gl::shader::{Shader, Uniform};
+use rosebed_world::world::{ChunkCoord, World};
 
-use crate::gpu_mesh::Gl;
 use crate::gpu_mesh::GpuMesh;
-use crate::gpu_mesh::gl::{self, ANY_SAMPLES_PASSED, FALSE, QUERY_RESULT, QUERY_RESULT_AVAILABLE, TRUE};
 
-// PORT-STUB: `src/world/World.zig` and `src/world/Chunk.zig` are being ported
-// elsewhere (rosebed-world / rosebed-chunk). This covers exactly what
-// ChunkRenderer.zig uses: the chunk coordinate key, the chunk dimensions and
-// looking up a loaded chunk. `Chunk.width`/`Chunk.height` are `WIDTH`/`HEIGHT`
-// here because Rust constants are not struct fields.
-pub mod world {
-    use std::collections::HashMap;
-
-    /// `world.Chunk.width`.
-    pub const WIDTH: i32 = 16;
-    /// `world.Chunk.height`.
-    pub const HEIGHT: i32 = 128;
-
-    /// `world.World.ChunkCoord`.
-    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-    pub struct ChunkCoord {
-        pub x: i32,
-        pub z: i32,
-    }
-
-    /// `world.Chunk`: only the coordinates matter to the renderer.
-    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-    pub struct Chunk {
-        pub x: i32,
-        pub z: i32,
-    }
-
-    /// `world.World`: only chunk lookup matters to the renderer.
-    #[derive(Debug, Default)]
-    pub struct World {
-        chunks: HashMap<ChunkCoord, Chunk>,
-    }
-
-    impl World {
-        /// `world.World.init(gpa)`.
-        pub fn init() -> World {
-            World::default()
-        }
-
-        /// `world.World.deinit`.
-        pub fn deinit(&mut self) {}
-
-        /// `world.World.getChunk`.
-        pub fn get_chunk(&self, chunk_x: i32, chunk_z: i32) -> Option<&Chunk> {
-            self.chunks.get(&ChunkCoord {
-                x: chunk_x,
-                z: chunk_z,
-            })
-        }
-    }
+// PORT-STUB: `sdl3.timer.getNanosecondsSinceInit` is only compiled in
+// `rosebed-sdl3` with its `runtime` feature, which requires linking SDL3; the
+// workspace default is `no-link`, so this crate must not enable it. The ported
+// epoch clock (`rosebed_sdl3::time::Time::get_current`, pure Rust) behaves the
+// same for the deadline comparisons in [`ChunkRenderer::flush`].
+fn now_ns() -> u64 {
+    rosebed_sdl3::time::Time::get_current()
+        .map(|time| time.value as u64)
+        .unwrap_or(0)
 }
 
-// PORT-STUB: the `sdl3` bindings are external and not ported; only the timer
-// call the rebuild deadline uses is needed here.
-pub mod sdl3 {
-    pub mod timer {
-        use std::time::{SystemTime, UNIX_EPOCH};
-
-        /// `sdl3.timer.getNanosecondsSinceInit`. SDL measures from its own
-        /// init; the shim measures from the Unix epoch, which behaves the same
-        /// for the deadline comparisons in [`super::super::ChunkRenderer::flush`].
-        pub fn get_nanoseconds_since_init() -> u64 {
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|elapsed| elapsed.as_nanos() as u64)
-                .unwrap_or(0)
-        }
-    }
-}
-
-// PORT-STUB: `Colorizer.zig` is being ported elsewhere. The renderer only
-// forwards the colorizer to `chunk_mesher`, so the value type and the
-// `untinted` constant are all that is needed here.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Colorizer<'a> {
-    pub grass: &'a [[u8; 3]],
-    pub foliage: &'a [[u8; 3]],
-}
-
-/// `Colorizer.untinted`.
-pub const UNTINTED: Colorizer<'static> = Colorizer {
-    grass: &[],
-    foliage: &[],
-};
-
-// PORT-STUB: `chunk_mesher.zig` is being ported elsewhere. This keeps the exact
-// surface ChunkRenderer.zig uses: the reusable scratch `Mesh`, the `Options`
-// passed through from the caller, and `buildInto`.
+// PORT-STUB: `rosebed-chunk-mesher`'s `build_into` still takes its own shim
+// `World`/`Chunk`/`Colorizer` types (`rosebed_chunk_mesher::shims`), not the
+// real `rosebed-world`, `rosebed-chunk` and `rosebed-render-gl` values this
+// renderer holds, so it cannot be called with this world without deep-copying
+// and converting every chunk. The scratch `Mesh`, `Options` and buffer
+// handling are the real crate's; only the call stays adapted here.
 pub mod chunk_mesher {
-    use rosebed_render_core::mesh_builder::MeshBuilder;
+    pub use rosebed_chunk_mesher::chunk_mesher::{Mesh, Options};
 
-    use super::{Colorizer, world};
-
-    /// `chunk_mesher.Mesh`: the solid and translucent scratch buffers.
-    #[derive(Debug, Default)]
-    pub struct Mesh {
-        pub solid: MeshBuilder,
-        pub translucent: MeshBuilder,
-    }
-
-    impl Mesh {
-        /// `Mesh.deinit(gpa)`.
-        pub fn deinit(&mut self) {
-            self.solid.deinit();
-            self.translucent.deinit();
-        }
-
-        /// `Mesh.clearRetainingCapacity`.
-        pub fn clear_retaining_capacity(&mut self) {
-            self.solid.clear_retaining_capacity();
-            self.translucent.clear_retaining_capacity();
-        }
-    }
-
-    /// `chunk_mesher.Options`.
-    #[derive(Clone, Copy, Debug, Default, PartialEq)]
-    pub struct Options {
-        pub smooth: bool,
-        pub fancy: bool,
-        pub anaglyph: bool,
-        pub override_tile: Option<u8>,
-        pub all_faces: bool,
-    }
+    use super::{Chunk, Colorizer, World};
 
     /// The non-allocation errors `buildInto` can produce; the original's
     /// inferred error set includes `NoSuchCorner`.
@@ -156,14 +60,13 @@ pub mod chunk_mesher {
         NoSuchCorner,
     }
 
-    /// `chunk_mesher.buildInto`. PORT-STUB: the meshing itself is not ported
-    /// here, so this only clears the scratch mesh, exactly as the original does
-    /// before it starts.
+    /// `chunk_mesher.buildInto`. PORT-STUB: see the module comment; this
+    /// clears the scratch mesh exactly as the original does before it starts.
     pub fn build_into(
         mesh: &mut Mesh,
-        world_map: &world::World,
-        chunk: &world::Chunk,
-        colorizer: Colorizer<'_>,
+        world_map: &World,
+        chunk: &Chunk,
+        colorizer: &Colorizer<'_>,
         options: Options,
     ) -> Result<(), BuildError> {
         let _ = (world_map, chunk, colorizer, options);
@@ -172,32 +75,7 @@ pub mod chunk_mesher {
     }
 }
 
-// PORT-STUB: `Shader.zig` is being ported elsewhere. Only the uniform setters
-// ChunkRenderer.zig calls are kept; without a GL program they are no-ops here.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Shader {
-    pub program: u32,
-}
-
-/// The `Shader.Uniform` members this file sets.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Uniform {
-    UAlphaTest,
-    UModelOffset,
-    UTextured,
-}
-
-impl Shader {
-    pub fn set_int(&self, name: Uniform, value: i32) {
-        let _ = (name, value);
-    }
-
-    pub fn set_vec3(&self, name: Uniform, value: [f32; 3]) {
-        let _ = (name, value);
-    }
-}
-
-const QUERY_TARGET: gl::Enum = ANY_SAMPLES_PASSED;
+const QUERY_TARGET: GLenum = ANY_SAMPLES_PASSED;
 
 const DISTANT_REBUILDS_PER_BATCH: usize = 2;
 const MAX_REBUILDS_PER_FLUSH: usize = 64;
@@ -216,15 +94,15 @@ const QUERY_BOX_FACES: [[[u8; 3]; 4]; 6] = [
     [[1, 0, 0], [1, 1, 0], [1, 1, 1], [1, 0, 1]],
 ];
 
-type CoordSet = HashSet<world::ChunkCoord>;
-type MeshMap = HashMap<world::ChunkCoord, ChunkMeshes>;
+type CoordSet = HashSet<ChunkCoord>;
+type MeshMap = HashMap<ChunkCoord, ChunkMeshes>;
 
 /// The GPU meshes and occlusion state of one chunk.
 #[derive(Debug)]
 pub struct ChunkMeshes {
     pub solid: GpuMesh,
     pub translucent: GpuMesh,
-    pub query: gl::Uint,
+    pub query: GLuint,
     pub visible: bool,
     pub waiting: bool,
 }
@@ -269,11 +147,22 @@ struct Bounds {
     max: [f32; 3],
 }
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct ChunkRenderer {
     pub meshes: MeshMap,
     pub dirty: CoordSet,
     pub scratch: chunk_mesher::Mesh,
+}
+
+impl std::fmt::Debug for ChunkRenderer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // `chunk_mesher::Mesh` has no Debug impl; the scratch buffers are not
+        // interesting, so they are left out.
+        f.debug_struct("ChunkRenderer")
+            .field("meshes", &self.meshes)
+            .field("dirty", &self.dirty)
+            .finish_non_exhaustive()
+    }
 }
 
 impl ChunkRenderer {
@@ -295,7 +184,7 @@ impl ChunkRenderer {
 
     /// `ChunkRenderer.hasMesh`.
     pub fn has_mesh(&self, chunk_x: i32, chunk_z: i32) -> bool {
-        self.meshes.contains_key(&world::ChunkCoord {
+        self.meshes.contains_key(&ChunkCoord {
             x: chunk_x,
             z: chunk_z,
         })
@@ -310,7 +199,7 @@ impl ChunkRenderer {
 
     /// `ChunkRenderer.markDirty`.
     pub fn mark_dirty(&mut self, chunk_x: i32, chunk_z: i32) {
-        self.dirty.insert(world::ChunkCoord {
+        self.dirty.insert(ChunkCoord {
             x: chunk_x,
             z: chunk_z,
         });
@@ -319,7 +208,7 @@ impl ChunkRenderer {
     /// `ChunkRenderer.markBlockDirty`: also dirties the neighbouring chunks a
     /// block on a chunk border (or corner) is meshed into.
     pub fn mark_block_dirty(&mut self, x: i32, z: i32) {
-        let width = world::WIDTH;
+        let width = WIDTH as i32;
         let chunk_x = x.div_euclid(width);
         let chunk_z = z.div_euclid(width);
         let offset_x = seam_offset(x.rem_euclid(width));
@@ -344,8 +233,8 @@ impl ChunkRenderer {
     pub fn flush(
         &mut self,
         gl: &mut dyn Gl,
-        world_map: &world::World,
-        colorizer: Colorizer<'_>,
+        world_map: &World,
+        colorizer: &Colorizer<'_>,
         options: chunk_mesher::Options,
         eye_x: f64,
         eye_z: f64,
@@ -355,7 +244,7 @@ impl ChunkRenderer {
             return Ok(0);
         }
 
-        let width = f64::from(world::WIDTH);
+        let width = WIDTH as f64;
         let mut pending: Vec<Pending> = Vec::with_capacity(self.dirty.len());
         for coord in &self.dirty {
             let center_x = (f64::from(coord.x) + 0.5) * width;
@@ -384,8 +273,7 @@ impl ChunkRenderer {
                     break;
                 }
                 if distant >= DISTANT_REBUILDS_PER_BATCH
-                    && (deadline_ns == 0
-                        || sdl3::timer::get_nanoseconds_since_init() >= deadline_ns)
+                    && (deadline_ns == 0 || now_ns() >= deadline_ns)
                 {
                     break;
                 }
@@ -453,11 +341,11 @@ impl ChunkRenderer {
                 if !frustum.contains_box(bounds.min, bounds.max) {
                     continue;
                 }
-                shader.set_vec3(Uniform::UModelOffset, chunk_offset(*coord, eye));
+                shader.set_vec3(gl, Uniform::UModelOffset, chunk_offset(*coord, eye));
                 meshes.solid.draw(gl);
                 drawn += 1;
             }
-            shader.set_vec3(Uniform::UModelOffset, [0.0, 0.0, 0.0]);
+            shader.set_vec3(gl, Uniform::UModelOffset, [0.0, 0.0, 0.0]);
             return drawn;
         }
 
@@ -504,7 +392,7 @@ impl ChunkRenderer {
             issue_queries(gl, shader, &mut sorted[start..end], start, frame, eye);
             drawn += draw_visible(gl, shader, &sorted[start..end]);
         }
-        shader.set_vec3(Uniform::UModelOffset, [0.0, 0.0, 0.0]);
+        shader.set_vec3(gl, Uniform::UModelOffset, [0.0, 0.0, 0.0]);
         drawn
     }
 
@@ -525,7 +413,7 @@ impl ChunkRenderer {
 
         let mut ordered: Vec<Ordered> = Vec::new();
 
-        let width = f64::from(world::WIDTH);
+        let width = WIDTH as f64;
         for (coord, meshes) in &self.meshes {
             if meshes.translucent.index_count == 0 {
                 continue;
@@ -554,10 +442,10 @@ impl ChunkRenderer {
                 .unwrap_or(Ordering::Equal)
         });
         for entry in &ordered {
-            shader.set_vec3(Uniform::UModelOffset, entry.offset);
+            shader.set_vec3(gl, Uniform::UModelOffset, entry.offset);
             entry.mesh.draw(gl);
         }
-        shader.set_vec3(Uniform::UModelOffset, [0.0, 0.0, 0.0]);
+        shader.set_vec3(gl, Uniform::UModelOffset, [0.0, 0.0, 0.0]);
     }
 }
 
@@ -567,14 +455,14 @@ impl ChunkRenderer {
 pub fn radius_for(render_distance: u8) -> i32 {
     let shift = 3u32.wrapping_sub(u32::from(render_distance));
     let diameter = (64i32.wrapping_shl(shift)).min(400);
-    diameter / (2 * world::WIDTH)
+    diameter / (2 * WIDTH as i32)
 }
 
 fn seam_offset(local: i32) -> i32 {
     if local == 0 {
         return -1;
     }
-    if local == world::WIDTH - 1 {
+    if local == WIDTH as i32 - 1 {
         return 1;
     }
     0
@@ -582,20 +470,20 @@ fn seam_offset(local: i32) -> i32 {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Pending {
-    coord: world::ChunkCoord,
+    coord: ChunkCoord,
     distance: f64,
 }
 
 struct Sorted<'a> {
     meshes: &'a mut ChunkMeshes,
-    coord: world::ChunkCoord,
+    coord: ChunkCoord,
     offset: [f32; 3],
     distance: f32,
     in_frustum: bool,
 }
 
-fn chunk_offset(coord: world::ChunkCoord, eye: Eye) -> [f32; 3] {
-    let width = f64::from(world::WIDTH);
+fn chunk_offset(coord: ChunkCoord, eye: Eye) -> [f32; 3] {
+    let width = WIDTH as f64;
     [
         (f64::from(coord.x) * width - eye.x) as f32,
         (-eye.y) as f32,
@@ -603,9 +491,9 @@ fn chunk_offset(coord: world::ChunkCoord, eye: Eye) -> [f32; 3] {
     ]
 }
 
-fn chunk_bounds(coord: world::ChunkCoord, eye: Eye) -> Bounds {
-    let width = world::WIDTH as f32;
-    let height = world::HEIGHT as f32;
+fn chunk_bounds(coord: ChunkCoord, eye: Eye) -> Bounds {
+    let width = WIDTH as f32;
+    let height = HEIGHT as f32;
     let offset = chunk_offset(coord, eye);
     Bounds {
         min: offset,
@@ -613,7 +501,7 @@ fn chunk_bounds(coord: world::ChunkCoord, eye: Eye) -> Bounds {
     }
 }
 
-fn append_query_box(mesh: &mut MeshBuilder, coord: world::ChunkCoord, eye: Eye) {
+fn append_query_box(mesh: &mut MeshBuilder, coord: ChunkCoord, eye: Eye) {
     let bounds = chunk_bounds(coord, eye);
     let corner = [
         [
@@ -645,13 +533,13 @@ fn read_query_results(gl: &mut dyn Gl, entries: &mut [Sorted<'_>]) {
         if !entry.meshes.waiting {
             continue;
         }
-        let mut available: gl::Uint = 0;
+        let mut available: GLuint = 0;
         gl.get_query_object_uiv(entry.meshes.query, QUERY_RESULT_AVAILABLE, &mut available);
         if available == 0 {
             continue;
         }
         entry.meshes.waiting = false;
-        let mut samples: gl::Uint = 0;
+        let mut samples: GLuint = 0;
         gl.get_query_object_uiv(entry.meshes.query, QUERY_RESULT, &mut samples);
         entry.meshes.visible = samples != 0;
     }
@@ -689,9 +577,9 @@ fn issue_queries(
 
     gl.color_mask(FALSE, FALSE, FALSE, FALSE);
     gl.depth_mask(FALSE);
-    shader.set_int(Uniform::UTextured, 0);
-    shader.set_int(Uniform::UAlphaTest, 0);
-    shader.set_vec3(Uniform::UModelOffset, [0.0, 0.0, 0.0]);
+    shader.set_int(gl, Uniform::UTextured, 0);
+    shader.set_int(gl, Uniform::UAlphaTest, 0);
+    shader.set_vec3(gl, Uniform::UModelOffset, [0.0, 0.0, 0.0]);
     for (box_index, &entry_index) in queried.iter().enumerate() {
         let meshes = &mut entries[entry_index].meshes;
         if meshes.query == 0 {
@@ -701,13 +589,13 @@ fn issue_queries(
         mesh.draw_range(
             gl,
             box_index * INDICES_PER_QUERY_BOX,
-            INDICES_PER_QUERY_BOX as gl::Sizei,
+            INDICES_PER_QUERY_BOX as GLsizei,
         );
         gl.end_query(QUERY_TARGET);
         meshes.waiting = true;
     }
-    shader.set_int(Uniform::UAlphaTest, 1);
-    shader.set_int(Uniform::UTextured, 1);
+    shader.set_int(gl, Uniform::UAlphaTest, 1);
+    shader.set_int(gl, Uniform::UTextured, 1);
     gl.depth_mask(TRUE);
     gl.color_mask(TRUE, TRUE, TRUE, TRUE);
 
@@ -723,7 +611,7 @@ fn draw_visible(gl: &mut dyn Gl, shader: &Shader, entries: &[Sorted<'_>]) -> u32
         if entry.meshes.solid.index_count == 0 {
             continue;
         }
-        shader.set_vec3(Uniform::UModelOffset, entry.offset);
+        shader.set_vec3(gl, Uniform::UModelOffset, entry.offset);
         entry.meshes.solid.draw(gl);
         drawn += 1;
     }
@@ -732,63 +620,10 @@ fn draw_visible(gl: &mut dyn Gl, shader: &Shader, entries: &[Sorted<'_>]) -> u32
 
 #[cfg(test)]
 mod tests {
+    use rosebed_gl::NullGl;
+    use rosebed_render_gl::colorizer::UNTINTED;
+
     use super::*;
-
-    /// A GL context that does nothing: the carried-over tests only exercise
-    /// paths that never touch GL state.
-    struct NullGl;
-
-    impl Gl for NullGl {
-        fn gen_vertex_arrays(&mut self, _arrays: &mut [gl::Uint]) {}
-        fn gen_buffers(&mut self, _buffers: &mut [gl::Uint]) {}
-        fn bind_vertex_array(&mut self, _array: gl::Uint) {}
-        fn bind_buffer(&mut self, _target: gl::Enum, _buffer: gl::Uint) {}
-        fn buffer_data(&mut self, _target: gl::Enum, _data: &[u8], _usage: gl::Enum) {}
-        fn vertex_attrib_pointer(
-            &mut self,
-            _index: gl::Uint,
-            _size: gl::Int,
-            _type: gl::Enum,
-            _normalized: gl::Boolean,
-            _stride: gl::Sizei,
-            _offset: usize,
-        ) {
-        }
-        fn enable_vertex_attrib_array(&mut self, _index: gl::Uint) {}
-        fn draw_elements(
-            &mut self,
-            _mode: gl::Enum,
-            _count: gl::Sizei,
-            _type: gl::Enum,
-            _offset: usize,
-        ) {
-        }
-        fn delete_vertex_arrays(&mut self, _arrays: &[gl::Uint]) {}
-        fn delete_buffers(&mut self, _buffers: &[gl::Uint]) {}
-        fn color_mask(
-            &mut self,
-            _red: gl::Boolean,
-            _green: gl::Boolean,
-            _blue: gl::Boolean,
-            _alpha: gl::Boolean,
-        ) {
-        }
-        fn depth_mask(&mut self, _flag: gl::Boolean) {}
-        fn gen_queries(&mut self, ids: &mut [gl::Uint]) {
-            ids.fill(0);
-        }
-        fn delete_queries(&mut self, _ids: &[gl::Uint]) {}
-        fn begin_query(&mut self, _target: gl::Enum, _id: gl::Uint) {}
-        fn end_query(&mut self, _target: gl::Enum) {}
-        fn get_query_object_uiv(
-            &mut self,
-            _id: gl::Uint,
-            _pname: gl::Enum,
-            params: &mut gl::Uint,
-        ) {
-            *params = 0;
-        }
-    }
 
     #[test]
     fn a_block_on_a_chunk_corner_dirties_the_diagonal_chunk_too() {
@@ -797,10 +632,10 @@ mod tests {
 
         renderer.mark_block_dirty(0, 0);
         assert_eq!(4, renderer.dirty.len());
-        assert!(renderer.dirty.contains(&world::ChunkCoord { x: 0, z: 0 }));
-        assert!(renderer.dirty.contains(&world::ChunkCoord { x: -1, z: 0 }));
-        assert!(renderer.dirty.contains(&world::ChunkCoord { x: 0, z: -1 }));
-        assert!(renderer.dirty.contains(&world::ChunkCoord { x: -1, z: -1 }));
+        assert!(renderer.dirty.contains(&ChunkCoord { x: 0, z: 0 }));
+        assert!(renderer.dirty.contains(&ChunkCoord { x: -1, z: 0 }));
+        assert!(renderer.dirty.contains(&ChunkCoord { x: 0, z: -1 }));
+        assert!(renderer.dirty.contains(&ChunkCoord { x: -1, z: -1 }));
 
         renderer.deinit(&mut gl);
     }
@@ -815,14 +650,14 @@ mod tests {
         }
         assert_eq!(MAX_REBUILDS_PER_FLUSH + 5, renderer.dirty.len());
 
-        let mut world_map = world::World::init();
+        let mut world_map = World::init();
 
-        let deadline = sdl3::timer::get_nanoseconds_since_init() + 1_000_000_000;
+        let deadline = now_ns() + 1_000_000_000;
         renderer
             .flush(
                 &mut gl,
                 &world_map,
-                UNTINTED,
+                &UNTINTED,
                 chunk_mesher::Options::default(),
                 100_000.0,
                 100_000.0,
@@ -845,13 +680,13 @@ mod tests {
             renderer.mark_dirty(coord, 0);
         }
 
-        let mut world_map = world::World::init();
+        let mut world_map = World::init();
 
         renderer
             .flush(
                 &mut gl,
                 &world_map,
-                UNTINTED,
+                &UNTINTED,
                 chunk_mesher::Options::default(),
                 100_000.0,
                 100_000.0,
@@ -873,13 +708,13 @@ mod tests {
             renderer.mark_dirty(coord, 0);
         }
 
-        let mut world_map = world::World::init();
+        let mut world_map = World::init();
 
         renderer
             .flush(
                 &mut gl,
                 &world_map,
-                UNTINTED,
+                &UNTINTED,
                 chunk_mesher::Options::default(),
                 100_000.0,
                 100_000.0,
@@ -902,13 +737,13 @@ mod tests {
         }
         renderer.mark_dirty(0, 0);
 
-        let mut world_map = world::World::init();
+        let mut world_map = World::init();
 
         renderer
             .flush(
                 &mut gl,
                 &world_map,
-                UNTINTED,
+                &UNTINTED,
                 chunk_mesher::Options::default(),
                 8.0,
                 8.0,
@@ -916,8 +751,8 @@ mod tests {
             )
             .unwrap();
 
-        assert!(!renderer.dirty.contains(&world::ChunkCoord { x: 0, z: 0 }));
-        assert!(renderer.dirty.contains(&world::ChunkCoord {
+        assert!(!renderer.dirty.contains(&ChunkCoord { x: 0, z: 0 }));
+        assert!(renderer.dirty.contains(&ChunkCoord {
             x: (MAX_REBUILDS_PER_FLUSH * 4) as i32,
             z: 0
         }));
@@ -937,13 +772,13 @@ mod tests {
         renderer.mark_dirty(0, 0);
         renderer.mark_dirty(0, 1);
 
-        let mut world_map = world::World::init();
+        let mut world_map = World::init();
 
         renderer
             .flush(
                 &mut gl,
                 &world_map,
-                UNTINTED,
+                &UNTINTED,
                 chunk_mesher::Options::default(),
                 8.0,
                 20.0,
@@ -951,8 +786,8 @@ mod tests {
             )
             .unwrap();
 
-        assert!(!renderer.dirty.contains(&world::ChunkCoord { x: 0, z: 0 }));
-        assert!(!renderer.dirty.contains(&world::ChunkCoord { x: 0, z: 1 }));
+        assert!(!renderer.dirty.contains(&ChunkCoord { x: 0, z: 0 }));
+        assert!(!renderer.dirty.contains(&ChunkCoord { x: 0, z: 1 }));
 
         world_map.deinit();
         renderer.deinit(&mut gl);
@@ -964,7 +799,7 @@ mod tests {
 
         append_query_box(
             &mut boxes,
-            world::ChunkCoord { x: 0, z: 0 },
+            ChunkCoord { x: 0, z: 0 },
             Eye { x: 0.0, y: 0.0, z: 0.0 },
         );
 
@@ -980,8 +815,8 @@ mod tests {
             }
         }
 
-        let width = world::WIDTH as f32;
-        let height = world::HEIGHT as f32;
+        let width = WIDTH as f32;
+        let height = HEIGHT as f32;
         assert_eq!([-QUERY_BOX_MARGIN; 3], min);
         assert_eq!(
             [
@@ -999,7 +834,7 @@ mod tests {
 
         append_query_box(
             &mut boxes,
-            world::ChunkCoord { x: 3, z: -2 },
+            ChunkCoord { x: 3, z: -2 },
             Eye { x: 0.0, y: 0.0, z: 0.0 },
         );
 

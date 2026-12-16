@@ -1,108 +1,25 @@
 //! Port of `src/render/GpuMesh.zig`.
 //!
 //! A GPU mesh is one vertex array with a vertex buffer, an index buffer and the
-//! element count to draw. The original talks to the generated `gl` OpenGL
-//! bindings; those bindings are external and have no Rust port yet, so the GL
-//! entry points sit behind the [`Gl`] trait and the constants live in [`gl`],
-//! each marked `PORT-STUB:`. Where the Zig passes raw pointers and byte sizes,
+//! element count to draw. The GL entry points come from the workspace
+//! [`rosebed_gl::Gl`] trait; where the Zig passes raw pointers and byte sizes,
 //! the trait takes slices and derives the size, as a Rust GL crate would.
 
-use rosebed_render_core::mesh_builder::{MeshBuilder, Vertex};
-
-use self::gl::{
+use rosebed_gl::constants::{
     ARRAY_BUFFER, ELEMENT_ARRAY_BUFFER, FALSE, FLOAT, LINES, STATIC_DRAW, TRIANGLES, TRUE,
     UNSIGNED_BYTE, UNSIGNED_INT,
 };
-
-// PORT-STUB: the `gl` bindings are generated externally (zigglgen over the
-// Khronos registry) and are not ported. This module keeps the GL types and the
-// constants `GpuMesh.zig` and `ChunkRenderer.zig` use, with the same names in
-// the same spelling the Zig code refers to them by.
-pub mod gl {
-    /// `gl.uint`: GLuint.
-    pub type Uint = u32;
-    /// `gl.int`: GLint.
-    pub type Int = i32;
-    /// `gl.sizei`: GLsizei.
-    pub type Sizei = i32;
-    /// `gl.@"enum"`: GLenum.
-    pub type Enum = u32;
-    /// `gl.GLboolean`: GLboolean.
-    pub type Boolean = u8;
-
-    pub const FALSE: Boolean = 0;
-    pub const TRUE: Boolean = 1;
-
-    pub const TRIANGLES: Enum = 0x0004;
-    pub const LINES: Enum = 0x0001;
-    pub const ARRAY_BUFFER: Enum = 0x8892;
-    pub const ELEMENT_ARRAY_BUFFER: Enum = 0x8893;
-    pub const STATIC_DRAW: Enum = 0x88E4;
-    pub const FLOAT: Enum = 0x1406;
-    pub const UNSIGNED_BYTE: Enum = 0x1401;
-    pub const UNSIGNED_INT: Enum = 0x1405;
-
-    pub const ANY_SAMPLES_PASSED: Enum = 0x8C2F;
-    pub const QUERY_RESULT_AVAILABLE: Enum = 0x8867;
-    pub const QUERY_RESULT: Enum = 0x8866;
-}
-
-// PORT-STUB: the OpenGL entry points `GpuMesh.zig` and `ChunkRenderer.zig`
-// call, with the same names in snake_case. A real implementation arrives with
-// the Rust gl crate; tests provide mocks. `buffer_data` takes the bytes to
-// upload instead of a pointer plus size, and pointer arguments become byte
-// offsets.
-pub trait Gl {
-    // GpuMesh.zig
-    fn gen_vertex_arrays(&mut self, arrays: &mut [gl::Uint]);
-    fn gen_buffers(&mut self, buffers: &mut [gl::Uint]);
-    fn bind_vertex_array(&mut self, array: gl::Uint);
-    fn bind_buffer(&mut self, target: gl::Enum, buffer: gl::Uint);
-    fn buffer_data(&mut self, target: gl::Enum, data: &[u8], usage: gl::Enum);
-    fn vertex_attrib_pointer(
-        &mut self,
-        index: gl::Uint,
-        size: gl::Int,
-        type_: gl::Enum,
-        normalized: gl::Boolean,
-        stride: gl::Sizei,
-        offset: usize,
-    );
-    fn enable_vertex_attrib_array(&mut self, index: gl::Uint);
-    fn draw_elements(
-        &mut self,
-        mode: gl::Enum,
-        count: gl::Sizei,
-        type_: gl::Enum,
-        offset: usize,
-    );
-    fn delete_vertex_arrays(&mut self, arrays: &[gl::Uint]);
-    fn delete_buffers(&mut self, buffers: &[gl::Uint]);
-
-    // ChunkRenderer.zig
-    fn color_mask(
-        &mut self,
-        red: gl::Boolean,
-        green: gl::Boolean,
-        blue: gl::Boolean,
-        alpha: gl::Boolean,
-    );
-    fn depth_mask(&mut self, flag: gl::Boolean);
-    fn gen_queries(&mut self, ids: &mut [gl::Uint]);
-    fn delete_queries(&mut self, ids: &[gl::Uint]);
-    fn begin_query(&mut self, target: gl::Enum, id: gl::Uint);
-    fn end_query(&mut self, target: gl::Enum);
-    fn get_query_object_uiv(&mut self, id: gl::Uint, pname: gl::Enum, params: &mut gl::Uint);
-}
+use rosebed_gl::{GLenum, GLsizei, GLuint, Gl};
+use rosebed_render_core::mesh_builder::{MeshBuilder, Vertex};
 
 /// One uploaded mesh: the vertex array plus its buffers and element count.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GpuMesh {
-    pub vao: gl::Uint,
-    pub vbo: gl::Uint,
-    pub ebo: gl::Uint,
-    pub index_count: gl::Sizei,
-    pub mode: gl::Enum,
+    pub vao: GLuint,
+    pub vbo: GLuint,
+    pub ebo: GLuint,
+    pub index_count: GLsizei,
+    pub mode: GLenum,
 }
 
 impl Default for GpuMesh {
@@ -145,9 +62,9 @@ impl GpuMesh {
     /// `GpuMesh.upload`: create the vertex array and both buffers, upload the
     /// mesh data and describe the vertex layout (position, uv, color).
     pub fn upload(gl: &mut dyn Gl, mesh: &MeshBuilder) -> GpuMesh {
-        let mut vao: gl::Uint = 0;
-        let mut vbo: gl::Uint = 0;
-        let mut ebo: gl::Uint = 0;
+        let mut vao: GLuint = 0;
+        let mut vbo: GLuint = 0;
+        let mut ebo: GLuint = 0;
         gl.gen_vertex_arrays(std::slice::from_mut(&mut vao));
         gl.gen_buffers(std::slice::from_mut(&mut vbo));
         gl.gen_buffers(std::slice::from_mut(&mut ebo));
@@ -160,7 +77,7 @@ impl GpuMesh {
         gl.bind_buffer(ELEMENT_ARRAY_BUFFER, ebo);
         gl.buffer_data(ELEMENT_ARRAY_BUFFER, index_bytes(&mesh.indices), STATIC_DRAW);
 
-        let stride: gl::Sizei = std::mem::size_of::<Vertex>() as gl::Sizei;
+        let stride: GLsizei = std::mem::size_of::<Vertex>() as GLsizei;
         gl.vertex_attrib_pointer(
             0,
             3,
@@ -195,7 +112,7 @@ impl GpuMesh {
             vao,
             vbo,
             ebo,
-            index_count: mesh.indices.len() as gl::Sizei,
+            index_count: mesh.indices.len() as GLsizei,
             mode: TRIANGLES,
         }
     }
@@ -207,7 +124,7 @@ impl GpuMesh {
     }
 
     /// `GpuMesh.drawRange`: draw `count` indices starting at `first_index`.
-    pub fn draw_range(&self, gl: &mut dyn Gl, first_index: usize, count: gl::Sizei) {
+    pub fn draw_range(&self, gl: &mut dyn Gl, first_index: usize, count: GLsizei) {
         gl.bind_vertex_array(self.vao);
         gl.draw_elements(
             self.mode,
@@ -227,44 +144,46 @@ impl GpuMesh {
 
 #[cfg(test)]
 mod tests {
+    use rosebed_gl::{GLbitfield, GLboolean, GLfloat, GLint};
+
     use super::*;
 
     #[derive(Clone, Copy, Debug, PartialEq)]
     struct Attrib {
-        index: gl::Uint,
-        size: gl::Int,
-        type_: gl::Enum,
-        normalized: gl::Boolean,
-        stride: gl::Sizei,
+        index: GLuint,
+        size: GLint,
+        type_: GLenum,
+        normalized: GLboolean,
+        stride: GLsizei,
         offset: usize,
     }
 
     #[derive(Clone, Copy, Debug, PartialEq)]
     struct Draw {
-        mode: gl::Enum,
-        count: gl::Sizei,
-        type_: gl::Enum,
+        mode: GLenum,
+        count: GLsizei,
+        type_: GLenum,
         offset: usize,
     }
 
     #[derive(Default)]
     struct MockGl {
-        next_vao: gl::Uint,
-        next_buffer: gl::Uint,
-        generated_vaos: Vec<gl::Uint>,
-        generated_buffers: Vec<gl::Uint>,
-        bound_vaos: Vec<gl::Uint>,
-        bound_buffers: Vec<(gl::Enum, gl::Uint)>,
-        buffer_data: Vec<(gl::Enum, Vec<u8>, gl::Enum)>,
+        next_vao: GLuint,
+        next_buffer: GLuint,
+        generated_vaos: Vec<GLuint>,
+        generated_buffers: Vec<GLuint>,
+        bound_vaos: Vec<GLuint>,
+        bound_buffers: Vec<(GLenum, GLuint)>,
+        buffer_data: Vec<(GLenum, Vec<u8>, GLenum)>,
         attribs: Vec<Attrib>,
-        enabled: Vec<gl::Uint>,
+        enabled: Vec<GLuint>,
         draws: Vec<Draw>,
-        deleted_vaos: Vec<gl::Uint>,
-        deleted_buffers: Vec<gl::Uint>,
+        deleted_vaos: Vec<GLuint>,
+        deleted_buffers: Vec<GLuint>,
     }
 
     impl Gl for MockGl {
-        fn gen_vertex_arrays(&mut self, arrays: &mut [gl::Uint]) {
+        fn gen_vertex_arrays(&mut self, arrays: &mut [GLuint]) {
             for array in arrays {
                 self.next_vao += 1;
                 *array = self.next_vao;
@@ -272,7 +191,7 @@ mod tests {
             }
         }
 
-        fn gen_buffers(&mut self, buffers: &mut [gl::Uint]) {
+        fn gen_buffers(&mut self, buffers: &mut [GLuint]) {
             for buffer in buffers {
                 self.next_buffer += 1;
                 *buffer = self.next_buffer;
@@ -280,101 +199,267 @@ mod tests {
             }
         }
 
-        fn bind_vertex_array(&mut self, array: gl::Uint) {
+        fn bind_vertex_array(&mut self, array: GLuint) {
             self.bound_vaos.push(array);
         }
 
-        fn bind_buffer(&mut self, target: gl::Enum, buffer: gl::Uint) {
+        fn bind_buffer(&mut self, target: GLenum, buffer: GLuint) {
             self.bound_buffers.push((target, buffer));
         }
 
-        fn buffer_data(&mut self, target: gl::Enum, data: &[u8], usage: gl::Enum) {
+        fn buffer_data(&mut self, target: GLenum, data: &[u8], usage: GLenum) {
             self.buffer_data.push((target, data.to_vec(), usage));
         }
 
         fn vertex_attrib_pointer(
             &mut self,
-            index: gl::Uint,
-            size: gl::Int,
-            type_: gl::Enum,
-            normalized: gl::Boolean,
-            stride: gl::Sizei,
+            index: GLuint,
+            size: GLint,
+            ty: GLenum,
+            normalized: GLboolean,
+            stride: GLsizei,
             offset: usize,
         ) {
             self.attribs.push(Attrib {
                 index,
                 size,
-                type_,
+                type_: ty,
                 normalized,
                 stride,
                 offset,
             });
         }
 
-        fn enable_vertex_attrib_array(&mut self, index: gl::Uint) {
+        fn enable_vertex_attrib_array(&mut self, index: GLuint) {
             self.enabled.push(index);
         }
 
-        fn draw_elements(
-            &mut self,
-            mode: gl::Enum,
-            count: gl::Sizei,
-            type_: gl::Enum,
-            offset: usize,
-        ) {
+        fn draw_elements(&mut self, mode: GLenum, count: GLsizei, ty: GLenum, offset: usize) {
             self.draws.push(Draw {
                 mode,
                 count,
-                type_,
+                type_: ty,
                 offset,
             });
         }
 
-        fn delete_vertex_arrays(&mut self, arrays: &[gl::Uint]) {
+        fn delete_vertex_arrays(&mut self, arrays: &[GLuint]) {
             self.deleted_vaos.extend_from_slice(arrays);
         }
 
-        fn delete_buffers(&mut self, buffers: &[gl::Uint]) {
+        fn delete_buffers(&mut self, buffers: &[GLuint]) {
             self.deleted_buffers.extend_from_slice(buffers);
         }
 
+        // --- the rest of the trait: GpuMesh never calls these --------------
+
+        fn enable(&mut self, _cap: GLenum) {
+            unreachable!()
+        }
+        fn disable(&mut self, _cap: GLenum) {
+            unreachable!()
+        }
+        fn blend_func(&mut self, _sfactor: GLenum, _dfactor: GLenum) {
+            unreachable!()
+        }
+        fn depth_func(&mut self, _func: GLenum) {
+            unreachable!()
+        }
+        fn depth_mask(&mut self, _flag: GLboolean) {
+            unreachable!()
+        }
         fn color_mask(
             &mut self,
-            _red: gl::Boolean,
-            _green: gl::Boolean,
-            _blue: gl::Boolean,
-            _alpha: gl::Boolean,
+            _red: GLboolean,
+            _green: GLboolean,
+            _blue: GLboolean,
+            _alpha: GLboolean,
         ) {
-            unimplemented!("GpuMesh never touches the color mask")
+            unreachable!()
         }
-
-        fn depth_mask(&mut self, _flag: gl::Boolean) {
-            unimplemented!("GpuMesh never touches the depth mask")
+        fn line_width(&mut self, _width: GLfloat) {
+            unreachable!()
         }
-
-        fn gen_queries(&mut self, _ids: &mut [gl::Uint]) {
-            unimplemented!("GpuMesh never issues queries")
+        fn polygon_offset(&mut self, _factor: GLfloat, _units: GLfloat) {
+            unreachable!()
         }
-
-        fn delete_queries(&mut self, _ids: &[gl::Uint]) {
-            unimplemented!("GpuMesh never issues queries")
+        fn scissor(&mut self, _x: GLint, _y: GLint, _width: GLsizei, _height: GLsizei) {
+            unreachable!()
         }
-
-        fn begin_query(&mut self, _target: gl::Enum, _id: gl::Uint) {
-            unimplemented!("GpuMesh never issues queries")
+        fn viewport(&mut self, _x: GLint, _y: GLint, _width: GLsizei, _height: GLsizei) {
+            unreachable!()
         }
-
-        fn end_query(&mut self, _target: gl::Enum) {
-            unimplemented!("GpuMesh never issues queries")
-        }
-
-        fn get_query_object_uiv(
+        fn clear_color(
             &mut self,
-            _id: gl::Uint,
-            _pname: gl::Enum,
-            _params: &mut gl::Uint,
+            _red: GLfloat,
+            _green: GLfloat,
+            _blue: GLfloat,
+            _alpha: GLfloat,
         ) {
-            unimplemented!("GpuMesh never issues queries")
+            unreachable!()
+        }
+        fn clear(&mut self, _mask: GLbitfield) {
+            unreachable!()
+        }
+        fn pixel_store_i(&mut self, _pname: GLenum, _param: GLint) {
+            unreachable!()
+        }
+
+        fn gen_textures(&mut self, _textures: &mut [GLuint]) {
+            unreachable!()
+        }
+        fn delete_textures(&mut self, _textures: &[GLuint]) {
+            unreachable!()
+        }
+        fn bind_texture(&mut self, _target: GLenum, _texture: GLuint) {
+            unreachable!()
+        }
+        fn active_texture(&mut self, _texture: GLenum) {
+            unreachable!()
+        }
+        fn tex_parameter_i(&mut self, _target: GLenum, _pname: GLenum, _param: GLint) {
+            unreachable!()
+        }
+        fn tex_parameter_f(&mut self, _target: GLenum, _pname: GLenum, _param: GLfloat) {
+            unreachable!()
+        }
+        fn tex_image_2d(
+            &mut self,
+            _target: GLenum,
+            _level: GLint,
+            _internal_format: GLint,
+            _width: GLsizei,
+            _height: GLsizei,
+            _border: GLint,
+            _format: GLenum,
+            _ty: GLenum,
+            _pixels: Option<&[u8]>,
+        ) {
+            unreachable!()
+        }
+        fn tex_sub_image_2d(
+            &mut self,
+            _target: GLenum,
+            _level: GLint,
+            _x_offset: GLint,
+            _y_offset: GLint,
+            _width: GLsizei,
+            _height: GLsizei,
+            _format: GLenum,
+            _ty: GLenum,
+            _pixels: &[u8],
+        ) {
+            unreachable!()
+        }
+        fn read_pixels(
+            &mut self,
+            _x: GLint,
+            _y: GLint,
+            _width: GLsizei,
+            _height: GLsizei,
+            _format: GLenum,
+            _ty: GLenum,
+            _pixels: &mut [u8],
+        ) {
+            unreachable!()
+        }
+
+        fn gen_queries(&mut self, _ids: &mut [GLuint]) {
+            unreachable!()
+        }
+        fn delete_queries(&mut self, _ids: &[GLuint]) {
+            unreachable!()
+        }
+        fn begin_query(&mut self, _target: GLenum, _id: GLuint) {
+            unreachable!()
+        }
+        fn end_query(&mut self, _target: GLenum) {
+            unreachable!()
+        }
+        fn get_query_object_uiv(&mut self, _id: GLuint, _pname: GLenum, _params: &mut GLuint) {
+            unreachable!()
+        }
+
+        fn create_shader(&mut self, _kind: GLenum) -> GLuint {
+            unreachable!()
+        }
+        fn shader_source(&mut self, _shader: GLuint, _source: &str) {
+            unreachable!()
+        }
+        fn compile_shader(&mut self, _shader: GLuint) {
+            unreachable!()
+        }
+        fn get_shader_iv(&mut self, _shader: GLuint, _pname: GLenum, _params: &mut GLint) {
+            unreachable!()
+        }
+        fn get_shader_info_log(&mut self, _shader: GLuint, _log: &mut [u8]) -> GLsizei {
+            unreachable!()
+        }
+        fn delete_shader(&mut self, _shader: GLuint) {
+            unreachable!()
+        }
+        fn create_program(&mut self) -> GLuint {
+            unreachable!()
+        }
+        fn attach_shader(&mut self, _program: GLuint, _shader: GLuint) {
+            unreachable!()
+        }
+        fn link_program(&mut self, _program: GLuint) {
+            unreachable!()
+        }
+        fn get_program_iv(&mut self, _program: GLuint, _pname: GLenum, _params: &mut GLint) {
+            unreachable!()
+        }
+        fn get_program_info_log(&mut self, _program: GLuint, _log: &mut [u8]) -> GLsizei {
+            unreachable!()
+        }
+        fn get_uniform_location(&mut self, _program: GLuint, _name: &str) -> GLint {
+            unreachable!()
+        }
+        fn use_program(&mut self, _program: GLuint) {
+            unreachable!()
+        }
+        fn delete_program(&mut self, _program: GLuint) {
+            unreachable!()
+        }
+
+        fn uniform_1f(&mut self, _location: GLint, _v0: GLfloat) {
+            unreachable!()
+        }
+        fn uniform_1i(&mut self, _location: GLint, _v0: GLint) {
+            unreachable!()
+        }
+        fn uniform_3f(&mut self, _location: GLint, _v0: GLfloat, _v1: GLfloat, _v2: GLfloat) {
+            unreachable!()
+        }
+        fn uniform_4f(
+            &mut self,
+            _location: GLint,
+            _v0: GLfloat,
+            _v1: GLfloat,
+            _v2: GLfloat,
+            _v3: GLfloat,
+        ) {
+            unreachable!()
+        }
+        fn uniform_matrix_4fv(
+            &mut self,
+            _location: GLint,
+            _count: GLsizei,
+            _transpose: GLboolean,
+            _value: &[GLfloat],
+        ) {
+            unreachable!()
+        }
+
+        fn get_integerv(&mut self, _pname: GLenum, _data: &mut [GLint]) {
+            unreachable!()
+        }
+        fn get_floatv(&mut self, _pname: GLenum, _data: &mut [GLfloat]) {
+            unreachable!()
+        }
+        fn get_string_i(&mut self, _name: GLenum, _index: GLuint) -> Option<String> {
+            unreachable!()
         }
     }
 
@@ -414,7 +499,7 @@ mod tests {
         assert_eq!(6 * std::mem::size_of::<u32>(), gl.buffer_data[1].1.len());
         assert_eq!(STATIC_DRAW, gl.buffer_data[1].2);
 
-        let stride = std::mem::size_of::<Vertex>() as gl::Sizei;
+        let stride = std::mem::size_of::<Vertex>() as GLsizei;
         assert_eq!(
             vec![
                 Attrib {
