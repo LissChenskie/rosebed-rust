@@ -250,6 +250,7 @@ name = "rosebed-animals"
 version = "0.1.0"
 dependencies = [
  "rosebed-core",
+ "rosebed-world",
 ]
 
 [[package]]
@@ -611,7 +612,16 @@ dependencies = [
 name = "rosebed-monster"
 version = "0.1.0"
 dependencies = [
+ "rosebed-animal",
+ "rosebed-block",
+ "rosebed-chunk",
  "rosebed-core",
+ "rosebed-entity",
+ "rosebed-game-physics",
+ "rosebed-light",
+ "rosebed-mobs",
+ "rosebed-player",
+ "rosebed-world",
 ]
 
 [[package]]
@@ -764,7 +774,11 @@ version = "0.1.0"
 name = "rosebed-save"
 version = "0.1.0"
 dependencies = [
+ "rosebed-block",
+ "rosebed-chunk",
  "rosebed-core",
+ "rosebed-terrain",
+ "rosebed-tiles",
 ]
 
 [[package]]
@@ -817,7 +831,9 @@ name = "rosebed-server"
 version = "0.1.0"
 dependencies = [
  "rosebed-core",
+ "rosebed-map",
  "rosebed-net",
+ "rosebed-tiles",
 ]
 
 [[package]]

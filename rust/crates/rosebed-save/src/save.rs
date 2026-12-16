@@ -1,15 +1,10 @@
 //! Port of `src/world/save.zig`: world folders, `level.dat`, the session lock,
 //! region-backed chunk storage and the `data/` payloads.
 //!
-//! PORT-STUB: several modules this file depends on in the Zig tree are not
-//! ported yet, so the smallest local stand-ins live below, each marked
-//! `// PORT-STUB:`:
-//!
-//! * `block`   - `Id::resolve` / `numeric` / `key` and the ids the tests name.
-//! * `generator` - the `Dimension` enum and its `region_path`.
-//! * `Chunk`   - block/metadata storage used by the chunk tests.
-//! * `chunk_nbt` - the `Level` compound layout used by `read_chunk`/`write_chunk`.
-//! * `tile`, `furnace`, `chest` - tile-entity compounds for the carried tests.
+//! The chunk, block, dimension and tile-entity types are the real ports
+//! (`rosebed-chunk`, `rosebed-block`, `rosebed-terrain`, `rosebed-tiles`).
+//! Only save-format glue stays local: the backing-int conversions for
+//! `Dimension` and the owned form of `chunk_nbt::Loaded`.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -22,640 +17,58 @@ use rosebed_core::world::deflate::{self, Container};
 use rosebed_core::world::nbt::{self, Compound, List, Tag, TagId};
 use rosebed_core::world::region_file::{self, RegionFile};
 
-// PORT-STUB: `src/world/block.zig` is being ported in parallel. This covers
-// exactly the `Id` surface save.zig uses (`resolve`, `numeric`, `key`) plus the
-// ids named by the carried-over tests.
-pub mod block {
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub struct Id {
-        raw: i16,
-        key: &'static str,
-    }
+// Real port: `rosebed_block::block`.
+pub use rosebed_block::block;
 
-    impl Id {
-        const fn new(raw: i16, key: &'static str) -> Id {
-            Id { raw, key }
-        }
+// The real `Dimension` port lives in `rosebed-terrain`. It models the enum's
+// behaviour (region path, sky, ...) but not its Zig backing int, which the
+// Beta `level.dat` format stores, so those two conversions stay here beside
+// the save format that needs them.
+pub use rosebed_terrain::generator;
 
-        pub const AIR: Id = Id::new(0, "minecraft:air");
-        pub const STONE: Id = Id::new(1, "minecraft:stone");
-        pub const ORE_IRON: Id = Id::new(15, "minecraft:iron_ore");
-        pub const WOOL: Id = Id::new(35, "minecraft:wool");
-        pub const NETHERRACK: Id = Id::new(87, "minecraft:netherrack");
-        pub const GLOWSTONE: Id = Id::new(89, "minecraft:glowstone");
-        pub const COAL: Id = Id::new(263, "minecraft:coal");
-        pub const DIAMOND: Id = Id::new(264, "minecraft:diamond");
-        pub const STICK: Id = Id::new(280, "minecraft:stick");
-
-        const KNOWN: [Id; 9] = [
-            Id::AIR,
-            Id::STONE,
-            Id::ORE_IRON,
-            Id::WOOL,
-            Id::NETHERRACK,
-            Id::GLOWSTONE,
-            Id::COAL,
-            Id::DIAMOND,
-            Id::STICK,
-        ];
-
-        pub fn numeric(self) -> i16 {
-            self.raw
-        }
-
-        pub fn key(self) -> &'static str {
-            self.key
-        }
-
-        pub fn from_numeric(value: i16) -> Id {
-            Id::KNOWN
-                .iter()
-                .copied()
-                .find(|id| id.raw == value)
-                .unwrap_or(Id { raw: value, key: "" })
-        }
-
-        pub fn resolve(stored: i16, name: &[u8]) -> Option<Id> {
-            if name.is_empty() {
-                return Some(Id::from_numeric(stored));
-            }
-            let raw = stored as u16;
-            let want_block = raw < 256;
-            Id::KNOWN.iter().copied().find(|id| {
-                let is_block = (id.raw as u16) < 256;
-                is_block == want_block && id.key.as_bytes() == name
-            })
-        }
-    }
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub struct Stack {
-        pub id: Id,
-        pub count: u8,
-        pub meta: u16,
+fn dimension_to_int(dimension: generator::Dimension) -> i32 {
+    match dimension {
+        generator::Dimension::Overworld => 0,
+        generator::Dimension::Nether => -1,
     }
 }
 
-// PORT-STUB: `src/world/gen/generator.zig` is not ported yet; this is exactly
-// the `Dimension` enum data save.zig reads (backing int + region path).
-pub mod generator {
-    #[repr(i8)]
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub enum Dimension {
-        Overworld = 0,
-        Nether = -1,
-    }
-
-    impl Dimension {
-        pub fn region_path(self) -> &'static str {
-            match self {
-                Dimension::Overworld => "region",
-                Dimension::Nether => "DIM-1/region",
-            }
-        }
-
-        pub fn backing_int(self) -> i8 {
-            self as i8
-        }
-
-        pub fn from_int(value: i32) -> Dimension {
-            if value == -1 {
-                Dimension::Nether
-            } else {
-                Dimension::Overworld
-            }
-        }
+fn dimension_from_int(value: i32) -> generator::Dimension {
+    if value == -1 {
+        generator::Dimension::Nether
+    } else {
+        generator::Dimension::Overworld
     }
 }
 
-pub const CHUNK_WIDTH: usize = 16;
-pub const CHUNK_HEIGHT: usize = 128;
-pub const CHUNK_VOLUME: usize = CHUNK_WIDTH * CHUNK_HEIGHT * CHUNK_WIDTH;
+pub use rosebed_chunk::chunk::{
+    HEIGHT as CHUNK_HEIGHT, VOLUME as CHUNK_VOLUME, WIDTH as CHUNK_WIDTH,
+};
 
-// PORT-STUB: `src/world/NibbleArray.zig` is not ported yet. Same packed
-// low/high nibble layout, indexed by the chunk's `(x << 11) | (z << 7) | y`.
-#[derive(Clone)]
-pub struct NibbleArray {
-    pub data: [u8; CHUNK_VOLUME / 2],
+// Real port: `rosebed_chunk::chunk`.
+pub use rosebed_chunk::chunk::Chunk;
+
+// Real port: `rosebed_chunk::chunk_nbt`.
+pub use rosebed_chunk::chunk_nbt;
+
+/// Owned form of [`chunk_nbt::Loaded`], whose entity lists borrow from the NBT
+/// tag they were parsed from. `Save::read_chunk` parses that tag internally, so
+/// the borrow cannot escape; the lists are copied out here instead.
+pub struct Loaded {
+    pub chunk: Chunk,
+    pub populated: bool,
+    pub entities: Vec<Tag>,
+    pub tile_entities: Vec<Tag>,
 }
 
-impl Default for NibbleArray {
-    fn default() -> NibbleArray {
-        NibbleArray {
-            data: [0; CHUNK_VOLUME / 2],
+impl From<chunk_nbt::Loaded<'_>> for Loaded {
+    fn from(loaded: chunk_nbt::Loaded<'_>) -> Loaded {
+        Loaded {
+            chunk: loaded.chunk,
+            populated: loaded.populated,
+            entities: loaded.entities.to_vec(),
+            tile_entities: loaded.tile_entities.to_vec(),
         }
-    }
-}
-
-impl NibbleArray {
-    pub fn get(&self, x: u32, y: u32, z: u32) -> u8 {
-        let index = Chunk::block_index(x, y, z);
-        let byte = self.data[index >> 1];
-        if index & 1 == 0 { byte & 0x0f } else { byte >> 4 }
-    }
-
-    pub fn set(&mut self, x: u32, y: u32, z: u32, value: u8) {
-        let index = Chunk::block_index(x, y, z);
-        let slot = index >> 1;
-        let value = value & 0x0f;
-        if index & 1 == 0 {
-            self.data[slot] = (self.data[slot] & 0xf0) | value;
-        } else {
-            self.data[slot] = (self.data[slot] & 0x0f) | (value << 4);
-        }
-    }
-}
-
-// PORT-STUB: `src/world/Chunk.zig` is not ported yet. Same dimensions, block
-// index and nibble-array fields; enough for save.zig's chunk tests.
-pub struct Chunk {
-    pub x: i32,
-    pub z: i32,
-    pub blocks: [u8; CHUNK_VOLUME],
-    pub metadata: NibbleArray,
-    pub sky_light: NibbleArray,
-    pub block_light: NibbleArray,
-    pub height_map: [u8; CHUNK_WIDTH * CHUNK_WIDTH],
-    pub modified: bool,
-}
-
-impl Chunk {
-    pub const WIDTH: usize = CHUNK_WIDTH;
-    pub const HEIGHT: usize = CHUNK_HEIGHT;
-    pub const VOLUME: usize = CHUNK_VOLUME;
-
-    pub fn init(x: i32, z: i32) -> Chunk {
-        Chunk {
-            x,
-            z,
-            blocks: [0; CHUNK_VOLUME],
-            metadata: NibbleArray::default(),
-            sky_light: NibbleArray::default(),
-            block_light: NibbleArray::default(),
-            height_map: [0; CHUNK_WIDTH * CHUNK_WIDTH],
-            modified: false,
-        }
-    }
-
-    pub fn block_index(x: u32, y: u32, z: u32) -> usize {
-        ((x << 11) | (z << 7) | y) as usize
-    }
-
-    pub fn get_block(&self, x: u32, y: u32, z: u32) -> block::Id {
-        block::Id::from_numeric(self.blocks[Chunk::block_index(x, y, z)] as i16)
-    }
-
-    pub fn set_block(&mut self, x: u32, y: u32, z: u32, id: block::Id) {
-        self.blocks[Chunk::block_index(x, y, z)] = id.numeric() as u8;
-        self.modified = true;
-    }
-
-    pub fn get_block_metadata(&self, x: u32, y: u32, z: u32) -> u8 {
-        self.metadata.get(x, y, z)
-    }
-
-    pub fn set_block_metadata(&mut self, x: u32, y: u32, z: u32, value: u8) {
-        self.metadata.set(x, y, z, value);
-        self.modified = true;
-    }
-
-    pub fn get_height_value(&self, x: u32, z: u32) -> u8 {
-        self.height_map[((z << 4) | x) as usize]
-    }
-
-    pub fn set_height_value(&mut self, x: u32, z: u32, value: u8) {
-        self.height_map[((z << 4) | x) as usize] = value;
-        self.modified = true;
-    }
-
-    pub fn get_sky_light(&self, x: u32, y: u32, z: u32) -> u8 {
-        self.sky_light.get(x, y, z)
-    }
-
-    pub fn set_sky_light(&mut self, x: u32, y: u32, z: u32, value: u8) {
-        self.sky_light.set(x, y, z, value);
-        self.modified = true;
-    }
-
-    pub fn get_block_light(&self, x: u32, y: u32, z: u32) -> u8 {
-        self.block_light.get(x, y, z)
-    }
-
-    pub fn set_block_light(&mut self, x: u32, y: u32, z: u32, value: u8) {
-        self.block_light.set(x, y, z, value);
-        self.modified = true;
-    }
-}
-
-// PORT-STUB: `src/world/chunk_nbt.zig` is not ported yet. Mirrors its `Level`
-// compound layout (`xPos`, `zPos`, `LastUpdate`, `Blocks`, `Data`, `SkyLight`,
-// `BlockLight`, `HeightMap`, `TerrainPopulated`, `Entities`, `TileEntities`)
-// for the fields save.zig round-trips. The modded `BlockPalette` remap is
-// omitted because the shim block registry never produces modded ids.
-pub mod chunk_nbt {
-    use std::io;
-
-    use rosebed_core::world::nbt::{self, Compound, List, Tag, TagId};
-
-    use super::{CHUNK_VOLUME, CHUNK_WIDTH, Chunk};
-
-    pub const LEVEL_KEY: &[u8] = b"Level";
-
-    fn wrong_type() -> io::Error {
-        io::Error::new(io::ErrorKind::InvalidData, "wrong field type")
-    }
-
-    fn field<'a>(compound: &'a Compound, key: &[u8]) -> io::Result<&'a Tag> {
-        compound
-            .get(key)
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing field"))
-    }
-
-    fn int_field(compound: &Compound, key: &[u8]) -> io::Result<i32> {
-        match field(compound, key)? {
-            Tag::Int(value) => Ok(*value),
-            _ => Err(wrong_type()),
-        }
-    }
-
-    fn bytes_field<'a>(compound: &'a Compound, key: &[u8], expected: usize) -> io::Result<&'a [u8]> {
-        match field(compound, key)? {
-            Tag::ByteArray(value) => {
-                if value.len() != expected {
-                    Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "wrong array length",
-                    ))
-                } else {
-                    Ok(value)
-                }
-            }
-            _ => Err(wrong_type()),
-        }
-    }
-
-    pub fn store(
-        chunk: &Chunk,
-        world_time: i64,
-        populated: bool,
-        entities: Vec<Tag>,
-        tile_entities: Vec<Tag>,
-    ) -> Tag {
-        let mut level = Compound::new();
-        nbt::put_duped(&mut level, b"xPos", Tag::Int(chunk.x));
-        nbt::put_duped(&mut level, b"zPos", Tag::Int(chunk.z));
-        nbt::put_duped(&mut level, b"LastUpdate", Tag::Long(world_time));
-        nbt::put_duped(&mut level, b"Blocks", Tag::ByteArray(chunk.blocks.to_vec()));
-        nbt::put_duped(
-            &mut level,
-            b"Data",
-            Tag::ByteArray(chunk.metadata.data.to_vec()),
-        );
-        nbt::put_duped(
-            &mut level,
-            b"SkyLight",
-            Tag::ByteArray(chunk.sky_light.data.to_vec()),
-        );
-        nbt::put_duped(
-            &mut level,
-            b"BlockLight",
-            Tag::ByteArray(chunk.block_light.data.to_vec()),
-        );
-        nbt::put_duped(
-            &mut level,
-            b"HeightMap",
-            Tag::ByteArray(chunk.height_map.to_vec()),
-        );
-        nbt::put_duped(
-            &mut level,
-            b"TerrainPopulated",
-            Tag::Byte(i8::from(populated)),
-        );
-        nbt::put_duped(
-            &mut level,
-            b"Entities",
-            Tag::List(List {
-                element_type: TagId::Compound,
-                items: entities,
-            }),
-        );
-        nbt::put_duped(
-            &mut level,
-            b"TileEntities",
-            Tag::List(List {
-                element_type: TagId::Compound,
-                items: tile_entities,
-            }),
-        );
-
-        let mut root = Compound::new();
-        nbt::put_duped(&mut root, LEVEL_KEY, Tag::Compound(level));
-        Tag::Compound(root)
-    }
-
-    pub struct Loaded {
-        pub chunk: Chunk,
-        pub populated: bool,
-        pub entities: Vec<Tag>,
-        pub tile_entities: Vec<Tag>,
-    }
-
-    fn compound_list(level: &Compound, key: &[u8]) -> Vec<Tag> {
-        match level.get(key) {
-            Some(Tag::List(list)) => list.items.clone(),
-            _ => Vec::new(),
-        }
-    }
-
-    pub fn load(root: &Tag) -> io::Result<Loaded> {
-        let Tag::Compound(outer) = root else {
-            return Err(wrong_type());
-        };
-        let level = match outer.get(LEVEL_KEY) {
-            Some(Tag::Compound(level)) => level,
-            Some(_) => return Err(wrong_type()),
-            None => {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "missing Level",
-                ));
-            }
-        };
-
-        let mut chunk = Chunk::init(int_field(level, b"xPos")?, int_field(level, b"zPos")?);
-        chunk
-            .blocks
-            .copy_from_slice(bytes_field(level, b"Blocks", CHUNK_VOLUME)?);
-        chunk
-            .metadata
-            .data
-            .copy_from_slice(bytes_field(level, b"Data", CHUNK_VOLUME / 2)?);
-        chunk
-            .sky_light
-            .data
-            .copy_from_slice(bytes_field(level, b"SkyLight", CHUNK_VOLUME / 2)?);
-        chunk
-            .block_light
-            .data
-            .copy_from_slice(bytes_field(level, b"BlockLight", CHUNK_VOLUME / 2)?);
-        chunk
-            .height_map
-            .copy_from_slice(bytes_field(level, b"HeightMap", CHUNK_WIDTH * CHUNK_WIDTH)?);
-
-        let populated = match field(level, b"TerrainPopulated")? {
-            Tag::Byte(value) => *value != 0,
-            _ => return Err(wrong_type()),
-        };
-
-        Ok(Loaded {
-            chunk,
-            populated,
-            entities: compound_list(level, b"Entities"),
-            tile_entities: compound_list(level, b"TileEntities"),
-        })
-    }
-}
-
-// PORT-STUB: `src/world/tile.zig` is being ported in parallel. Covers the
-// helpers save.zig's tile-entity tests need: `header`, `isKind`, `position`,
-// `storeItems`, `loadItems`.
-#[cfg(test)]
-mod tile {
-    use rosebed_core::world::block_pos::BlockPos;
-    use rosebed_core::world::nbt::{self, Compound, List, Tag, TagId};
-
-    use super::block::{self, Stack};
-
-    pub fn header(compound: &mut Compound, id_key: &str, pos: BlockPos) {
-        nbt::put_duped(compound, b"id", Tag::String(id_key.as_bytes().to_vec()));
-        nbt::put_duped(compound, b"x", Tag::Int(pos.x));
-        nbt::put_duped(compound, b"y", Tag::Int(pos.y));
-        nbt::put_duped(compound, b"z", Tag::Int(pos.z));
-    }
-
-    pub fn is_kind(compound: &Compound, id_key: &str) -> bool {
-        match compound.get(b"id".as_slice()) {
-            Some(Tag::String(value)) => value == id_key.as_bytes(),
-            _ => false,
-        }
-    }
-
-    pub fn position(compound: &Compound) -> Option<BlockPos> {
-        Some(BlockPos::new(
-            nbt::int_field(compound, b"x")?,
-            nbt::int_field(compound, b"y")?,
-            nbt::int_field(compound, b"z")?,
-        ))
-    }
-
-    fn stored_id(stack: Stack) -> i16 {
-        stack.id.numeric()
-    }
-
-    fn store_stack(index: u8, stack: Stack) -> Tag {
-        let mut compound = Compound::new();
-        nbt::put_duped(&mut compound, b"Slot", Tag::Byte(index as i8));
-        nbt::put_duped(&mut compound, b"id", Tag::Short(stored_id(stack)));
-        nbt::put_duped(&mut compound, b"Count", Tag::Byte(stack.count as i8));
-        nbt::put_duped(&mut compound, b"Damage", Tag::Short(stack.meta as i16));
-        Tag::Compound(compound)
-    }
-
-    pub fn store_items(compound: &mut Compound, slots: &[Option<Stack>]) {
-        let mut items = Vec::new();
-        for (index, maybe_stack) in slots.iter().enumerate() {
-            if let Some(stack) = maybe_stack {
-                items.push(store_stack(index as u8, *stack));
-            }
-        }
-        nbt::put_duped(
-            compound,
-            b"Items",
-            Tag::List(List {
-                element_type: TagId::Compound,
-                items,
-            }),
-        );
-    }
-
-    fn load_stack(compound: &Compound) -> Option<Stack> {
-        let raw = nbt::short_field(compound, b"id");
-        let count = match compound.get(b"Count".as_slice()) {
-            Some(Tag::Byte(value)) => *value as u8,
-            _ => return None,
-        };
-        if count == 0 {
-            return None;
-        }
-        let id = block::Id::from_numeric(raw);
-        Some(Stack {
-            id,
-            count,
-            meta: nbt::short_field(compound, b"Damage") as u16,
-        })
-    }
-
-    pub fn load_items(compound: &Compound, slots: &mut [Option<Stack>]) {
-        let Some(Tag::List(list)) = compound.get(b"Items".as_slice()) else {
-            return;
-        };
-        for entry in &list.items {
-            let Tag::Compound(slot_compound) = entry else {
-                continue;
-            };
-            let index = match slot_compound.get(b"Slot".as_slice()) {
-                Some(Tag::Byte(value)) => *value as u8,
-                _ => continue,
-            };
-            if index as usize >= slots.len() {
-                continue;
-            }
-            slots[index as usize] = load_stack(slot_compound);
-        }
-    }
-}
-
-// PORT-STUB: `src/world/furnace.zig` is being ported in parallel. Only the
-// pieces save.zig's furnace test touches: the state struct, `store` and `load`.
-#[cfg(test)]
-mod furnace {
-    use rosebed_core::world::block_pos::BlockPos;
-    use rosebed_core::world::nbt::{self, Compound, Tag};
-
-    use super::block::{Id, Stack};
-    use super::tile;
-
-    pub const ID_KEY: &str = "Furnace";
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-    pub struct Furnace {
-        pub input: Option<Stack>,
-        pub fuel: Option<Stack>,
-        pub output: Option<Stack>,
-        pub burn_time: i16,
-        pub item_burn_time: i16,
-        pub cook_time: i16,
-    }
-
-    pub fn burn_time(maybe_stack: Option<Stack>) -> i16 {
-        let Some(stack) = maybe_stack else {
-            return 0;
-        };
-        if stack.id == Id::COAL {
-            1600
-        } else if stack.id == Id::STICK {
-            100
-        } else {
-            0
-        }
-    }
-
-    pub fn store(pos: BlockPos, state: &Furnace) -> Tag {
-        let mut compound = Compound::new();
-        tile::header(&mut compound, ID_KEY, pos);
-        nbt::put_duped(&mut compound, b"BurnTime", Tag::Short(state.burn_time));
-        nbt::put_duped(&mut compound, b"CookTime", Tag::Short(state.cook_time));
-        tile::store_items(&mut compound, &[state.input, state.fuel, state.output]);
-        Tag::Compound(compound)
-    }
-
-    #[derive(Debug, PartialEq)]
-    pub struct Placed {
-        pub pos: BlockPos,
-        pub state: Furnace,
-    }
-
-    pub fn is_furnace(compound: &Compound) -> bool {
-        tile::is_kind(compound, ID_KEY)
-    }
-
-    pub fn load(compound: &Compound) -> Option<Placed> {
-        if !is_furnace(compound) {
-            return None;
-        }
-
-        let mut state = Furnace {
-            burn_time: nbt::short_field(compound, b"BurnTime"),
-            cook_time: nbt::short_field(compound, b"CookTime"),
-            ..Furnace::default()
-        };
-
-        let mut slots: [Option<Stack>; 3] = [None; 3];
-        tile::load_items(compound, &mut slots);
-        state.input = slots[0];
-        state.fuel = slots[1];
-        state.output = slots[2];
-
-        state.item_burn_time = burn_time(state.fuel);
-
-        Some(Placed {
-            pos: tile::position(compound)?,
-            state,
-        })
-    }
-}
-
-// PORT-STUB: `src/world/chest.zig` is being ported in parallel. Only the
-// pieces save.zig's chest test touches: the 27-slot state, `store` and `load`.
-#[cfg(test)]
-mod chest {
-    use rosebed_core::world::block_pos::BlockPos;
-    use rosebed_core::world::nbt::{Compound, Tag};
-
-    use super::block::Stack;
-    use super::tile;
-
-    pub const ID_KEY: &str = "Chest";
-    pub const SLOT_COUNT: usize = 27;
-
-    #[derive(Clone, Debug, PartialEq)]
-    pub struct Chest {
-        pub items: [Option<Stack>; SLOT_COUNT],
-    }
-
-    impl Default for Chest {
-        fn default() -> Chest {
-            Chest {
-                items: [None; SLOT_COUNT],
-            }
-        }
-    }
-
-    impl Chest {
-        pub fn slot(&mut self, index: usize) -> &mut Option<Stack> {
-            &mut self.items[index]
-        }
-    }
-
-    #[derive(Debug, PartialEq)]
-    pub struct Placed {
-        pub pos: BlockPos,
-        pub state: Chest,
-    }
-
-    pub fn store(pos: BlockPos, state: &Chest) -> Tag {
-        let mut compound = Compound::new();
-        tile::header(&mut compound, ID_KEY, pos);
-        tile::store_items(&mut compound, &state.items);
-        Tag::Compound(compound)
-    }
-
-    pub fn is_chest(compound: &Compound) -> bool {
-        tile::is_kind(compound, ID_KEY)
-    }
-
-    pub fn load(compound: &Compound) -> Option<Placed> {
-        if !is_chest(compound) {
-            return None;
-        }
-
-        let mut state = Chest::default();
-        tile::load_items(compound, &mut state.items);
-
-        Some(Placed {
-            pos: tile::position(compound)?,
-            state,
-        })
     }
 }
 
@@ -687,6 +100,20 @@ impl From<io::Error> for SaveError {
     }
 }
 
+impl From<chunk_nbt::Error> for SaveError {
+    fn from(value: chunk_nbt::Error) -> SaveError {
+        match value {
+            chunk_nbt::Error::MissingLevel | chunk_nbt::Error::MissingField => {
+                SaveError::MissingField
+            }
+            other => SaveError::Io(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("{other:?}"),
+            )),
+        }
+    }
+}
+
 impl fmt::Display for SaveError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -711,7 +138,7 @@ impl std::error::Error for SaveError {
 
 pub type SaveResult<T> = Result<T, SaveError>;
 
-/// PORT-STUB-adjacent: the Zig `LockError` error set; `SaveError` carries it.
+/// The Zig `LockError` error set; `SaveError` carries it.
 pub type LockError = SaveError;
 
 #[derive(Default)]
@@ -1083,7 +510,7 @@ impl Save {
         chunk_z: i32,
         visitor: Option<&mut dyn EntityVisitor>,
         tile_visitor: Option<&mut dyn EntityVisitor>,
-    ) -> SaveResult<Option<chunk_nbt::Loaded>> {
+    ) -> SaveResult<Option<Loaded>> {
         let bytes = {
             let file = self.region(chunk_x, chunk_z)?;
             match file.read_chunk(
@@ -1100,20 +527,20 @@ impl Save {
 
         let loaded = chunk_nbt::load(&named.tag)?;
         if let Some(sink) = visitor {
-            for entity in &loaded.entities {
+            for entity in loaded.entities {
                 if let Tag::Compound(compound) = entity {
                     sink.visit(compound)?;
                 }
             }
         }
         if let Some(sink) = tile_visitor {
-            for tile_entity in &loaded.tile_entities {
+            for tile_entity in loaded.tile_entities {
                 if let Tag::Compound(compound) = tile_entity {
                     sink.visit(compound)?;
                 }
             }
         }
-        Ok(Some(loaded))
+        Ok(Some(loaded.into()))
     }
 
     pub fn write_chunk(
@@ -1126,7 +553,7 @@ impl Save {
     ) -> SaveResult<()> {
         self.check_lock()?;
 
-        let tag = chunk_nbt::store(chunk, world_time, populated, entities, tile_entities);
+        let tag = chunk_nbt::store(chunk, world_time, populated, &entities, &tile_entities);
 
         let mut bytes = Vec::new();
         nbt::write_named(&mut bytes, b"", &tag)?;
@@ -1273,7 +700,7 @@ fn player_to_tag(player: &PlayerState) -> Tag {
     nbt::put_duped(
         &mut compound,
         b"Dimension",
-        Tag::Int(player.dimension.backing_int() as i32),
+        Tag::Int(dimension_to_int(player.dimension)),
     );
     nbt::put_duped(&mut compound, b"Sleeping", Tag::Byte(i8::from(player.sleeping)));
     nbt::put_duped(&mut compound, b"SleepTimer", Tag::Short(player.sleep_timer));
@@ -1432,7 +859,7 @@ fn player_from_tag(compound: &Compound) -> SaveResult<PlayerState> {
     player.fall_distance = float_field(compound, b"FallDistance", 0.0);
     player.fire = short_field(compound, b"Fire", 0);
     player.air = short_field(compound, b"Air", 300);
-    player.dimension = generator::Dimension::from_int(int_field(compound, b"Dimension", 0));
+    player.dimension = dimension_from_int(int_field(compound, b"Dimension", 0));
     player.health = short_field(compound, b"Health", DEFAULT_HEALTH);
     player.hurt_time = short_field(compound, b"HurtTime", 0);
     player.death_time = short_field(compound, b"DeathTime", 0);
@@ -1482,7 +909,12 @@ fn player_from_tag(compound: &Compound) -> SaveResult<PlayerState> {
             _ => b"",
         };
 
-        let Some(resolved) = block::Id::resolve(id, stored_key) else {
+        // `block::Id::resolve` takes a `&str`; stored keys are ASCII, and a
+        // non-UTF-8 key could never match a registered one anyway.
+        let Some(resolved) = std::str::from_utf8(stored_key)
+            .ok()
+            .and_then(|name| block::Id::resolve(id, name))
+        else {
             continue;
         };
 
@@ -1536,6 +968,9 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     use rosebed_core::world::block_pos::BlockPos;
+    use rosebed_tiles::shims::block::{Block as TileBlock, Id as TileId, Stack as TileStack};
+    use rosebed_tiles::shims::item::Item as TileItem;
+    use rosebed_tiles::{chest, furnace};
 
     use super::*;
 
@@ -1699,8 +1134,8 @@ mod tests {
         let mut world = open(tmp.path(), "Chunky").unwrap();
 
         let mut chunk = Chunk::init(-40, 33);
-        chunk.set_block(1, 2, 3, block::Id::STONE);
-        chunk.set_block(15, 127, 15, block::Id::GLOWSTONE);
+        chunk.set_block(1, 2, 3, block::Block::stone);
+        chunk.set_block(15, 127, 15, block::Block::glowstone);
         chunk.set_block_metadata(1, 2, 3, 9);
 
         assert!(!world.has_chunk(-40, 33));
@@ -1746,13 +1181,13 @@ mod tests {
 
         let chunk = Chunk::init(2, -5);
         let state = furnace::Furnace {
-            input: Some(block::Stack {
-                id: block::Id::ORE_IRON,
+            input: Some(TileStack {
+                id: TileId::Block(TileBlock::ore_iron),
                 count: 6,
                 meta: 0,
             }),
-            fuel: Some(block::Stack {
-                id: block::Id::COAL,
+            fuel: Some(TileStack {
+                id: TileId::Item(TileItem::coal),
                 count: 2,
                 meta: 0,
             }),
@@ -1798,13 +1233,13 @@ mod tests {
 
         let chunk = Chunk::init(2, -5);
         let mut state = chest::Chest::default();
-        *state.slot(0) = Some(block::Stack {
-            id: block::Id::DIAMOND,
+        *state.slot(0) = Some(TileStack {
+            id: TileId::Item(TileItem::diamond),
             count: 7,
             meta: 0,
         });
-        *state.slot(26) = Some(block::Stack {
-            id: block::Id::WOOL,
+        *state.slot(26) = Some(TileStack {
+            id: TileId::Block(TileBlock::wool),
             count: 12,
             meta: 14,
         });
@@ -1956,7 +1391,7 @@ mod tests {
         let mut handle = open(tmp.path(), "Dimensions").unwrap();
 
         let mut overworld = Chunk::init(0, 0);
-        overworld.set_block(0, 64, 0, block::Id::STONE);
+        overworld.set_block(0, 64, 0, block::Block::stone);
         handle
             .write_chunk(&overworld, 0, true, Vec::new(), Vec::new())
             .unwrap();
@@ -1966,14 +1401,14 @@ mod tests {
             .unwrap();
 
         let mut nether = Chunk::init(0, 0);
-        nether.set_block(0, 64, 0, block::Id::NETHERRACK);
+        nether.set_block(0, 64, 0, block::Block::netherrack);
         handle
             .write_chunk(&nether, 0, true, Vec::new(), Vec::new())
             .unwrap();
 
         let from_nether = handle.read_chunk(0, 0, None, None).unwrap().unwrap();
         assert_eq!(
-            block::Id::NETHERRACK,
+            block::Block::netherrack,
             from_nether.chunk.get_block(0, 64, 0)
         );
 
@@ -1981,7 +1416,7 @@ mod tests {
             .use_dimension(generator::Dimension::Overworld)
             .unwrap();
         let from_overworld = handle.read_chunk(0, 0, None, None).unwrap().unwrap();
-        assert_eq!(block::Id::STONE, from_overworld.chunk.get_block(0, 64, 0));
+        assert_eq!(block::Block::stone, from_overworld.chunk.get_block(0, 64, 0));
 
         let dim_dir = tmp.path().join("Dimensions/DIM-1/region");
         assert!(dim_dir.is_dir());

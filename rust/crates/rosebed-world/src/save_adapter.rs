@@ -1,10 +1,9 @@
 //! PORT-STUB: thin adapter onto the real `rosebed-save` port.
 //!
 //! `rosebed-save` owns world folders, the session lock, region-backed chunk
-//! storage and the `data/` payloads. Its chunk entry points speak its local
-//! `Chunk`/`block::Id` stand-ins, so this adapter converts between those and
-//! the real `rosebed-chunk`/`rosebed-block` types, and flattens `SaveError`
-//! into the `std::io::Result` the World port returns. No save format logic is
+//! storage and the `data/` payloads. Its chunk entry points speak the real
+//! `rosebed-chunk` types now, so this adapter only flattens `SaveError` into
+//! the `std::io::Result` the World port returns. No save format logic is
 //! duplicated here.
 
 use std::fs;
@@ -12,7 +11,6 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use rosebed_block::block::Block;
 use rosebed_chunk::chunk::Chunk;
 use rosebed_core::world::nbt::Tag;
 use rosebed_save::save::{self, SaveError};
@@ -36,30 +34,6 @@ pub struct Save {
     dir: PathBuf,
 }
 
-fn to_save_chunk(chunk: &Chunk) -> save::Chunk {
-    let mut stored = save::Chunk::init(chunk.x, chunk.z);
-    for (slot, block) in stored.blocks.iter_mut().zip(chunk.blocks.iter()) {
-        *slot = block.id();
-    }
-    stored.metadata.data = chunk.metadata.data;
-    stored.sky_light.data = chunk.sky_light.data;
-    stored.block_light.data = chunk.block_light.data;
-    stored.height_map = chunk.height_map;
-    stored
-}
-
-fn from_save_chunk(stored: &save::Chunk) -> Chunk {
-    let mut chunk = Chunk::init(stored.x, stored.z);
-    for (slot, raw) in chunk.blocks.iter_mut().zip(stored.blocks.iter()) {
-        *slot = Block::from_id(*raw);
-    }
-    chunk.metadata.data = stored.metadata.data;
-    chunk.sky_light.data = stored.sky_light.data;
-    chunk.block_light.data = stored.block_light.data;
-    chunk.height_map = stored.height_map;
-    chunk
-}
-
 impl Save {
     pub fn open(saves_dir: &Path, folder: &str) -> io::Result<Save> {
         let inner = save::open(saves_dir, folder).map_err(io_error)?;
@@ -79,7 +53,7 @@ impl Save {
             .read_chunk(chunk_x, chunk_z, None, None)
             .map_err(io_error)?;
         Ok(loaded.map(|loaded| Loaded {
-            chunk: from_save_chunk(&loaded.chunk),
+            chunk: loaded.chunk,
             entities: loaded.entities,
             tile_entities: loaded.tile_entities,
             populated: loaded.populated,
@@ -96,7 +70,7 @@ impl Save {
     ) -> io::Result<()> {
         self.inner
             .write_chunk(
-                &to_save_chunk(chunk),
+                chunk,
                 world_time,
                 populated,
                 entities.to_vec(),
