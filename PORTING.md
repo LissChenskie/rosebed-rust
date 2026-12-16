@@ -37,7 +37,7 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/game/entity/Creeper.zig` | 20,8 | not started |
 | `src/game/entity/FallingBlock.zig` | 1,2 | done |
 | `src/game/entity/Fireball.zig` | 6,8 | done |
-| `src/game/entity/FishHook.zig` | 15,1 | not started |
+| `src/game/entity/FishHook.zig` | 15,1 | done |
 | `src/game/entity/Ghast.zig` | 12,2 | not started |
 | `src/game/entity/Giant.zig` | 6,9 | not started |
 | `src/game/entity/ItemEntity.zig` | 8,1 | done |
@@ -45,8 +45,8 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/game/entity/Minecart.zig` | 27,7 | done |
 | `src/game/entity/Monster.zig` | 10,8 | done |
 | `src/game/entity/Painting.zig` | 11,2 | done |
-| `src/game/entity/Particle.zig` | 31,9 | not started |
-| `src/game/entity/PickupFx.zig` | 2,3 | not started |
+| `src/game/entity/Particle.zig` | 31,9 | done |
+| `src/game/entity/PickupFx.zig` | 2,3 | done |
 | `src/game/entity/Pig.zig` | 7,3 | not started |
 | `src/game/entity/PigZombie.zig` | 14,7 | not started |
 | `src/game/entity/PrimedTnt.zig` | 4,6 | done |
@@ -73,8 +73,8 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/game/root.zig` | 3,4 | not started |
 | `src/game/Settings.zig` | 6,6 | done |
 | `src/game/spawner.zig` | 45,6 | not started |
-| `src/game/stats.zig` | 17,3 | not started |
-| `src/game/stats_file.zig` | 10,7 | not started |
+| `src/game/stats.zig` | 17,3 | done |
+| `src/game/stats_file.zig` | 10,7 | done |
 | `src/game/Window.zig` | 12,7 | done |
 | `src/game/wire.zig` | 0,9 | done |
 | `src/math/Aabb.zig` | 7,1 | done |

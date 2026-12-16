@@ -1,0 +1,10 @@
+﻿[package]
+name = "rosebed-stats"
+description = "Rust port of rosebed's player statistics and stats file persistence (src/game/stats.zig, src/game/stats_file.zig)."
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+
+[dependencies]
+rosebed-core = { path = "../rosebed-core" }
+

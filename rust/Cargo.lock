@@ -243,6 +243,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rosebed-entity-fx"
+version = "0.1.0"
+dependencies = [
+ "rosebed-core",
+]
+
+[[package]]
 name = "rosebed-entity-nbt"
 version = "0.1.0"
 dependencies = [
@@ -456,6 +463,13 @@ dependencies = [
 
 [[package]]
 name = "rosebed-sky"
+version = "0.1.0"
+dependencies = [
+ "rosebed-core",
+]
+
+[[package]]
+name = "rosebed-stats"
 version = "0.1.0"
 dependencies = [
  "rosebed-core",
