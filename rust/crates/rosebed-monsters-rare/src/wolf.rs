@@ -76,19 +76,21 @@ fn living_sound(animal: &mut Animal, rand: &mut JavaRandom) -> Option<Sound> {
     Some(assets::sounds::mob::wolf::panting)
 }
 
-pub const spec: animal::Spec = animal::Spec {
-    width,
-    height,
-    max_health,
-    move_speed,
-    eye_fraction,
-    living_sound_of: Some(living_sound),
-    hurt_sound: Some(assets::sounds::mob::wolf::hurt),
-    death_sound: Some(assets::sounds::mob::wolf::death),
-    sound_volume: 0.4,
-    talk_interval: animal::passive_talk_interval,
-    ..animal::Spec::DEFAULT
-};
+pub fn spec() -> animal::Spec {
+    animal::Spec {
+        width,
+        height,
+        max_health,
+        move_speed,
+        eye_fraction,
+        living_sound_of: Some(living_sound),
+        hurt_sound: Some(assets::sounds::mob::wolf::hurt),
+        death_sound: Some(assets::sounds::mob::wolf::death),
+        sound_volume: 0.4,
+        talk_interval: animal::passive_talk_interval,
+        ..animal::Spec::default()
+    }
+}
 
 pub const sight_range: f64 = 16.0;
 pub const follow_distance: f32 = 5.0;
@@ -120,7 +122,7 @@ pub fn is_favourite_meat(item: world::Item) -> bool {
 
 fn init(position: Vec3) -> Wolf {
     let mut wolf = Wolf {
-        animal: Animal::spawn(position, spec),
+        animal: animal::spawn(position, spec()),
         tamed: false,
         angry: false,
         sitting: false,
@@ -155,7 +157,7 @@ impl Wolf {
     }
 
     pub fn deinit(&mut self, gpa: Gpa) {
-        self.animal.deinit(gpa);
+        self.animal.deinit();
     }
 
     pub fn tick(
@@ -165,7 +167,7 @@ impl Wolf {
         players: Players<'_>,
         rand: &mut JavaRandom,
     ) -> AnyResult<()> {
-        self.animal.tick(gpa, world_map, players, rand)?;
+        self.animal.tick(world_map, players, rand);
 
         self.interested = self.looks_with_interest(players);
 
@@ -248,7 +250,7 @@ impl Wolf {
             self.owner_id = animal::no_id;
         }
 
-        let view = players.by_name(self.owner.text())?;
+        let view = players.by_name(std::str::from_utf8(self.owner.text()).ok()?)?;
         self.owner_id = view.id;
         Some(view)
     }
@@ -304,35 +306,32 @@ impl Wolf {
 
     fn path_to_target(
         &mut self,
-        gpa: Gpa,
         world_map: &World,
         players: Players<'_>,
-    ) -> AnyResult<()> {
-        let Some(view) = self.target_view(players) else { return Ok(()) };
+    ) {
+        let Some(view) = self.target_view(players) else { return };
         self.animal
-            .path_towards(gpa, world_map, view.position, animal::chase_path_range)
+            .path_towards(world_map, view.position, animal::chase_path_range);
     }
 
     fn approach_owner(
         &mut self,
-        gpa: Gpa,
         world_map: &World,
         owner: PlayerView,
         distance: f32,
-    ) -> AnyResult<()> {
+    ) {
         let found = world::pathfinder::to_position(
-            gpa,
             world_map,
-            self.animal.path_mob(),
+            &self.animal.path_mob(),
             owner.position.x,
             owner.position.y,
             owner.position.z,
             animal::chase_path_range,
-        )?;
+        );
 
         if found.is_some() || distance <= teleport_distance {
-            self.animal.set_path(gpa, found);
-            return Ok(());
+            self.animal.set_path(found);
+            return;
         }
 
         let corner_x = util::floor_double(owner.position.x) - 2;
@@ -360,25 +359,23 @@ impl Wolf {
                 let landing = Vec3::new(x as f64 + 0.5, floor_y as f64, z as f64 + 0.5);
                 self.animal.base.position = landing;
                 self.animal.base.prev_position = landing;
-                return Ok(());
+                return;
             }
         }
-        Ok(())
     }
 
     fn creature_action_state(
         &mut self,
-        gpa: Gpa,
         world_map: &World,
         players: Players<'_>,
         rand: &mut JavaRandom,
-    ) -> AnyResult<()> {
+    ) {
         self.movement_ceased = self.is_movement_ceased();
 
         if self.target.is_none() {
             self.target = self.find_player_to_attack(players);
             if self.target.is_some() {
-                self.path_to_target(gpa, world_map, players)?;
+                self.path_to_target(world_map, players);
             }
         } else if let Some(view) = self.target_view(players) {
             if !view.alive {
@@ -399,10 +396,10 @@ impl Wolf {
                 && ((self.animal.path.is_none() && rand.next_int_bound(80) == 0)
                     || rand.next_int_bound(80) == 0)
             {
-                self.animal.find_wander_path(gpa, world_map, rand)?;
+                self.animal.find_wander_path(world_map, rand);
             }
         } else {
-            self.path_to_target(gpa, world_map, players)?;
+            self.path_to_target(world_map, players);
         }
 
         self.animal.pitch = 0.0;
@@ -421,12 +418,11 @@ impl Wolf {
                 }),
                 None => None,
             };
-            self.animal.follow_path(gpa, rand, chase);
+            self.animal.follow_path(rand, chase);
         } else {
             self.animal.idle_action_state(players, rand);
-            self.animal.clear_path(gpa);
+            self.animal.clear_path();
         }
-        Ok(())
     }
 
     pub fn hurt(
@@ -465,7 +461,7 @@ impl Wolf {
                 position: self.animal.base.position,
                 eye_height: 0.0,
                 alive: true,
-                ..PlayerView::new(Vec3::ZERO, 0.0)
+                ..PlayerView::default()
             },
             held,
             rand,
@@ -496,7 +492,7 @@ impl Wolf {
             self.animal.max_health = tamed_health;
             self.animal.health = tamed_health;
             self.animal.can_despawn = false;
-            self.animal.clear_path(gpa);
+            self.animal.clear_path();
             return Some(Use::tamed);
         }
 
@@ -509,7 +505,7 @@ impl Wolf {
 
         self.sitting = !self.sitting;
         self.animal.is_jumping = false;
-        self.animal.clear_path(gpa);
+        self.animal.clear_path();
         Some(if self.sitting { Use::sat } else { Use::stood })
     }
 
@@ -589,19 +585,18 @@ pub enum Use {
 
 fn update_action_state(
     animal: &mut Animal,
-    gpa: Gpa,
     world_map: &World,
     players: Players<'_>,
     rand: &mut JavaRandom,
-) -> AnyResult<()> {
+) {
     let self_ = unsafe { &mut *((animal as *mut Animal).cast::<Wolf>()) };
-    self_.creature_action_state(gpa, world_map, players, rand)?;
+    self_.creature_action_state(world_map, players, rand);
 
     if !self_.movement_ceased && animal.path.is_none() && self_.tamed {
         if let Some(owner) = self_.owner_view(players) {
             let distance: f32 = self_.animal.distance_squared_to(owner.position).sqrt() as f32;
             if distance > follow_distance {
-                self_.approach_owner(gpa, world_map, owner, distance)?;
+                self_.approach_owner(world_map, owner, distance);
             }
         } else if !animal.base.in_water {
             self_.sitting = true;
@@ -617,7 +612,6 @@ fn update_action_state(
     if animal.base.in_water {
         self_.sitting = false;
     }
-    Ok(())
 }
 
 pub const wire_id: u8 = 95;
@@ -630,7 +624,7 @@ const angry_bit: i8 = 2;
 const tamed_bit: i8 = 4;
 
 pub static mob_type: mob::Type = mob::Type {
-    name: world::entity_nbt::wolf_id,
+    name: "Wolf",
     wire_id: Some(wire_id),
     spawn: mob_spawn,
     tick: mob_tick,
@@ -659,11 +653,14 @@ pub(crate) fn mob_watch(animal: *const Animal, out: &mut mob::Watched) {
         flags |= tamed_bit;
     }
 
-    out.add(watched_flags, mob::MetadataValue::byte(flags));
-    out.add(watched_owner, mob::MetadataValue::text(self_.owner.text()));
+    out.add(watched_flags, mob::MetadataValue::Byte(flags));
+    out.add(
+        watched_owner,
+        mob::MetadataValue::Text(String::from_utf8_lossy(self_.owner.text()).into_owned()),
+    );
     out.add(
         watched_health,
-        mob::MetadataValue::int(unsafe { &*animal }.health),
+        mob::MetadataValue::Int(unsafe { &*animal }.health),
     );
 }
 
@@ -676,7 +673,7 @@ pub(crate) fn mob_adopt(animal: *mut Animal, metadata: &mob::Metadata) {
         self_.tamed = flags & tamed_bit != 0;
     }
     if let Some(owner) = metadata.text_at(watched_owner) {
-        self_.owner.set(owner);
+        self_.owner.set(owner.as_bytes());
     }
     if let Some(health) = metadata.int_at(watched_health) {
         self_.animal.health = health;
@@ -713,7 +710,7 @@ fn mob_hurt(
 }
 
 fn mob_store(animal: *mut Animal, gpa: Gpa) -> AnyResult<world::nbt::Tag> {
-    world::entity_nbt::store_wolf(gpa, parent_const(animal).to_record())
+    Ok(world::entity_nbt::store_wolf(&parent_const(animal).to_record()))
 }
 
 fn mob_load(gpa: Gpa, entity: &world::nbt::Compound) -> AnyResult<Option<*mut Animal>> {
@@ -824,7 +821,7 @@ impl Wolf {
                 eye_height: hunted.eye_height(),
                 height: hunted.base.height,
                 alive: hunted.is_alive(),
-                ..PlayerView::new(Vec3::ZERO, 0.0)
+                ..PlayerView::default()
             });
             return;
         }
@@ -989,7 +986,7 @@ mod tests {
 
     #[test]
     fn a_wolf_leaves_nothing_behind_when_it_dies() {
-        let mut w = World::init(Gpa::global);
+        let mut w = World::new();
         let mut rand = JavaRandom::new(0);
         let mut wolf = Wolf::spawn(Vec3::new(8.0, 1.0, 8.0));
 
@@ -1084,7 +1081,7 @@ mod tests {
 
     #[test]
     fn hitting_an_untamed_wolf_angers_it_at_the_player_and_rouses_the_pack() {
-        let mut w = World::init(Gpa::global);
+        let mut w = World::new();
         let mut rand = JavaRandom::new(0);
         let mut wolf = Wolf::spawn(Vec3::new(8.0, 1.0, 8.0));
         wolf.sitting = true;
@@ -1105,7 +1102,7 @@ mod tests {
 
     #[test]
     fn a_tamed_wolf_never_turns_on_the_hand_that_feeds_it() {
-        let mut w = World::init(Gpa::global);
+        let mut w = World::new();
         let mut rand = JavaRandom::new(0);
         let mut wolf = Wolf::spawn(Vec3::new(8.0, 1.0, 8.0));
         wolf.tamed = true;
@@ -1126,7 +1123,7 @@ mod tests {
 
     #[test]
     fn damage_with_no_attacker_leaves_the_wolf_calm() {
-        let mut w = World::init(Gpa::global);
+        let mut w = World::new();
         let mut rand = JavaRandom::new(0);
         let mut wolf = Wolf::spawn(Vec3::new(8.0, 1.0, 8.0));
 
@@ -1160,7 +1157,7 @@ mod tests {
     #[test]
     fn a_sitting_wolf_stays_put_however_long_it_is_left_alone() {
         let gpa = Gpa::global;
-        let mut w = world::testing::stone_floor(gpa, Some(15));
+        let mut w = world::testing::stone_floor(Some(15));
 
         let mut rand = JavaRandom::new(5);
         let mut wolf = Wolf::spawn(Vec3::new(8.5, 1.0, 8.5));
@@ -1172,7 +1169,7 @@ mod tests {
             position: Vec3::new(8.5, 1.0, 8.5),
             eye_height: 1.62,
             alive: true,
-            ..PlayerView::new(Vec3::ZERO, 0.0)
+            ..PlayerView::default()
         };
         for _ in 0..300 {
             wolf.tick(gpa, &w, Players::one(&owner), &mut rand).unwrap();
@@ -1186,12 +1183,12 @@ mod tests {
     #[test]
     fn a_tamed_wolf_left_standing_walks_back_towards_its_owner() {
         let gpa = Gpa::global;
-        let mut w = world::testing::stone_floor(gpa, Some(15));
+        let mut w = world::testing::stone_floor(Some(15));
 
         let mut rand = JavaRandom::new(9);
         let mut wolf = Wolf::spawn(Vec3::new(8.5, 1.0, 8.5));
         wolf.tamed = true;
-        wolf.owner.set("Steve");
+        wolf.owner.set("Steve".as_bytes());
         wolf.animal.base.on_ground = true;
 
         let owner = PlayerView {
@@ -1199,7 +1196,7 @@ mod tests {
             eye_height: 1.62,
             alive: true,
             name: "Steve",
-            ..PlayerView::new(Vec3::ZERO, 0.0)
+            ..PlayerView::default()
         };
 
         let started = wolf.animal.distance_squared_to(owner.position);
@@ -1212,8 +1209,8 @@ mod tests {
 
     fn flood_chunk(w: &mut World, block: world::Block) {
         let chunk = w.get_chunk_mut(0, 0).unwrap();
-        for x in 0..world::Chunk::width as u32 {
-            for z in 0..world::Chunk::width as u32 {
+        for x in 0..rosebed_chunk::chunk::WIDTH as u32 {
+            for z in 0..rosebed_chunk::chunk::WIDTH as u32 {
                 for y in 1..=2u32 {
                     chunk.set_block(x, y, z, block);
                 }
@@ -1224,14 +1221,14 @@ mod tests {
     #[test]
     fn a_wolf_dropped_in_water_shakes_itself_dry_once_it_is_back_on_land() {
         let gpa = Gpa::global;
-        let mut w = world::testing::stone_floor(gpa, Some(15));
+        let mut w = world::testing::stone_floor(Some(15));
         flood_chunk(&mut w, world::Block::stationary_water);
 
         let mut rand = JavaRandom::new(3);
         let mut wolf = Wolf::spawn(Vec3::new(8.5, 1.0, 8.5));
         wolf.animal.base.on_ground = true;
 
-        wolf.tick(gpa, &w, Players::empty(), &mut rand).unwrap();
+        wolf.tick(gpa, &w, Players::default(), &mut rand).unwrap();
         assert!(wolf.animal.base.in_water);
         assert!(wolf.shaking);
         assert!(!wolf.shake_running);
@@ -1240,7 +1237,7 @@ mod tests {
 
         let mut shook = false;
         for _ in 0..400 {
-            wolf.tick(gpa, &w, Players::empty(), &mut rand).unwrap();
+            wolf.tick(gpa, &w, Players::default(), &mut rand).unwrap();
             if wolf.shake_running {
                 shook = true;
             }
@@ -1256,14 +1253,14 @@ mod tests {
     #[test]
     fn a_shaking_wolf_holds_still_until_it_has_finished() {
         let gpa = Gpa::global;
-        let mut w = world::testing::stone_floor(gpa, Some(15));
+        let mut w = world::testing::stone_floor(Some(15));
 
         let mut rand = JavaRandom::new(3);
         let mut wolf = Wolf::spawn(Vec3::new(8.5, 1.0, 8.5));
         wolf.animal.base.on_ground = true;
         wolf.shake_running = true;
 
-        wolf.tick(gpa, &w, Players::empty(), &mut rand).unwrap();
+        wolf.tick(gpa, &w, Players::default(), &mut rand).unwrap();
 
         assert!(wolf.movement_ceased);
         assert!(wolf.animal.path.is_none());
@@ -1288,7 +1285,7 @@ mod tests {
     fn a_wolf_keeps_its_collar_its_mood_and_its_seat_across_a_record_round_trip() {
         let mut wolf = Wolf::spawn(Vec3::new(12.5, 64.0, -3.25));
         wolf.tamed = true;
-        wolf.owner.set("Steve");
+        wolf.owner.set("Steve".as_bytes());
         wolf.sitting = true;
         wolf.animal.max_health = tamed_health;
         wolf.animal.health = 13;
@@ -1327,7 +1324,7 @@ mod tests {
             eye_height: 1.62,
             alive: true,
             held: item,
-            ..PlayerView::new(Vec3::ZERO, 0.0)
+            ..PlayerView::default()
         };
         Players::of(held)
     }
@@ -1337,7 +1334,7 @@ mod tests {
         let mut wolf = Wolf::spawn(Vec3::new(8.0, 1.0, 8.0));
         wolf.animal.watched_player = Some(1);
 
-        let mut held = [PlayerView::new(Vec3::ZERO, 0.0); 1];
+        let mut held = [PlayerView::default(); 1];
 
         assert!(wolf.looks_with_interest(holding_players(&mut held, Some(world::Item::bone))));
         assert!(!wolf.looks_with_interest(holding_players(&mut held, Some(world::Item::pork_raw))));
@@ -1377,7 +1374,7 @@ mod tests {
     #[test]
     fn an_angry_wolf_runs_down_the_player_it_can_see_and_stops_at_a_wall() {
         let gpa = Gpa::global;
-        let mut w = world::testing::stone_floor(gpa, Some(15));
+        let mut w = world::testing::stone_floor(Some(15));
 
         let mut rand = JavaRandom::new(7);
         let mut wolf = Wolf::spawn(Vec3::new(8.5, 1.0, 8.5));
@@ -1388,7 +1385,7 @@ mod tests {
             position: Vec3::new(18.5, 1.0, 8.5),
             eye_height: 1.62,
             alive: true,
-            ..PlayerView::new(Vec3::ZERO, 0.0)
+            ..PlayerView::default()
         };
 
         let started = wolf.animal.distance_squared_to(player.position);
@@ -1411,7 +1408,7 @@ mod tests {
             position: Vec3::new(9.0, 1.0, 8.5),
             eye_height: 1.62,
             alive: true,
-            ..PlayerView::new(Vec3::ZERO, 0.0)
+            ..PlayerView::default()
         };
 
         wolf.attack_entity(player, 0.5, &mut rand);
@@ -1439,7 +1436,7 @@ mod tests {
             position: Vec3::new(12.5, 1.0, 8.5),
             eye_height: 1.62,
             alive: true,
-            ..PlayerView::new(Vec3::ZERO, 0.0)
+            ..PlayerView::default()
         };
 
         let mut leapt = false;
@@ -1461,14 +1458,14 @@ mod tests {
     #[test]
     fn a_wall_between_the_wolf_and_the_player_hides_the_player_from_it() {
         let gpa = Gpa::global;
-        let mut w = world::testing::flat_world(gpa, 1);
+        let mut w = world::testing::flat_world(1);
 
         let wolf = Wolf::spawn(Vec3::new(8.5, 1.0, 8.5));
         let player = PlayerView {
             position: Vec3::new(11.5, 1.0, 8.5),
             eye_height: 1.62,
             alive: true,
-            ..PlayerView::new(Vec3::ZERO, 0.0)
+            ..PlayerView::default()
         };
 
         assert!(wolf.can_see(&w, player));
@@ -1481,7 +1478,7 @@ mod tests {
 
     #[test]
     fn a_struck_wolf_turns_on_the_player_who_struck_it_not_the_nearest_one() {
-        let mut w = World::init(Gpa::global);
+        let mut w = World::new();
         let mut rand = JavaRandom::new(0);
         let mut wolf = Wolf::spawn(Vec3::new(8.0, 1.0, 8.0));
 
@@ -1503,8 +1500,8 @@ mod tests {
         wolf.angry = true;
 
         let views = [
-            PlayerView { id: 1, position: Vec3::new(12.0, 1.0, 0.0), eye_height: 1.62, alive: true, ..PlayerView::new(Vec3::ZERO, 0.0) },
-            PlayerView { id: 2, position: Vec3::new(3.0, 1.0, 0.0), eye_height: 1.62, alive: true, ..PlayerView::new(Vec3::ZERO, 0.0) },
+            PlayerView { id: 1, position: Vec3::new(12.0, 1.0, 0.0), eye_height: 1.62, alive: true, ..PlayerView::default() },
+            PlayerView { id: 2, position: Vec3::new(3.0, 1.0, 0.0), eye_height: 1.62, alive: true, ..PlayerView::default() },
         ];
 
         assert!(matches!(
@@ -1517,7 +1514,7 @@ mod tests {
             position: Vec3::new(40.0, 1.0, 0.0),
             eye_height: 1.62,
             alive: true,
-            ..PlayerView::new(Vec3::ZERO, 0.0)
+            ..PlayerView::default()
         }];
         assert!(wolf.find_player_to_attack(Players::of(&distant)).is_none());
     }
@@ -1527,11 +1524,11 @@ mod tests {
         let gpa = Gpa::global;
         let mut wolf = Wolf::spawn(Vec3::new(0.0, 1.0, 0.0));
         wolf.tamed = true;
-        wolf.owner.set("Steve");
+        wolf.owner.set("Steve".as_bytes());
 
         let views = [
-            PlayerView { id: 3, position: Vec3::new(2.0, 1.0, 0.0), eye_height: 1.62, alive: true, name: "Alex", ..PlayerView::new(Vec3::ZERO, 0.0) },
-            PlayerView { id: 7, position: Vec3::new(30.0, 1.0, 0.0), eye_height: 1.62, alive: true, name: "Steve", ..PlayerView::new(Vec3::ZERO, 0.0) },
+            PlayerView { id: 3, position: Vec3::new(2.0, 1.0, 0.0), eye_height: 1.62, alive: true, name: "Alex", ..PlayerView::default() },
+            PlayerView { id: 7, position: Vec3::new(30.0, 1.0, 0.0), eye_height: 1.62, alive: true, name: "Steve", ..PlayerView::default() },
         ];
 
         assert_eq!(30.0, wolf.owner_view(Players::of(&views)).unwrap().position.x);
@@ -1557,7 +1554,7 @@ mod tests {
                 eye_height: 1.62,
                 alive: true,
                 name: "Notch",
-                ..PlayerView::new(Vec3::ZERO, 0.0)
+                ..PlayerView::default()
             };
             if wolf.interact_with(gpa, tamer, Some(world::Item::bone), &mut rand) != Some(Use::tamed) {
                 wolf.deinit(gpa);
@@ -1576,11 +1573,11 @@ mod tests {
     fn a_tamed_wolf_reloaded_from_a_save_finds_its_owner_by_name_not_by_nearness() {
         let mut wolf = Wolf::spawn(Vec3::new(0.0, 1.0, 0.0));
         wolf.tamed = true;
-        wolf.owner.set("Steve");
+        wolf.owner.set("Steve".as_bytes());
 
         let both = [
-            PlayerView { id: 3, position: Vec3::new(1.0, 1.0, 0.0), eye_height: 1.62, alive: true, name: "Alex", ..PlayerView::new(Vec3::ZERO, 0.0) },
-            PlayerView { id: 7, position: Vec3::new(40.0, 1.0, 0.0), eye_height: 1.62, alive: true, name: "Steve", ..PlayerView::new(Vec3::ZERO, 0.0) },
+            PlayerView { id: 3, position: Vec3::new(1.0, 1.0, 0.0), eye_height: 1.62, alive: true, name: "Alex", ..PlayerView::default() },
+            PlayerView { id: 7, position: Vec3::new(40.0, 1.0, 0.0), eye_height: 1.62, alive: true, name: "Steve", ..PlayerView::default() },
         ];
 
         assert_eq!(7, wolf.owner_view(Players::of(&both)).unwrap().id);
@@ -1594,7 +1591,7 @@ mod tests {
     fn a_wolf_whose_owner_logs_back_in_with_a_new_id_rebinds_to_them() {
         let mut wolf = Wolf::spawn(Vec3::new(0.0, 1.0, 0.0));
         wolf.tamed = true;
-        wolf.owner.set("Steve");
+        wolf.owner.set("Steve".as_bytes());
         wolf.owner_id = 7;
 
         let rejoined = [PlayerView {
@@ -1603,7 +1600,7 @@ mod tests {
             eye_height: 1.62,
             alive: true,
             name: "Steve",
-            ..PlayerView::new(Vec3::ZERO, 0.0)
+            ..PlayerView::default()
         }];
 
         assert_eq!(42, wolf.owner_view(Players::of(&rejoined)).unwrap().id);
@@ -1615,7 +1612,7 @@ mod tests {
         let mut tame = spawn(Vec3::new(0.0, 0.0, 0.0));
         tame.tamed = true;
         tame.sitting = true;
-        tame.owner.set("Steve");
+        tame.owner.set("Steve".as_bytes());
         tame.animal.health = 14;
 
         let mut watched = mob::Watched::default();

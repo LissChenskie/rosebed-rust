@@ -1,5 +1,9 @@
 //! PORT-STUB: minimal local stand-in for `src/game/entity/Sheep.zig`.
 //!
+//! `rosebed-animals` is a real port, but its `Sheep` embeds `rosebed-animals`'
+//! own shim `Animal` (tied to that crate's world/mob adapters), not
+//! `rosebed-animal::animal::Animal`, so the wolf cannot iterate it.
+//!
 //! `Wolf.choosePrey` only reaches the embedded animal, so that is all the
 //! shim carries.
 
@@ -13,10 +17,10 @@ pub struct Sheep {
 impl Sheep {
     pub fn spawn(position: Vec3) -> Sheep {
         Sheep {
-            animal: Animal::spawn(position, crate::shim::animal::Spec {
+            animal: crate::shim::animal::spawn(position, crate::shim::animal::Spec {
                 width: 0.9,
                 height: 1.3,
-                ..crate::shim::animal::Spec::DEFAULT
+                ..crate::shim::animal::Spec::default()
             }),
         }
     }

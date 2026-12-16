@@ -4,5 +4,17 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+rosebed-animal = { path = "../rosebed-animal" }
+rosebed-block = { path = "../rosebed-block" }
+rosebed-chunk = { path = "../rosebed-chunk" }
 rosebed-core = { path = "../rosebed-core" }
-
+rosebed-entity = { path = "../rosebed-entity" }
+rosebed-entity-nbt = { path = "../rosebed-entity-nbt" }
+rosebed-game-physics = { path = "../rosebed-game-physics" }
+rosebed-item = { path = "../rosebed-item" }
+rosebed-light = { path = "../rosebed-light" }
+rosebed-mobs = { path = "../rosebed-mobs" }
+rosebed-monster = { path = "../rosebed-monster" }
+rosebed-pathfinder = { path = "../rosebed-pathfinder" }
+rosebed-player = { path = "../rosebed-player" }
+rosebed-world = { path = "../rosebed-world" }

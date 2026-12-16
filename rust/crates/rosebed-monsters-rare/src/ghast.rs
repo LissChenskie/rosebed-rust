@@ -55,18 +55,20 @@ pub const muzzle_reach: f64 = 4.0;
 pub const muzzle_lift: f64 = 0.5;
 pub const player_eye_height: f64 = 0.12;
 
-pub const spec: animal::Spec = animal::Spec {
-    width,
-    height,
-    movement: animal::Movement::flying,
-    immune_to_fire: true,
-    takes_fall_damage: false,
-    living_sound: Some(assets::sounds::mob::ghast::moan),
-    hurt_sound: Some(assets::sounds::mob::ghast::scream),
-    death_sound: Some(assets::sounds::mob::ghast::death),
-    sound_volume: 10.0,
-    ..animal::Spec::DEFAULT
-};
+pub fn spec() -> animal::Spec {
+    animal::Spec {
+        width,
+        height,
+        movement: animal::Movement::Flying,
+        immune_to_fire: true,
+        takes_fall_damage: false,
+        living_sound: Some(assets::sounds::mob::ghast::moan),
+        hurt_sound: Some(assets::sounds::mob::ghast::scream),
+        death_sound: Some(assets::sounds::mob::ghast::death),
+        sound_volume: 10.0,
+        ..animal::Spec::default()
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct Shot {
@@ -76,7 +78,7 @@ pub struct Shot {
 
 fn init(position: Vec3) -> Ghast {
     let mut ghast = Ghast {
-        animal: Animal::spawn(position, spec),
+        animal: animal::spawn(position, spec()),
         ticks_existed: 0,
         course_change_cooldown: 0,
         waypoint: Vec3::new(0.0, 0.0, 0.0),
@@ -102,7 +104,7 @@ impl Ghast {
     }
 
     pub fn deinit(&mut self, gpa: Gpa) {
-        self.animal.deinit(gpa);
+        self.animal.deinit();
     }
 
     pub fn is_attacking(&self) -> bool {
@@ -133,7 +135,8 @@ impl Ghast {
         rand: &mut JavaRandom,
     ) -> AnyResult<()> {
         self.ticks_existed += 1;
-        self.animal.tick(gpa, world_map, players, rand)
+        self.animal.tick(world_map, players, rand);
+        Ok(())
     }
 
     fn face(&mut self, yaw: f32) {
@@ -187,7 +190,7 @@ impl Ghast {
         let bbox = self.animal.base.bounding_box();
         !physics::is_box_obstructed(world_map, bbox)
             && !physics::is_any_liquid(world_map, bbox)
-            && world_map.difficulty.at_least(Difficulty::easy)
+            && world_map.difficulty.at_least(Difficulty::Easy)
     }
 
     pub fn to_record(&self) -> world::entity_nbt::Ghast {
@@ -203,11 +206,10 @@ impl Ghast {
 
 fn update_action_state(
     animal: &mut Animal,
-    _gpa: Gpa,
     world_map: &World,
     players: Players<'_>,
     rand: &mut JavaRandom,
-) -> AnyResult<()> {
+) {
     let self_ = unsafe { &mut *((animal as *mut Animal).cast::<Ghast>()) };
     let position = animal.base.position;
 
@@ -272,7 +274,7 @@ fn update_action_state(
         if self_.attack_counter > 0 {
             self_.attack_counter -= 1;
         }
-        return Ok(());
+        return;
     }
 
     let view = target.unwrap();
@@ -287,7 +289,7 @@ fn update_action_state(
         if self_.attack_counter > 0 {
             self_.attack_counter -= 1;
         }
-        return Ok(());
+        return;
     }
 
     if self_.attack_counter == charge_at {
@@ -296,7 +298,7 @@ fn update_action_state(
 
     self_.attack_counter += 1;
     if self_.attack_counter != fire_at {
-        return Ok(());
+        return;
     }
 
     animal.play_sound(world_map, assets::sounds::mob::ghast::fireball, rand);
@@ -311,7 +313,6 @@ fn update_action_state(
         toward: aim,
     });
     self_.attack_counter = reload_at;
-    Ok(())
 }
 
 fn heading_yaw(x: f64, z: f64) -> f32 {
@@ -345,7 +346,7 @@ pub struct Drops {
 impl Drops {
     pub fn stack(self) -> world::Stack {
         world::Stack {
-            id: world::Id::item(world::Item::gunpowder),
+            id: world::Id::Item(world::Item::gunpowder),
             count: 1,
             meta: 0,
         }
@@ -367,7 +368,7 @@ pub const wire_id: u8 = 56;
 pub const watched_attacking: u8 = 16;
 
 pub static mob_type: mob::Type = mob::Type {
-    name: world::entity_nbt::ghast_id,
+    name: "Ghast",
     wire_id: Some(wire_id),
     vanishes_on_peaceful: true,
     spawn: mob_spawn,
@@ -395,7 +396,7 @@ pub(crate) fn mob_watch(animal: *const Animal, out: &mut mob::Watched) {
     let self_ = parent_const(animal);
     out.add(
         watched_attacking,
-        mob::MetadataValue::byte(self_.is_attacking() as i8),
+        mob::MetadataValue::Byte(self_.is_attacking() as i8),
     );
 }
 
@@ -428,7 +429,7 @@ fn mob_take_drops(animal: *mut Animal) -> Option<mob::Drops> {
 }
 
 fn mob_store(animal: *mut Animal, gpa: Gpa) -> AnyResult<world::nbt::Tag> {
-    world::entity_nbt::store_ghast(gpa, parent_const(animal).to_record())
+    Ok(world::entity_nbt::store_ghast(&parent_const(animal).to_record()))
 }
 
 fn mob_load(gpa: Gpa, entity: &world::nbt::Compound) -> AnyResult<Option<*mut Animal>> {

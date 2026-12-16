@@ -1,10 +1,14 @@
-//! PORT-STUB: minimal local stand-in for `src/game/mob.zig`.
+//! Adapter over the real `rosebed-mobs` registry.
 //!
-//! The registry surface these six monsters implement (`Type`, `Drops`,
-//! `Tick`, `Watched`, `Metadata`) is mirrored. The vanilla table is reduced to
-//! the ids of the six ported mobs; `watch`/`adopt` dispatch to the two that
-//! override them (Slime and Wolf), and `get` returns a default type because no
-//! other mob is registered here.
+//! The mob ids, `Drops` and the metadata payloads are the real ports
+//! (`rosebed-mobs` + `rosebed-net`). `Type`/`Tick` stay local:
+//!
+//! PORT-STUB: `rosebed_mobs::mob::Type` types every callback against
+//! `rosebed_mobs::shim::animal::Animal`, that crate's own reduced animal
+//! adapter, while this crate runs on the real `rosebed_animal::animal::Animal`.
+//! Adopting the real registry would fork the entity model, so only the
+//! registry-independent pieces are re-exported and the callback table stays
+//! here with the same shape as the Zig original.
 
 use rosebed_core::math::Vec3;
 
@@ -13,98 +17,17 @@ use crate::shim::entities::Entities;
 use crate::shim::gpa::Gpa;
 use crate::shim::player::Player;
 use crate::shim::world::{self, JavaRandom, World};
-use crate::shim::{AnyResult, AnyError};
+use crate::shim::AnyResult;
 
-pub type Id = u16;
-
-pub const pig: Id = 0;
-pub const sheep: Id = 1;
-pub const cow: Id = 2;
-pub const chicken: Id = 3;
-pub const slime: Id = 4;
-pub const wolf: Id = 5;
-pub const ghast: Id = 6;
-pub const creeper: Id = 7;
-pub const skeleton: Id = 8;
-pub const spider: Id = 9;
-pub const zombie: Id = 10;
-pub const pig_zombie: Id = 11;
-pub const squid: Id = 12;
-pub const giant: Id = 13;
-
-#[derive(Clone, Copy, Debug)]
-pub struct Drops {
-    pub count: u8,
-    pub stack: world::Stack,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum MetadataValue {
-    Byte(i8),
-    Int(i32),
-    Text(Vec<u8>),
-}
-
-impl MetadataValue {
-    pub fn byte(value: i8) -> MetadataValue {
-        MetadataValue::Byte(value)
-    }
-
-    pub fn int(value: i32) -> MetadataValue {
-        MetadataValue::Int(value)
-    }
-
-    pub fn text(value: &[u8]) -> MetadataValue {
-        MetadataValue::Text(value.to_vec())
-    }
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct Metadata {
-    entries: Vec<(u8, MetadataValue)>,
-}
-
-impl Metadata {
-    pub fn new(entries: Vec<(u8, MetadataValue)>) -> Metadata {
-        Metadata { entries }
-    }
-
-    pub fn byte_at(&self, key: u8) -> Option<i8> {
-        self.entries.iter().find(|(k, _)| *k == key).and_then(|(_, v)| match v {
-            MetadataValue::Byte(value) => Some(*value),
-            _ => None,
-        })
-    }
-
-    pub fn int_at(&self, key: u8) -> Option<i32> {
-        self.entries.iter().find(|(k, _)| *k == key).and_then(|(_, v)| match v {
-            MetadataValue::Int(value) => Some(*value),
-            _ => None,
-        })
-    }
-
-    pub fn text_at(&self, key: u8) -> Option<&[u8]> {
-        self.entries.iter().find(|(k, _)| *k == key).and_then(|(_, v)| match v {
-            MetadataValue::Text(value) => Some(value.as_slice()),
-            _ => None,
-        })
-    }
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct Watched {
-    entries: Vec<(u8, MetadataValue)>,
-}
-
-impl Watched {
-    pub fn add(&mut self, key: u8, value: MetadataValue) {
-        self.entries.push((key, value));
-    }
-
-    pub fn view(&self) -> Metadata {
-        Metadata::new(self.entries.clone())
-    }
-}
+pub use rosebed_mobs::mob::{
+    BURNING_FLAG as burning_flag, CAPACITY, CHICKEN as chicken, COW as cow, CREEPER as creeper,
+    Drops, FLAGS_KEY as flags_key, GHAST as ghast, GIANT as giant, Id, PIG as pig,
+    PIG_ZOMBIE as pig_zombie, SHEEP as sheep, SKELETON as skeleton, SLIME as slime,
+    SPIDER as spider, SQUID as squid, WOLF as wolf, ZOMBIE as zombie,
+};
+pub use rosebed_mobs::shim::net::{
+    MAX_METADATA_TEXT, METADATA_END, Metadata, MetadataEntry, MetadataKind, MetadataValue, Watched,
+};
 
 pub struct Tick<'a> {
     pub entities: *mut Entities,
@@ -213,7 +136,7 @@ fn can_spawn_here_base(
     unsafe { (&*animal).can_spawn_here(world_map) }
 }
 
-fn default_error() -> AnyError {
+fn default_error() -> crate::shim::AnyError {
     "mob type not registered in the shim registry".into()
 }
 
@@ -246,15 +169,12 @@ pub fn get(_id: Id) -> &'static Type {
     &DEFAULT_TYPE
 }
 
-pub const flags_key: u8 = 0;
-pub const burning_flag: u8 = 0;
-
 pub fn watch(type_id: Id, animal: *const Animal, out: &mut Watched) {
     let mut flags: i8 = 0;
     if unsafe { &*animal }.fire > 0 {
         flags |= 1 << burning_flag;
     }
-    out.add(flags_key, MetadataValue::byte(flags));
+    out.add(flags_key, MetadataValue::Byte(flags));
     match type_id {
         slime => crate::slime::mob_watch(animal, out),
         wolf => crate::wolf::mob_watch(animal, out),

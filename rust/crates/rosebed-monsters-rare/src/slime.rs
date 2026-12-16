@@ -8,7 +8,7 @@ use crate::shim::assets;
 use crate::shim::gpa::Gpa;
 use crate::shim::mob::{self, Tick};
 use crate::shim::raycast;
-use crate::shim::world::{self, Chunk, JavaRandom, World};
+use crate::shim::world::{self, JavaRandom, World};
 use crate::shim::AnyResult;
 
 /// `@fieldParentPtr("animal", animal)`: `animal` is the first field of a
@@ -57,13 +57,13 @@ pub fn spec_for(size: u8) -> animal::Spec {
         hurt_sound: Some(assets::sounds::mob::slime::slime),
         death_sound: Some(assets::sounds::mob::slime::slime),
         sound_volume: 0.6,
-        ..animal::Spec::DEFAULT
+        ..animal::Spec::default()
     }
 }
 
 fn init(position: Vec3, size: u8) -> Slime {
     let mut slime = Slime {
-        animal: Animal::spawn(position, spec_for(size)),
+        animal: animal::spawn(position, spec_for(size)),
         size,
         squish: 0.0,
         prev_squish: 0.0,
@@ -91,7 +91,7 @@ impl Slime {
     }
 
     pub fn deinit(&mut self, gpa: Gpa) {
-        self.animal.deinit(gpa);
+        self.animal.deinit();
     }
 
     pub fn set_size(&mut self, size: u8) {
@@ -113,7 +113,7 @@ impl Slime {
         self.prev_squish = self.squish;
         let was_on_ground = self.animal.base.on_ground;
 
-        self.animal.tick(gpa, world_map, players, rand)?;
+        self.animal.tick(world_map, players, rand);
 
         self.landed = self.animal.base.on_ground && !was_on_ground;
         if self.landed {
@@ -192,15 +192,15 @@ impl Slime {
         world_seed: i64,
         rand: &mut JavaRandom,
     ) -> bool {
-        if self.size != 1 && !world_map.difficulty.at_least(world::Difficulty::easy) {
+        if self.size != 1 && !world_map.difficulty.at_least(world::Difficulty::Easy) {
             return false;
         }
         if rand.next_int_bound(10) != 0 {
             return false;
         }
 
-        let chunk_x = util::floor_double(self.animal.base.position.x).div_euclid(Chunk::width);
-        let chunk_z = util::floor_double(self.animal.base.position.z).div_euclid(Chunk::width);
+        let chunk_x = util::floor_double(self.animal.base.position.x).div_euclid(rosebed_chunk::chunk::WIDTH as i32);
+        let chunk_z = util::floor_double(self.animal.base.position.z).div_euclid(rosebed_chunk::chunk::WIDTH as i32);
         let mut chunk_rand = JavaRandom::new(chunk_seed(chunk_x, chunk_z, world_seed, chunk_salt));
         if chunk_rand.next_int_bound(10) != 0 {
             return false;
@@ -263,11 +263,10 @@ fn player_position(view: animal::PlayerView) -> Vec3 {
 
 fn update_action_state(
     animal: &mut Animal,
-    _gpa: Gpa,
     world_map: &World,
     players: Players<'_>,
     rand: &mut JavaRandom,
-) -> AnyResult<()> {
+) {
     let self_ = unsafe { &mut *((animal as *mut Animal).cast::<Slime>()) };
 
     animal.despawn_check(players, rand);
@@ -306,7 +305,6 @@ fn update_action_state(
             animal.move_forward = 0.0;
         }
     }
-    Ok(())
 }
 
 fn drop_few_items(animal: &mut Animal, rand: &mut JavaRandom) {
@@ -325,7 +323,7 @@ pub struct Drops {
 impl Drops {
     pub fn stack(self) -> world::Stack {
         world::Stack {
-            id: world::Id::item(world::Item::slime_ball),
+            id: world::Id::Item(world::Item::slime_ball),
             count: 1,
             meta: 0,
         }
@@ -350,7 +348,7 @@ pub const wire_id: u8 = 55;
 pub const watched_size: u8 = 16;
 
 pub static mob_type: mob::Type = mob::Type {
-    name: world::entity_nbt::slime_id,
+    name: "Slime",
     wire_id: Some(wire_id),
     spawn: mob_spawn,
     tick: mob_tick,
@@ -368,7 +366,7 @@ pub static mob_type: mob::Type = mob::Type {
 
 pub(crate) fn mob_watch(animal: *const Animal, out: &mut mob::Watched) {
     let self_ = parent_const(animal);
-    out.add(watched_size, mob::MetadataValue::byte(self_.size as i8));
+    out.add(watched_size, mob::MetadataValue::Byte(self_.size as i8));
 }
 
 pub(crate) fn mob_adopt(animal: *mut Animal, metadata: &mob::Metadata) {
@@ -402,7 +400,7 @@ fn mob_take_drops(animal: *mut Animal) -> Option<mob::Drops> {
 }
 
 fn mob_store(animal: *mut Animal, gpa: Gpa) -> AnyResult<world::nbt::Tag> {
-    world::entity_nbt::store_slime(gpa, parent_const(animal).to_record())
+    Ok(world::entity_nbt::store_slime(&parent_const(animal).to_record()))
 }
 
 fn mob_load(gpa: Gpa, entity: &world::nbt::Compound) -> AnyResult<Option<*mut Animal>> {
@@ -546,7 +544,7 @@ mod tests {
 
     #[test]
     fn only_the_smallest_slime_leaves_slimeballs_behind() {
-        let mut w = World::init(Gpa::global);
+        let mut w = World::new();
         let mut rand = JavaRandom::new(0);
 
         let mut big = Slime::spawn(Vec3::new(8.0, 1.0, 8.0), &mut rand);
@@ -564,7 +562,7 @@ mod tests {
             let _ = small.animal.hurt(&w, small.animal.max_health, None, &mut seeded);
             if let Some(drops) = small.take_drops() {
                 assert!(drops.count >= 1 && drops.count <= 2);
-                assert_eq!(world::Id::item(world::Item::slime_ball), drops.stack().id);
+                assert_eq!(world::Id::Item(world::Item::slime_ball), drops.stack().id);
                 dropped_something = true;
             } else {
                 dropped_nothing = true;
@@ -578,7 +576,7 @@ mod tests {
 
     #[test]
     fn a_slime_killed_outright_splits_one_killed_by_overkill_does_not() {
-        let mut w = World::init(Gpa::global);
+        let mut w = World::new();
         let mut rand = JavaRandom::new(0);
 
         let mut halved = Slime::spawn(Vec3::new(8.0, 1.0, 8.0), &mut rand);
@@ -624,7 +622,7 @@ mod tests {
     #[test]
     fn a_slime_jumps_on_a_countdown_and_squashes_when_it_lands() {
         let gpa = Gpa::global;
-        let mut w = world::testing::stone_floor(gpa, None);
+        let mut w = world::testing::stone_floor(None);
 
         let mut rand = JavaRandom::new(4);
         let mut slime = Slime::spawn(Vec3::new(8.5, 1.0, 8.5), &mut rand);
@@ -634,7 +632,7 @@ mod tests {
         let mut jumped = false;
         let mut squashed = false;
         for _ in 0..200 {
-            slime.tick(gpa, &w, Players::empty(), &mut rand).unwrap();
+            slime.tick(gpa, &w, Players::default(), &mut rand).unwrap();
             if slime.animal.base.motion.y > 0.0 {
                 jumped = true;
             }
@@ -651,13 +649,13 @@ mod tests {
     #[test]
     fn a_nearby_player_makes_a_slime_jump_sooner() {
         let gpa = Gpa::global;
-        let mut w = world::testing::flat_world(gpa, 1);
+        let mut w = world::testing::flat_world(1);
 
         let nearby = animal::PlayerView {
             position: Vec3::new(10.5, 1.0, 8.5),
             eye_height: 1.62,
             alive: true,
-            ..animal::PlayerView::new(Vec3::ZERO, 0.0)
+            ..animal::PlayerView::default()
         };
 
         let mut alone_rand = JavaRandom::new(11);
@@ -671,7 +669,7 @@ mod tests {
         watched.animal.base.on_ground = true;
 
         for _ in 0..60 {
-            alone.tick(gpa, &w, Players::empty(), &mut alone_rand).unwrap();
+            alone.tick(gpa, &w, Players::default(), &mut alone_rand).unwrap();
             watched
                 .tick(gpa, &w, Players::one(&nearby), &mut watched_rand)
                 .unwrap();
@@ -683,7 +681,7 @@ mod tests {
     #[test]
     fn a_slime_turns_to_face_the_player_it_can_see() {
         let gpa = Gpa::global;
-        let mut w = world::testing::flat_world(gpa, 1);
+        let mut w = world::testing::flat_world(1);
 
         let mut rand = JavaRandom::new(2);
         let mut slime = Slime::spawn(Vec3::new(8.5, 1.0, 8.5), &mut rand);
@@ -694,7 +692,7 @@ mod tests {
             position: Vec3::new(14.5, 1.0, 8.5),
             eye_height: 1.62,
             alive: true,
-            ..animal::PlayerView::new(Vec3::ZERO, 0.0)
+            ..animal::PlayerView::default()
         };
         for _ in 0..40 {
             slime
@@ -708,14 +706,14 @@ mod tests {
     #[test]
     fn only_a_slime_bigger_than_the_smallest_can_hurt_the_player_and_only_up_close() {
         let gpa = Gpa::global;
-        let mut w = world::testing::flat_world(gpa, 1);
+        let mut w = world::testing::flat_world(1);
 
         let mut rand = JavaRandom::new(0);
         let touching = animal::PlayerView {
             position: Vec3::new(8.5, 1.0, 8.5),
             eye_height: 1.62,
             alive: true,
-            ..animal::PlayerView::new(Vec3::ZERO, 0.0)
+            ..animal::PlayerView::default()
         };
 
         let mut smallest = Slime::spawn(Vec3::new(8.5, 1.0, 8.5), &mut rand);
@@ -732,7 +730,7 @@ mod tests {
             position: Vec3::new(14.5, 1.0, 8.5),
             eye_height: 1.62,
             alive: true,
-            ..animal::PlayerView::new(Vec3::ZERO, 0.0)
+            ..animal::PlayerView::default()
         };
         assert!(far_off.attack_damage(&w, distant).is_none());
     }
@@ -740,7 +738,7 @@ mod tests {
     #[test]
     fn a_wall_between_the_slime_and_the_player_stops_the_attack() {
         let gpa = Gpa::global;
-        let mut w = world::testing::flat_world(gpa, 1);
+        let mut w = world::testing::flat_world(1);
 
         let mut rand = JavaRandom::new(0);
         let mut slime = Slime::spawn(Vec3::new(8.5, 1.0, 8.5), &mut rand);
@@ -750,7 +748,7 @@ mod tests {
             position: Vec3::new(9.9, 1.0, 8.5),
             eye_height: 1.62,
             alive: true,
-            ..animal::PlayerView::new(Vec3::ZERO, 0.0)
+            ..animal::PlayerView::default()
         };
         assert!(slime.attack_damage(&w, player).is_some());
 
@@ -776,7 +774,7 @@ mod tests {
 
     #[test]
     fn slimes_only_spawn_low_down_and_only_in_one_chunk_in_ten() {
-        let mut w = World::init(Gpa::global);
+        let mut w = World::new();
         let mut rand = JavaRandom::new(0);
 
         let mut high = Slime::spawn(Vec3::new(8.5, 40.0, 8.5), &mut rand);

@@ -34,13 +34,15 @@ pub const max_health: i32 = monster::max_health * 10;
 pub const move_speed: f32 = 0.5;
 pub const attack_strength: i32 = 50;
 
-pub const spec: animal::Spec = animal::Spec {
-    width,
-    height,
-    max_health,
-    move_speed,
-    ..animal::Spec::DEFAULT
-};
+pub fn spec() -> animal::Spec {
+    animal::Spec {
+        width,
+        height,
+        max_health,
+        move_speed,
+        ..animal::Spec::default()
+    }
+}
 
 pub fn block_path_weight(world_map: &World, pos: BlockPos) -> f32 {
     world::light::brightness_at(world_map, pos, 0) - 0.5
@@ -48,7 +50,7 @@ pub fn block_path_weight(world_map: &World, pos: BlockPos) -> f32 {
 
 fn init(position: Vec3) -> Giant {
     let mut self_ = Giant {
-        animal: Animal::spawn(position, spec),
+        animal: animal::spawn(position, spec()),
         monster: Monster::with_attack_strength(attack_strength),
         ticks_existed: 0,
     };
@@ -67,7 +69,7 @@ impl Giant {
     }
 
     pub fn deinit(&mut self, gpa: Gpa) {
-        self.animal.deinit(gpa);
+        self.animal.deinit();
     }
 
     pub fn tick(
@@ -79,7 +81,8 @@ impl Giant {
     ) -> AnyResult<()> {
         self.ticks_existed += 1;
         self.monster.begin_tick(&mut self.animal);
-        self.animal.tick(gpa, world_map, players, rand)
+        self.animal.tick(world_map, players, rand);
+        Ok(())
     }
 
     pub fn hurt(
@@ -122,7 +125,7 @@ impl Giant {
 pub const wire_id: u8 = 53;
 
 pub static mob_type: mob::Type = mob::Type {
-    name: world::entity_nbt::giant_id,
+    name: "Giant",
     wire_id: Some(wire_id),
     monster: true,
     vanishes_on_peaceful: true,
@@ -140,13 +143,12 @@ pub static mob_type: mob::Type = mob::Type {
 
 fn update_action_state(
     animal: &mut Animal,
-    gpa: Gpa,
     world_map: &World,
     players: Players<'_>,
     rand: &mut JavaRandom,
-) -> AnyResult<()> {
+) {
     let self_ = unsafe { &mut *((animal as *mut Animal).cast::<Giant>()) };
-    self_.monster.update_action_state(animal, gpa, world_map, players, rand, true)
+    self_.monster.update_action_state(animal, world_map, players, rand, true)
 }
 
 fn mob_spawn(gpa: Gpa, position: Vec3, _rand: &mut JavaRandom) -> AnyResult<*mut Animal> {
@@ -179,7 +181,7 @@ fn mob_hurt(
 }
 
 fn mob_store(animal: *mut Animal, gpa: Gpa) -> AnyResult<world::nbt::Tag> {
-    world::entity_nbt::store_giant(gpa, parent_const(animal).to_record())
+    Ok(world::entity_nbt::store_giant(&parent_const(animal).to_record()))
 }
 
 fn mob_load(gpa: Gpa, entity: &world::nbt::Compound) -> AnyResult<Option<*mut Animal>> {
@@ -217,12 +219,11 @@ mod tests {
 
     #[test]
     fn a_giant_seeks_the_light_entity_mob_shuns() {
-        let gpa = Gpa::global;
-        let mut w = world::testing::flat_world(gpa, 1);
+        let mut w = world::testing::flat_world(1);
 
         {
             let chunk = w.get_chunk_mut(0, 0).unwrap();
-            for z in 0..world::Chunk::width as u32 {
+            for z in 0..rosebed_chunk::chunk::WIDTH as u32 {
                 chunk.set_block_light(8, 1, z, z as u8);
             }
         }
@@ -236,7 +237,7 @@ mod tests {
 
     #[test]
     fn a_giant_leaves_no_body_behind() {
-        let mut w = World::init(Gpa::global);
+        let mut w = World::new();
 
         for seed in 0..20 {
             let mut rand = JavaRandom::new(seed);

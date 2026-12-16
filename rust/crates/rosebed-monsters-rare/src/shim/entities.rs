@@ -1,5 +1,11 @@
 //! PORT-STUB: minimal local stand-in for `src/game/Entities.zig`.
 //!
+//! `rosebed-entities` is a real port, but its `Entities`/`Mob` are typed
+//! against `rosebed-entities`' own `shim::animal::Animal` and `shim::mob::Id`
+//! (it depends on `rosebed-core` plus the foundation crates, not on
+//! `rosebed-animal`), so it cannot hold this crate's `rosebed-animal` values
+//! without forking the entity model.
+//!
 //! The entity collection is reduced to a list of animal entries. The hooks the
 //! mob `afterTick`/`onDeath` callbacks reach are kept as signatures; they do
 //! nothing (or return nothing) because no test in this crate drives them.

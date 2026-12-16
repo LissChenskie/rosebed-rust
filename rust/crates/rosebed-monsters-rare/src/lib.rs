@@ -1,10 +1,13 @@
 //! Rust port of rosebed's rarer monsters: Ghast, Giant, PigZombie, Slime,
 //! Squid and Wolf.
 //!
-//! The Zig originals live in `src/game/entity/`. Several modules they import
-//! are still being ported in parallel, so this crate carries minimal local
-//! stand-ins under [`shim`]; every one is marked `PORT-STUB:` and mirrors
-//! only the surface these six files (and their carried-over tests) reach.
+//! The Zig originals live in `src/game/entity/`. The crate now runs on the real
+//! workspace ports where they exist - `rosebed-animal` for the animal base,
+//! `rosebed-world` (with `rosebed-block`, `rosebed-chunk`, `rosebed-light`),
+//! `rosebed-entity`, `rosebed-entity-nbt`, `rosebed-game-physics`,
+//! `rosebed-pathfinder` and `rosebed-mobs`. [`shim`] keeps only the adapters
+//! and stand-ins that the dependency crates cannot host, each marked
+//! `PORT-STUB:` with the exact reason.
 
 #![allow(non_camel_case_types)]
 #![allow(non_upper_case_globals)]

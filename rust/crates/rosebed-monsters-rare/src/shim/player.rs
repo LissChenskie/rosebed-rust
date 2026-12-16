@@ -1,33 +1,18 @@
 //! PORT-STUB: minimal local stand-in for `src/game/Player.zig`, covering the
-//! name storage and the damage entry points the wolf/monster shims call.
+//! damage entry points the wolf/monster shims call.
+//!
+//! `rosebed-player` is a real port, but its `Player` is a full entity (with its
+//! own world/block/raycast adapters and inventory) that cannot be constructed
+//! from this crate's `Tick` context, which only carries an erased pointer and
+//! the fields the mob registry reaches. Its `Name` is re-used directly.
+
+pub use rosebed_player::player::Name;
 
 use crate::shim::animal::{EntityId, no_id};
 use crate::shim::world::World;
 use rosebed_core::math::{Aabb, Vec3};
 
-pub const max_name: usize = 16;
-
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Name {
-    bytes: [u8; max_name],
-    len: usize,
-}
-
-impl Name {
-    pub fn set(&mut self, value: impl AsRef<[u8]>) {
-        let value = value.as_ref();
-        self.len = value.len().min(self.bytes.len());
-        self.bytes[..self.len].copy_from_slice(&value[..self.len]);
-    }
-
-    pub fn text(&self) -> &[u8] {
-        &self.bytes[..self.len]
-    }
-
-    pub fn eql(&self, other: &[u8]) -> bool {
-        self.text() == other
-    }
-}
+pub const max_name: usize = rosebed_player::player::MAX_NAME;
 
 #[derive(Clone, Copy, Debug)]
 pub struct PlayerBase {

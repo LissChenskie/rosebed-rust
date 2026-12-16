@@ -1,13 +1,12 @@
-//! PORT-STUB: `assets` (the generated asset manifest of the Zig build).
+//! PORT-STUB: sound descriptors.
 //!
-//! Only the sound descriptors the six ported monsters name are extracted.
-//! The real manifest also embeds the sound bytes and their variants; here a
-//! sound is reduced to the key tests and logs inspect.
+//! The generated asset manifest (`src/assets/root.zig`) is not part of this
+//! checkout, so `Sound` is `rosebed-world`'s adapter type - the one
+//! `World::play_sound_effect` accepts, and the same type `rosebed-animal`
+//! carries in its `Spec`. Only the sounds the six ported monsters name are
+//! declared.
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Sound {
-    pub key: &'static str,
-}
+pub use rosebed_world::assets_shim::Sound;
 
 pub mod sounds {
     pub mod mob {
@@ -54,6 +53,6 @@ pub mod sounds {
         use crate::shim::assets::Sound;
 
         pub const hurt: Sound = Sound { key: "random.hurt" };
-        pub const fizz: Sound = Sound { key: "random.fizz" };
+        pub const fizz: Sound = rosebed_world::assets_shim::sounds::random::fizz;
     }
 }

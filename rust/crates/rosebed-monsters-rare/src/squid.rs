@@ -61,21 +61,23 @@ const drift_sink: f32 = -0.1;
 const course_roll: i32 = 50;
 const wave_reroll: i32 = 10;
 
-pub const spec: animal::Spec = animal::Spec {
-    width,
-    height,
-    movement: animal::Movement::drifting,
-    breathes_underwater: true,
-    hurt_sound: None,
-    death_sound: None,
-    sound_volume: 0.4,
-    talk_interval: animal::passive_talk_interval,
-    ..animal::Spec::DEFAULT
-};
+pub fn spec() -> animal::Spec {
+    animal::Spec {
+        width,
+        height,
+        movement: animal::Movement::Drifting,
+        breathes_underwater: true,
+        hurt_sound: None,
+        death_sound: None,
+        sound_volume: 0.4,
+        talk_interval: animal::passive_talk_interval,
+        ..animal::Spec::default()
+    }
+}
 
 fn init(position: Vec3) -> Squid {
     let mut squid = Squid {
-        animal: Animal::spawn(position, spec),
+        animal: animal::spawn(position, spec()),
         tilt: 0.0,
         prev_tilt: 0.0,
         spin: 0.0,
@@ -108,7 +110,7 @@ impl Squid {
     }
 
     pub fn deinit(&mut self, gpa: Gpa) {
-        self.animal.deinit(gpa);
+        self.animal.deinit();
     }
 
     pub fn tick(
@@ -118,7 +120,8 @@ impl Squid {
         players: Players<'_>,
         rand: &mut JavaRandom,
     ) -> AnyResult<()> {
-        self.animal.tick(gpa, world_map, players, rand)
+        self.animal.tick(world_map, players, rand);
+        Ok(())
     }
 
     pub fn is_in_water(&mut self, world_map: &World) -> bool {
@@ -173,11 +176,10 @@ fn next_wave_speed(rand: &mut JavaRandom) -> f32 {
 
 fn update_action_state(
     animal: &mut Animal,
-    _gpa: Gpa,
     world_map: &World,
     players: Players<'_>,
     rand: &mut JavaRandom,
-) -> AnyResult<()> {
+) {
     let self_ = unsafe { &mut *((animal as *mut Animal).cast::<Squid>()) };
 
     let adrift = self_.drift[0] == 0.0 && self_.drift[1] == 0.0 && self_.drift[2] == 0.0;
@@ -195,7 +197,6 @@ fn update_action_state(
     // Vanilla tests the water once more before it moves, and that test is what pushes
     // a squid along a current: the swim step below overwrites the motion it reads.
     let _ = self_.is_in_water(world_map);
-    Ok(())
 }
 
 fn swim(animal: &mut Animal, world_map: &World, rand: &mut JavaRandom) {
@@ -274,7 +275,7 @@ pub struct Drops {
 impl Drops {
     pub fn stack(self) -> world::Stack {
         world::Stack {
-            id: world::Id::item(world::Item::dye),
+            id: world::Id::Item(world::Item::dye),
             count: 1,
             meta: world::item::dye_meta_ink,
         }
@@ -284,7 +285,7 @@ impl Drops {
 pub const wire_id: u8 = 94;
 
 pub static mob_type: mob::Type = mob::Type {
-    name: world::entity_nbt::squid_id,
+    name: "Squid",
     wire_id: Some(wire_id),
     spawn: mob_spawn,
     tick: mob_tick,
@@ -318,7 +319,7 @@ fn mob_take_drops(animal: *mut Animal) -> Option<mob::Drops> {
 }
 
 fn mob_store(animal: *mut Animal, gpa: Gpa) -> AnyResult<world::nbt::Tag> {
-    world::entity_nbt::store_squid(gpa, parent_const(animal).to_record())
+    Ok(world::entity_nbt::store_squid(&parent_const(animal).to_record()))
 }
 
 fn mob_load(gpa: Gpa, entity: &world::nbt::Compound) -> AnyResult<Option<*mut Animal>> {
@@ -347,16 +348,16 @@ fn mob_destroy(animal: *mut Animal, gpa: Gpa) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shim::world::{Block, Chunk};
+    use crate::shim::world::Block;
 
-    fn sea_world(gpa: Gpa, surface: u32) -> World {
-        let mut w = World::init(gpa);
+    fn sea_world(surface: u32) -> World {
+        let mut w = World::new();
 
         for chunk_x in -1..=1 {
             for chunk_z in -1..=1 {
                 let chunk = w.create_chunk(chunk_x, chunk_z);
-                for x in 0..Chunk::width as u32 {
-                    for z in 0..Chunk::width as u32 {
+                for x in 0..rosebed_chunk::chunk::WIDTH as u32 {
+                    for z in 0..rosebed_chunk::chunk::WIDTH as u32 {
                         chunk.set_block(x, 0, z, Block::stone);
                         for y in 1..=surface {
                             chunk.set_block(x, y, z, Block::stationary_water);
@@ -371,13 +372,13 @@ mod tests {
     #[test]
     fn a_squid_never_runs_out_of_air_however_long_it_stays_under() {
         let gpa = Gpa::global;
-        let mut w = sea_world(gpa, 20);
+        let mut w = sea_world(20);
 
         let mut rand = JavaRandom::new(3);
         let mut squid = Squid::spawn(Vec3::new(8.5, 10.0, 8.5), &mut rand);
 
         for _ in 0..400 {
-            squid.tick(gpa, &w, Players::empty(), &mut rand).unwrap();
+            squid.tick(gpa, &w, Players::default(), &mut rand).unwrap();
         }
 
         assert_eq!(animal::max_air, squid.animal.air);
@@ -387,7 +388,7 @@ mod tests {
     #[test]
     fn the_wave_phase_drives_the_tentacles_and_only_a_stroke_pushes_the_squid_along() {
         let gpa = Gpa::global;
-        let mut w = sea_world(gpa, 20);
+        let mut w = sea_world(20);
 
         let mut rand = JavaRandom::new(5);
         let mut squid = Squid::spawn(Vec3::new(8.5, 10.0, 8.5), &mut rand);
@@ -395,7 +396,7 @@ mod tests {
         let mut widest: f32 = 0.0;
         let mut fastest: f64 = 0.0;
         for _ in 0..200 {
-            squid.tick(gpa, &w, Players::empty(), &mut rand).unwrap();
+            squid.tick(gpa, &w, Players::default(), &mut rand).unwrap();
             widest = widest.max(squid.tentacle_angle);
             fastest = fastest.max(
                 squid.animal.base.motion.x.abs() + squid.animal.base.motion.z.abs(),
@@ -411,13 +412,13 @@ mod tests {
     #[test]
     fn a_squid_out_of_water_stops_swimming_sinks_and_rolls_onto_its_side() {
         let gpa = Gpa::global;
-        let mut w = world::testing::flat_world(gpa, 1);
+        let mut w = world::testing::flat_world(1);
 
         let mut rand = JavaRandom::new(7);
         let mut squid = Squid::spawn(Vec3::new(8.5, 20.0, 8.5), &mut rand);
 
         for _ in 0..40 {
-            squid.tick(gpa, &w, Players::empty(), &mut rand).unwrap();
+            squid.tick(gpa, &w, Players::default(), &mut rand).unwrap();
             assert_eq!(0.0, squid.animal.base.motion.x);
             assert_eq!(0.0, squid.animal.base.motion.z);
         }
@@ -428,7 +429,7 @@ mod tests {
 
     #[test]
     fn a_dying_squid_drops_one_to_three_ink_sacs() {
-        let mut w = World::init(Gpa::global);
+        let mut w = World::new();
         for seed in 0..20 {
             let mut rand = JavaRandom::new(seed);
             let mut squid = Squid::spawn(Vec3::new(8.0, 1.0, 8.0), &mut rand);
@@ -438,7 +439,7 @@ mod tests {
 
             let drops = squid.take_drops().unwrap();
             assert!(drops.count >= 1 && drops.count <= 3);
-            assert_eq!(world::Id::item(world::Item::dye), drops.stack().id);
+            assert_eq!(world::Id::Item(world::Item::dye), drops.stack().id);
             assert_eq!(world::item::dye_meta_ink, drops.stack().meta);
             assert!(squid.take_drops().is_none());
         }
@@ -454,8 +455,7 @@ mod tests {
         squid.animal.health = 4;
         squid.animal.yaw = 42.0;
 
-        let mut tag = world::entity_nbt::store_squid(gpa, squid.to_record()).unwrap();
-        world::nbt::deinit(gpa, &mut tag);
+        let tag = world::entity_nbt::store_squid(&squid.to_record());
 
         let compound = match &tag {
             world::nbt::Tag::Compound(compound) => compound,
@@ -466,6 +466,6 @@ mod tests {
         assert_eq!(42.0, restored.animal.yaw);
         assert_eq!(12.5, restored.animal.base.position.x);
         assert_eq!(-3.25, restored.animal.base.position.z);
-        assert_eq!(animal::Movement::drifting, restored.animal.movement);
+        assert_eq!(animal::Movement::Drifting, restored.animal.movement);
     }
 }

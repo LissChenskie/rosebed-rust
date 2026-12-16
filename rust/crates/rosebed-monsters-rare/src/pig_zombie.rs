@@ -47,21 +47,23 @@ pub const angry_sound_spread: i32 = 40;
 pub const angry_volume_scale: f32 = 2.0;
 pub const angry_pitch_scale: f32 = 1.8;
 
-pub const spec: animal::Spec = animal::Spec {
-    width,
-    height,
-    max_health,
-    move_speed: idle_move_speed,
-    immune_to_fire: true,
-    living_sound: Some(assets::sounds::mob::zombiepig::zpig),
-    hurt_sound: Some(assets::sounds::mob::zombiepig::zpighurt),
-    death_sound: Some(assets::sounds::mob::zombiepig::zpigdeath),
-    ..animal::Spec::DEFAULT
-};
+pub fn spec() -> animal::Spec {
+    animal::Spec {
+        width,
+        height,
+        max_health,
+        move_speed: idle_move_speed,
+        immune_to_fire: true,
+        living_sound: Some(assets::sounds::mob::zombiepig::zpig),
+        hurt_sound: Some(assets::sounds::mob::zombiepig::zpighurt),
+        death_sound: Some(assets::sounds::mob::zombiepig::zpigdeath),
+        ..animal::Spec::default()
+    }
+}
 
 fn init(position: Vec3) -> PigZombie {
     let mut self_ = PigZombie {
-        animal: Animal::spawn(position, spec),
+        animal: animal::spawn(position, spec()),
         monster: Monster::with_attack_strength(attack_strength),
         ticks_existed: 0,
         anger_level: 0,
@@ -85,7 +87,7 @@ impl PigZombie {
     }
 
     pub fn deinit(&mut self, gpa: Gpa) {
-        self.animal.deinit(gpa);
+        self.animal.deinit();
     }
 
     pub fn tick(
@@ -108,7 +110,8 @@ impl PigZombie {
                 self.play_angry_sound(world_map, rand);
             }
         }
-        self.animal.tick(gpa, world_map, players, rand)
+        self.animal.tick(world_map, players, rand);
+        Ok(())
     }
 
     pub fn become_angry_at(&mut self, player: animal::EntityId, rand: &mut JavaRandom) {
@@ -153,7 +156,7 @@ impl PigZombie {
     }
 
     pub fn can_spawn_here(&self, world_map: &World) -> bool {
-        if !world_map.difficulty.at_least(Difficulty::easy) {
+        if !world_map.difficulty.at_least(Difficulty::Easy) {
             return false;
         }
 
@@ -192,16 +195,14 @@ impl PigZombie {
 
 fn update_action_state(
     animal: &mut Animal,
-    gpa: Gpa,
     world_map: &World,
     players: Players<'_>,
     rand: &mut JavaRandom,
-) -> AnyResult<()> {
+) {
     let self_ = unsafe { &mut *((animal as *mut Animal).cast::<PigZombie>()) };
     zombie::burn_in_daylight(animal, world_map, rand);
     self_.monster.update_action_state(
         animal,
-        gpa,
         world_map,
         players,
         rand,
@@ -222,7 +223,7 @@ pub struct Drops {
 impl Drops {
     pub fn stack(self) -> world::Stack {
         world::Stack {
-            id: world::Id::item(world::Item::pork_cooked),
+            id: world::Id::Item(world::Item::pork_cooked),
             count: 1,
             meta: 0,
         }
@@ -232,7 +233,7 @@ impl Drops {
 pub const wire_id: u8 = 57;
 
 pub static mob_type: mob::Type = mob::Type {
-    name: world::entity_nbt::pig_zombie_id,
+    name: "PigZombie",
     wire_id: Some(wire_id),
     monster: true,
     vanishes_on_peaceful: true,
@@ -280,7 +281,7 @@ fn mob_hurt(
 }
 
 fn mob_store(animal: *mut Animal, gpa: Gpa) -> AnyResult<world::nbt::Tag> {
-    world::entity_nbt::store_pig_zombie(gpa, parent_const(animal).to_record())
+    Ok(world::entity_nbt::store_pig_zombie(&parent_const(animal).to_record()))
 }
 
 fn mob_load(gpa: Gpa, entity: &world::nbt::Compound) -> AnyResult<Option<*mut Animal>> {
@@ -347,12 +348,12 @@ impl crate::shim::entities::MobView for PigZombie {
 mod tests {
     use super::*;
     use crate::shim::animal::PlayerView;
-    use crate::shim::world::{Block, BlockPos};
+    use crate::shim::world::{Block, BlockPos, IdExt};
 
     #[test]
     fn a_calm_pig_zombie_ignores_the_player_an_angered_one_hunts_them_down() {
         let gpa = Gpa::global;
-        let mut w = world::testing::flat_world(gpa, 1);
+        let mut w = world::testing::flat_world(1);
 
         let mut rand = JavaRandom::new(0);
         let mut self_ = PigZombie::spawn(Vec3::new(8.5, 1.0, 8.5));
@@ -362,7 +363,7 @@ mod tests {
             position: Vec3::new(12.5, 1.0, 8.5),
             eye_height: 1.62,
             alive: true,
-            ..PlayerView::new(Vec3::ZERO, 0.0)
+            ..PlayerView::default()
         };
         let players = Players::one(&player);
 
@@ -387,7 +388,7 @@ mod tests {
     #[test]
     fn an_angered_pig_zombie_walks_the_player_down_and_speeds_up_to_do_it() {
         let gpa = Gpa::global;
-        let mut w = world::testing::stone_floor(gpa, None);
+        let mut w = world::testing::stone_floor(None);
 
         let mut rand = JavaRandom::new(7);
         let mut self_ = PigZombie::spawn(Vec3::new(8.5, 1.0, 8.5));
@@ -398,7 +399,7 @@ mod tests {
             position: Vec3::new(20.5, 1.0, 8.5),
             eye_height: 1.62,
             alive: true,
-            ..PlayerView::new(Vec3::ZERO, 0.0)
+            ..PlayerView::default()
         };
         self_.become_angry_at(player.id, &mut rand);
 
@@ -416,7 +417,7 @@ mod tests {
     #[test]
     fn a_calm_pig_zombie_keeps_to_the_slower_of_its_two_paces() {
         let gpa = Gpa::global;
-        let mut w = world::testing::stone_floor(gpa, None);
+        let mut w = world::testing::stone_floor(None);
 
         let mut rand = JavaRandom::new(7);
         let mut self_ = PigZombie::spawn(Vec3::new(8.5, 1.0, 8.5));
@@ -427,7 +428,7 @@ mod tests {
             position: Vec3::new(12.5, 1.0, 8.5),
             eye_height: 1.62,
             alive: true,
-            ..PlayerView::new(Vec3::ZERO, 0.0)
+            ..PlayerView::default()
         };
 
         for _ in 0..200 {
@@ -442,7 +443,7 @@ mod tests {
 
     #[test]
     fn a_hit_from_a_player_angers_the_pig_zombie_at_whoever_struck_it() {
-        let mut w = World::init(Gpa::global);
+        let mut w = World::new();
         let mut rand = JavaRandom::new(0);
         let mut self_ = PigZombie::spawn(Vec3::new(8.0, 1.0, 8.0));
 
@@ -465,7 +466,7 @@ mod tests {
 
     #[test]
     fn damage_from_no_player_leaves_the_pig_zombie_calm() {
-        let mut w = World::init(Gpa::global);
+        let mut w = World::new();
         let mut rand = JavaRandom::new(0);
         let mut self_ = PigZombie::spawn(Vec3::new(8.0, 1.0, 8.0));
 
@@ -484,7 +485,7 @@ mod tests {
 
     #[test]
     fn a_dying_pig_zombie_drops_nought_to_two_cooked_porkchops() {
-        let mut w = World::init(Gpa::global);
+        let mut w = World::new();
         let mut dropped_nothing = false;
         let mut dropped_something = false;
 
@@ -531,15 +532,15 @@ mod tests {
     #[test]
     fn a_pig_zombie_spawns_wherever_it_fits_and_stays_dry_however_bright_the_nether_is() {
         let gpa = Gpa::global;
-        let mut w = world::testing::flat_world(gpa, 1);
+        let mut w = world::testing::flat_world(1);
 
         let clear = PigZombie::spawn(Vec3::new(8.5, 1.0, 8.5));
         assert!(clear.can_spawn_here(&w));
 
         {
             let chunk = w.get_chunk_mut(0, 0).unwrap();
-            for x in 0..world::Chunk::width as u32 {
-                for z in 0..world::Chunk::width as u32 {
+            for x in 0..rosebed_chunk::chunk::WIDTH as u32 {
+                for z in 0..rosebed_chunk::chunk::WIDTH as u32 {
                     chunk.set_block_light(x, 1, z, 15);
                 }
             }

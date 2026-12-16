@@ -1,20 +1,22 @@
-//! PORT-STUB: minimal local stand-in for `src/game/entity/Monster.zig`.
+//! PORT-STUB: the Monster AI the six rarer monsters drive.
 //!
-//! The attack/targeting state machine is mirrored for the parts the ported
-//! monsters call; pathing goes through the straight-line pathfinder shim and
-//! the delivered attack is wired to the player shim.
+//! `rosebed-monster` is the real `Monster.zig` port, but it is self-contained:
+//! it depends only on `rosebed-core` and types its `Monster`, `Animal`,
+//! `World`, `Entity`, `Player` and `Tick` against its own bundled shims. It
+//! cannot operate on the real `rosebed-animal::animal::Animal` /
+//! `rosebed-world::World` without forking the entity model, so the attack and
+//! targeting state machine is kept here, ported from the same Zig source, over
+//! the real entity and world types.
 
 use rosebed_core::math::util;
 use rosebed_core::math::Vec3;
 use rosebed_core::world::block_pos::BlockPos;
 
 use crate::shim::animal::{Animal, EntityId, PlayerView, Players};
-use crate::shim::gpa::Gpa;
 use crate::shim::mob;
 use crate::shim::physics;
 use crate::shim::raycast;
-use crate::shim::world::{JavaRandom, World};
-use crate::shim::AnyResult;
+use crate::shim::world::{self, JavaRandom, World};
 
 pub type AttackFn =
     fn(&mut Monster, &mut Animal, &World, PlayerView, f32, &mut JavaRandom);
@@ -30,13 +32,11 @@ pub struct Monster {
     pub attack_blocked: AttackFn,
 }
 
-pub const max_health: i32 = 20;
-pub const attack_cooldown: i32 = 20;
-pub const attack_reach: f32 = 2.0;
-pub const sight_range: f64 = 16.0;
-pub const bright_light: f32 = 0.5;
-pub const sky_spawn_roll: i32 = 32;
-pub const block_spawn_roll: i32 = 8;
+pub use rosebed_monster::monster::{
+    ATTACK_COOLDOWN as attack_cooldown, ATTACK_REACH as attack_reach,
+    BLOCK_SPAWN_ROLL as block_spawn_roll, BRIGHT_LIGHT as bright_light, MAX_HEALTH as max_health,
+    SIGHT_RANGE as sight_range, SKY_SPAWN_ROLL as sky_spawn_roll,
+};
 
 impl Default for Monster {
     fn default() -> Monster {
@@ -171,23 +171,21 @@ impl Monster {
     fn path_to_target(
         &mut self,
         animal: &mut Animal,
-        gpa: Gpa,
         world_map: &World,
         players: Players<'_>,
-    ) -> AnyResult<()> {
-        let Some(view) = self.target_view(players) else { return Ok(()) };
-        animal.path_towards(gpa, world_map, view.position, crate::shim::animal::chase_path_range)
+    ) {
+        let Some(view) = self.target_view(players) else { return };
+        animal.path_towards(world_map, view.position, crate::shim::animal::chase_path_range);
     }
 
     pub fn update_action_state(
         &mut self,
         animal: &mut Animal,
-        gpa: Gpa,
         world_map: &World,
         players: Players<'_>,
         rand: &mut JavaRandom,
         hostile: bool,
-    ) -> AnyResult<()> {
+    ) {
         if Monster::brightness_of(world_map, animal) > bright_light {
             animal.entity_age += 2;
         }
@@ -197,7 +195,7 @@ impl Monster {
         if self.target.is_none() {
             self.target = self.find_player_to_attack(animal, world_map, players, hostile);
             if self.target.is_some() {
-                self.path_to_target(animal, gpa, world_map, players)?;
+                self.path_to_target(animal, world_map, players);
             }
         } else if let Some(view) = self.target_view(players) {
             if !view.alive {
@@ -222,10 +220,10 @@ impl Monster {
                 && ((animal.path.is_none() && rand.next_int_bound(80) == 0)
                     || rand.next_int_bound(80) == 0)
             {
-                animal.find_wander_path(gpa, world_map, rand)?;
+                animal.find_wander_path(world_map, rand);
             }
         } else {
-            self.path_to_target(animal, gpa, world_map, players)?;
+            self.path_to_target(animal, world_map, players);
         }
 
         animal.pitch = 0.0;
@@ -239,12 +237,11 @@ impl Monster {
                 }),
                 None => None,
             };
-            animal.follow_path(gpa, rand, chase);
+            animal.follow_path(rand, chase);
         } else {
             animal.idle_action_state(players, rand);
-            animal.clear_path(gpa);
+            animal.clear_path();
         }
-        Ok(())
     }
 
     pub fn deliver_attack(&mut self, animal: &mut Animal, context: mob::Tick<'_>) {
@@ -277,5 +274,3 @@ impl Monster {
         );
     }
 }
-
-use crate::shim::world;

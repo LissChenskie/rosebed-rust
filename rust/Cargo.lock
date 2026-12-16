@@ -644,7 +644,9 @@ dependencies = [
  "rosebed-item",
  "rosebed-light",
  "rosebed-mobs",
+ "rosebed-monster",
  "rosebed-pathfinder",
+ "rosebed-player",
  "rosebed-world",
 ]
 
@@ -726,6 +728,7 @@ dependencies = [
  "rosebed-block",
  "rosebed-chunk",
  "rosebed-core",
+ "rosebed-entities-misc",
  "rosebed-entity",
  "rosebed-gameplay",
  "rosebed-inventory",

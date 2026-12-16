@@ -1,8 +1,15 @@
-//! PORT-STUB: local stand-ins for the rosebed modules these six monsters
-//! import but which are not ported into `rosebed-core` yet.
+//! Adapters over the real workspace ports, plus the few stand-ins that the
+//! dependency crates cannot host.
 //!
-//! Each submodule documents exactly what it covers and every reduced spot is
-//! marked `PORT-STUB:`.
+//! Fully backed by real crates:
+//! - [`world`] re-exports `rosebed-world`, `rosebed-block`, `rosebed-chunk`,
+//!   `rosebed-core` and `rosebed-entity-nbt`.
+//! - [`animal`] re-exports `rosebed-animal`.
+//! - [`physics`]/[`raycast`] re-export `rosebed-game-physics`.
+//! - [`assets`] uses `rosebed-world`'s sound adapter.
+//!
+//! Still local (each documents its `PORT-STUB:` reason): [`entities`],
+//! [`gpa`], [`mob`], [`monster`], [`player`], [`sheep`] and [`zombie`].
 
 pub mod assets;
 pub mod animal;
