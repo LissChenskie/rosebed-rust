@@ -1,101 +1,27 @@
-//! PORT-STUB: minimal extraction of `src/game/mob.zig` covering exactly what
-//! `Chicken`, `Cow`, `Pig` and `Sheep` use: the `Type` registration table, the
-//! watched-metadata helpers and the drop bundle.
+//! PORT-STUB: adapter for `src/game/mob.zig`.
 //!
-//! The registry only knows the four animal types this crate ports; every
-//! other vanilla mob resolves to an "unported" entry. `Watched`/`Metadata`
-//! mirror `src/net/packet.zig`'s shapes, with only the `byte` value variant
-//! kept because that is all the animal modules watch.
+//! Everything shareable is the real port: `Id`, the vanilla type ids,
+//! `FLAGS_KEY`/`BURNING_FLAG`, `Drops` and the `Metadata`/`Watched` payloads all
+//! come from `rosebed-mobs` (which re-exports `rosebed-net`'s metadata types).
+//!
+//! The `Type` table below stays local because the real registry's function
+//! pointers are typed over `rosebed-mobs`' own `Animal` adapter
+//! (`rosebed_mobs::shim::animal::Animal`), while these animals embed
+//! `rosebed-animal`'s `Animal`. `rosebed-animal` depends on `rosebed-mobs`, so
+//! the two `Animal` types cannot be unified without a dependency cycle.
 
+pub use rosebed_mobs::mob::{
+    BURNING_FLAG, CHICKEN, COW, CREEPER, Drops, FLAGS_KEY, GHAST, GIANT, Id, PIG, PIG_ZOMBIE, SHEEP,
+    SKELETON, SLIME, SPIDER, SQUID, WOLF, ZOMBIE,
+};
+pub use rosebed_mobs::shim::net::{Metadata, MetadataValue, Watched};
+
+use rosebed_animal::animal::{Animal, Players};
 use rosebed_core::math::Vec3;
 use rosebed_core::world::nbt::{Compound, Tag};
 
 use super::Error;
-use super::animal::{Animal, Players};
-use super::world::{self, JavaRandom, World};
-
-pub type Id = u16;
-
-// The vanilla ids from `mob.zig` (kept so `find`/`byWireId` stay meaningful).
-pub const PIG: Id = 0;
-pub const SHEEP: Id = 1;
-pub const COW: Id = 2;
-pub const CHICKEN: Id = 3;
-pub const SLIME: Id = 4;
-pub const WOLF: Id = 5;
-pub const GHAST: Id = 6;
-pub const CREEPER: Id = 7;
-pub const SKELETON: Id = 8;
-pub const SPIDER: Id = 9;
-pub const ZOMBIE: Id = 10;
-pub const PIG_ZOMBIE: Id = 11;
-pub const SQUID: Id = 12;
-pub const GIANT: Id = 13;
-
-pub const FLAGS_KEY: u8 = 0;
-pub const BURNING_FLAG: u8 = 0;
-
-/// A mob's drops: a count and the stack template to hand out.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Drops {
-    pub count: u8,
-    pub stack: world::Stack,
-}
-
-/// PORT-STUB: the `Metadata.Value` union reduced to the `byte` variant the
-/// animal modules use. Zig's keys are `u5`; they are `u8` here.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum MetadataValue {
-    Byte(i8),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct MetadataEntry {
-    pub key: u8,
-    pub value: MetadataValue,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Metadata {
-    pub entries: Vec<MetadataEntry>,
-}
-
-impl Metadata {
-    pub fn find(&self, key: u8) -> Option<MetadataValue> {
-        self.entries
-            .iter()
-            .find(|entry| entry.key == key)
-            .map(|entry| entry.value)
-    }
-
-    pub fn byte_at(&self, key: u8) -> Option<i8> {
-        match self.find(key)? {
-            MetadataValue::Byte(raw) => Some(raw),
-        }
-    }
-}
-
-/// Fixed-capacity metadata builder. The original's `view` borrows; the Rust
-/// shim clones into an owned `Metadata`.
-#[derive(Clone, Debug, Default)]
-pub struct Watched {
-    entries: Vec<MetadataEntry>,
-}
-
-impl Watched {
-    pub const MAX_WATCHED: usize = 32;
-
-    pub fn add(&mut self, key: u8, value: MetadataValue) {
-        assert!(self.entries.len() < Self::MAX_WATCHED);
-        self.entries.push(MetadataEntry { key, value });
-    }
-
-    pub fn view(&self) -> Metadata {
-        Metadata {
-            entries: self.entries.clone(),
-        }
-    }
-}
+use super::world::{JavaRandom, World};
 
 pub type SpawnFn = fn(Vec3, &mut JavaRandom) -> Result<*mut Animal, Error>;
 pub type TickFn = fn(&mut Animal, &World, Players, &mut JavaRandom) -> Result<(), Error>;
@@ -147,10 +73,10 @@ pub fn adopt(type_id: Id, animal: &mut Animal, metadata: Metadata) {
     (get(type_id).adopt)(animal, metadata);
 }
 
-/// PORT-STUB: the full registry is in `mob.zig`; only the animal types this
-/// crate ports are registered, and the rest resolve to a no-op entry. The
-/// original returns `*const Type`; the shim's `Type` is `Copy`, so it is
-/// returned by value.
+/// PORT-STUB: the full registry lives in `rosebed-mobs`; this table only
+/// dispatches the four animal types this crate ports, and the rest resolve to
+/// a no-op entry. The real `get` returns a `Type` over a different `Animal`
+/// (see the module note).
 pub fn get(id: Id) -> Type {
     match id {
         PIG => crate::pig::MOB_TYPE,

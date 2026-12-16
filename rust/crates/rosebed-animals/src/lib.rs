@@ -1,10 +1,12 @@
 //! Rust port of rosebed's passive animal mobs.
 //!
 //! This crate ports `src/game/entity/{Chicken,Cow,Pig,Sheep}.zig` one Rust
-//! module at a time. The animal logic is ported faithfully; everything those
-//! modules reach into that has not been ported yet (`Animal`, `Mob`, the
-//! `world` types and the generated `assets` module) lives in [`shims`], where
-//! each stand-in is marked `PORT-STUB:` and documented.
+//! module at a time. The animal logic is built on the real workspace ports:
+//! `rosebed-animal` for `Animal`, `rosebed-world`/`rosebed-chunk`/
+//! `rosebed-block`/`rosebed-item`/`rosebed-entity-nbt` for the world types and
+//! `rosebed-mobs` for the mob registry ids and metadata payloads. The few
+//! remaining adapters in [`shims`] are marked `PORT-STUB:` with the exact
+//! reason they are kept.
 
 pub mod chicken;
 pub mod cow;

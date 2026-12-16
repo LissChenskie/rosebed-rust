@@ -249,7 +249,13 @@ dependencies = [
 name = "rosebed-animals"
 version = "0.1.0"
 dependencies = [
+ "rosebed-animal",
+ "rosebed-block",
+ "rosebed-chunk",
  "rosebed-core",
+ "rosebed-entity-nbt",
+ "rosebed-item",
+ "rosebed-mobs",
  "rosebed-world",
 ]
 
@@ -556,7 +562,17 @@ dependencies = [
 name = "rosebed-level"
 version = "0.1.0"
 dependencies = [
+ "rosebed-animal",
+ "rosebed-block",
+ "rosebed-chunk",
  "rosebed-core",
+ "rosebed-entity",
+ "rosebed-game-physics",
+ "rosebed-inventory",
+ "rosebed-mobs",
+ "rosebed-player",
+ "rosebed-terrain",
+ "rosebed-world",
 ]
 
 [[package]]
@@ -830,7 +846,10 @@ dependencies = [
 name = "rosebed-server"
 version = "0.1.0"
 dependencies = [
+ "rosebed-block",
+ "rosebed-chunk",
  "rosebed-core",
+ "rosebed-item",
  "rosebed-map",
  "rosebed-net",
  "rosebed-tiles",

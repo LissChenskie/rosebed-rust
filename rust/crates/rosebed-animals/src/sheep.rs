@@ -1,9 +1,9 @@
 //! Port of `src/game/entity/Sheep.zig`.
 
+use rosebed_animal::animal::{self, Animal, Players, Spec};
 use rosebed_core::math::Vec3;
 
 use crate::shims::Error;
-use crate::shims::animal::{Animal, Players, Spec};
 use crate::shims::assets;
 use crate::shims::mob::{self, Metadata, MetadataValue, Watched};
 use crate::shims::world::{self, JavaRandom, World};
@@ -16,11 +16,19 @@ pub const SPEC: Spec = Spec {
     width: WIDTH,
     height: HEIGHT,
     max_health: MAX_HEALTH,
+    step_height: animal::DEFAULT_STEP_HEIGHT,
+    movement: animal::Movement::Walking,
+    immune_to_fire: false,
+    breathes_underwater: false,
+    takes_fall_damage: true,
+    move_speed: animal::DEFAULT_MOVE_SPEED,
+    eye_fraction: animal::EYE_HEIGHT_FRACTION,
     living_sound: Some(assets::sounds::mob::SHEEP),
+    living_sound_of: None,
     hurt_sound: Some(assets::sounds::mob::SHEEP),
     death_sound: Some(assets::sounds::mob::SHEEP),
-    talk_interval: crate::shims::animal::PASSIVE_TALK_INTERVAL,
-    ..Spec::new(WIDTH, HEIGHT)
+    sound_volume: animal::DEFAULT_SOUND_VOLUME,
+    talk_interval: animal::PASSIVE_TALK_INTERVAL,
 };
 
 // The original stores the fleece colour in a `u4`; the shim keeps it in a
@@ -47,7 +55,7 @@ pub struct Sheep {
 impl Sheep {
     pub fn init(position: Vec3) -> Sheep {
         let mut sheep = Sheep {
-            animal: Animal::spawn(position, SPEC),
+            animal: animal::spawn(position, SPEC),
             fleece_color: WHITE,
             sheared: false,
             pending_wool: 0,
@@ -72,7 +80,8 @@ impl Sheep {
         players: Players,
         rand: &mut JavaRandom,
     ) -> Result<(), Error> {
-        self.animal.tick(world_map, players, rand)
+        self.animal.tick(world_map, players, rand);
+        Ok(())
     }
 
     /// The colour distribution of `EntitySheep`: mostly white, a rare pink.
@@ -170,7 +179,7 @@ pub const WATCHED_FLEECE: u8 = 16;
 pub const SHEARED_BIT: i8 = 16;
 
 pub const MOB_TYPE: mob::Type = mob::Type {
-    name: world::entity_nbt::SHEEP_ID,
+    name: "Sheep",
     wire_id: Some(WIRE_ID),
     spawn: mob_spawn,
     tick: mob_tick,
@@ -242,7 +251,7 @@ fn mob_store(animal: &mut Animal) -> Result<world::nbt::Tag, Error> {
     let self_ptr = animal as *mut Animal as *mut Sheep;
     // SAFETY: `animal` is the first field of a live `Sheep`.
     let record = unsafe { (*self_ptr).to_record() };
-    Ok(world::entity_nbt::store_sheep(record))
+    Ok(world::entity_nbt::store_sheep(&record))
 }
 
 fn mob_load(entity: world::nbt::Compound) -> Result<Option<*mut Animal>, Error> {
@@ -266,7 +275,7 @@ fn mob_destroy(animal: *mut Animal) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shims::animal::Attacker;
+    use rosebed_animal::animal::Attacker;
 
     #[test]
     fn hitting_a_sheep_neither_shears_it_nor_knocks_any_wool_loose() {
@@ -350,8 +359,7 @@ mod tests {
         for _ in 0..200 {
             sheep
                 .animal
-                .tick(&w, Players::default(), &mut rand)
-                .unwrap();
+                .tick(&w, Players::default(), &mut rand);
             if !sheep.animal.is_alive() {
                 break;
             }

@@ -1,9 +1,9 @@
 //! Port of `src/game/entity/Pig.zig`.
 
+use rosebed_animal::animal::{self, Animal, Players, Spec};
 use rosebed_core::math::Vec3;
 
 use crate::shims::Error;
-use crate::shims::animal::{Animal, Players, Spec};
 use crate::shims::assets;
 use crate::shims::mob::{self, Metadata, MetadataValue, Watched};
 use crate::shims::world::{self, JavaRandom, World};
@@ -16,11 +16,19 @@ pub const SPEC: Spec = Spec {
     width: WIDTH,
     height: HEIGHT,
     max_health: MAX_HEALTH,
+    step_height: animal::DEFAULT_STEP_HEIGHT,
+    movement: animal::Movement::Walking,
+    immune_to_fire: false,
+    breathes_underwater: false,
+    takes_fall_damage: true,
+    move_speed: animal::DEFAULT_MOVE_SPEED,
+    eye_fraction: animal::EYE_HEIGHT_FRACTION,
     living_sound: Some(assets::sounds::mob::PIG),
+    living_sound_of: None,
     hurt_sound: Some(assets::sounds::mob::PIG),
     death_sound: Some(assets::sounds::mob::PIG_DEATH),
-    talk_interval: crate::shims::animal::PASSIVE_TALK_INTERVAL,
-    ..Spec::new(WIDTH, HEIGHT)
+    sound_volume: animal::DEFAULT_SOUND_VOLUME,
+    talk_interval: animal::PASSIVE_TALK_INTERVAL,
 };
 
 /// `Pig` embeds its `Animal` as the first field, like every animal.
@@ -35,7 +43,7 @@ pub struct Pig {
 impl Pig {
     pub fn spawn(position: Vec3) -> Pig {
         let mut pig = Pig {
-            animal: Animal::spawn(position, SPEC),
+            animal: animal::spawn(position, SPEC),
             saddled: false,
             pending_drops: 0,
             drops_cooked: false,
@@ -54,7 +62,8 @@ impl Pig {
         players: Players,
         rand: &mut JavaRandom,
     ) -> Result<(), Error> {
-        self.animal.tick(world_map, players, rand)
+        self.animal.tick(world_map, players, rand);
+        Ok(())
     }
 
     fn drop_few_items(animal: &mut Animal, rand: &mut JavaRandom) {
@@ -121,7 +130,7 @@ pub const WIRE_ID: u8 = 90;
 pub const WATCHED_SADDLE: u8 = 16;
 
 pub const MOB_TYPE: mob::Type = mob::Type {
-    name: world::entity_nbt::PIG_ID,
+    name: "Pig",
     wire_id: Some(WIRE_ID),
     spawn: mob_spawn,
     tick: mob_tick,
@@ -187,7 +196,7 @@ fn mob_store(animal: &mut Animal) -> Result<world::nbt::Tag, Error> {
     let self_ptr = animal as *mut Animal as *mut Pig;
     // SAFETY: `animal` is the first field of a live `Pig`.
     let record = unsafe { (*self_ptr).to_record() };
-    Ok(world::entity_nbt::store_pig(record))
+    Ok(world::entity_nbt::store_pig(&record))
 }
 
 fn mob_load(entity: world::nbt::Compound) -> Result<Option<*mut Animal>, Error> {
@@ -262,7 +271,7 @@ mod tests {
         let mut pig = Pig::spawn(Vec3::new(8.5, 90.0, 8.5));
 
         for _ in 0..200 {
-            pig.animal.tick(&w, Players::default(), &mut rand).unwrap();
+            pig.animal.tick(&w, Players::default(), &mut rand);
             if !pig.animal.is_alive() {
                 break;
             }

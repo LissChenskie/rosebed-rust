@@ -1,9 +1,9 @@
 //! Port of `src/game/entity/Chicken.zig`.
 
+use rosebed_animal::animal::{self, Animal, Players, Spec};
 use rosebed_core::math::{Vec3, util};
 
 use crate::shims::Error;
-use crate::shims::animal::{Animal, Players, Spec};
 use crate::shims::assets;
 use crate::shims::mob;
 use crate::shims::world::{self, JavaRandom, World};
@@ -16,12 +16,19 @@ pub const SPEC: Spec = Spec {
     width: WIDTH,
     height: HEIGHT,
     max_health: MAX_HEALTH,
+    step_height: animal::DEFAULT_STEP_HEIGHT,
+    movement: animal::Movement::Walking,
+    immune_to_fire: false,
+    breathes_underwater: false,
     takes_fall_damage: false,
+    move_speed: animal::DEFAULT_MOVE_SPEED,
+    eye_fraction: animal::EYE_HEIGHT_FRACTION,
     living_sound: Some(assets::sounds::mob::CHICKEN),
+    living_sound_of: None,
     hurt_sound: Some(assets::sounds::mob::CHICKEN_HURT),
     death_sound: Some(assets::sounds::mob::CHICKEN_HURT),
-    talk_interval: crate::shims::animal::PASSIVE_TALK_INTERVAL,
-    ..Spec::new(WIDTH, HEIGHT)
+    sound_volume: animal::DEFAULT_SOUND_VOLUME,
+    talk_interval: animal::PASSIVE_TALK_INTERVAL,
 };
 
 pub const EGG_INTERVAL: i32 = 6000;
@@ -51,7 +58,7 @@ pub struct Chicken {
 impl Chicken {
     fn init(position: Vec3) -> Chicken {
         let mut chicken = Chicken {
-            animal: Animal::spawn(position, SPEC),
+            animal: animal::spawn(position, SPEC),
             wing_rotation: 0.0,
             prev_wing_rotation: 0.0,
             wing_reach: 0.0,
@@ -95,7 +102,7 @@ impl Chicken {
         players: Players,
         rand: &mut JavaRandom,
     ) -> Result<(), Error> {
-        self.animal.tick(world_map, players, rand)?;
+        self.animal.tick(world_map, players, rand);
 
         let on_ground = self.animal.base.on_ground;
 
@@ -193,7 +200,7 @@ impl Drops {
 pub const WIRE_ID: u8 = 93;
 
 pub const MOB_TYPE: mob::Type = mob::Type {
-    name: world::entity_nbt::CHICKEN_ID,
+    name: "Chicken",
     wire_id: Some(WIRE_ID),
     spawn: mob_spawn,
     tick: mob_tick,
@@ -237,7 +244,7 @@ fn mob_store(animal: &mut Animal) -> Result<world::nbt::Tag, Error> {
     let self_ptr = animal as *mut Animal as *mut Chicken;
     // SAFETY: `animal` is the first field of a live `Chicken`.
     let record = unsafe { (*self_ptr).to_record() };
-    Ok(world::entity_nbt::store_chicken(record))
+    Ok(world::entity_nbt::store_chicken(&record))
 }
 
 fn mob_load(entity: world::nbt::Compound) -> Result<Option<*mut Animal>, Error> {
@@ -262,7 +269,7 @@ fn mob_destroy(animal: *mut Animal) {
 mod tests {
     use super::*;
     use crate::shims::world::testing;
-    use crate::shims::world::{Block, Chunk};
+    use crate::shims::world::Block;
 
     #[test]
     fn a_dying_chicken_drops_nought_to_two_feathers() {
@@ -297,8 +304,8 @@ mod tests {
         for chunk_x in -radius..=radius {
             for chunk_z in -radius..=radius {
                 let chunk = w.create_chunk(chunk_x, chunk_z);
-                for x in 0..Chunk::WIDTH {
-                    for z in 0..Chunk::WIDTH {
+                for x in 0..rosebed_chunk::chunk::WIDTH {
+                    for z in 0..rosebed_chunk::chunk::WIDTH {
                         chunk.set_block(x as u32, 0, z as u32, Block::grass);
                         chunk.set_sky_light(x as u32, 1, z as u32, 15);
                     }
