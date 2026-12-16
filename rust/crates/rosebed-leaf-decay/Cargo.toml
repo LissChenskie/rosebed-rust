@@ -1,0 +1,10 @@
+﻿[package]
+name = "rosebed-leaf-decay"
+description = "Rust port of rosebed's leaf decay (src/world/leaf_decay.zig)."
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+
+[dependencies]
+rosebed-core = { path = "../rosebed-core" }
+

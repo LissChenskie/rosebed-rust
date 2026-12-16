@@ -338,6 +338,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rosebed-leaf-decay"
+version = "0.1.0"
+dependencies = [
+ "rosebed-core",
+]
+
+[[package]]
 name = "rosebed-level"
 version = "0.1.0"
 dependencies = [
