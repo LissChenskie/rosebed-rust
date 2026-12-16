@@ -1,10 +1,9 @@
 //! Port of `src/game/raycast.zig`.
 
+use rosebed_block::block::{Block, Bounds, Side};
 use rosebed_core::math::{Vec3, util};
 use rosebed_core::world::block_pos::BlockPos;
-
-use crate::shim::block::{Block, Bounds, Metadata, Side};
-use crate::shim::world::World;
+use rosebed_world::world::World;
 
 pub struct Hit {
     pub pos: BlockPos,
@@ -84,8 +83,8 @@ pub fn cast(world_map: &World, origin: Vec3, direction: [f32; 3], max_distance: 
     cast_with(world_map, origin, direction, max_distance, false)
 }
 
-fn stops_ray(id: Block, metadata: Metadata, hit_liquids: bool) -> bool {
-    if id == Block::Air || id == Block::Fire {
+fn stops_ray(id: Block, metadata: u8, hit_liquids: bool) -> bool {
+    if id == Block::air || id == Block::fire {
         return false;
     }
     if id.is_liquid() {
@@ -100,7 +99,7 @@ enum StopRule {
     Collision,
 }
 
-fn stops(rule: StopRule, id: Block, metadata: Metadata) -> bool {
+fn stops(rule: StopRule, id: Block, metadata: u8) -> bool {
     match rule {
         StopRule::Targeting(hit_liquids) => stops_ray(id, metadata, hit_liquids),
         StopRule::Collision => id.has_collision(),
@@ -215,9 +214,9 @@ mod tests {
     fn test_world_with_floor() -> World {
         let mut w = World::new();
         let chunk = w.create_chunk(0, 0);
-        for x in 0..crate::shim::world::Chunk::WIDTH {
-            for z in 0..crate::shim::world::Chunk::WIDTH {
-                chunk.set_block(x, 5, z, Block::Stone);
+        for x in 0..rosebed_chunk::chunk::WIDTH as u32 {
+            for z in 0..rosebed_chunk::chunk::WIDTH as u32 {
+                chunk.set_block(x, 5, z, Block::stone);
             }
         }
         w
@@ -227,8 +226,8 @@ mod tests {
     fn aiming_past_a_wall_torch_targets_the_wall_behind_it() {
         let mut w = World::new();
         let chunk = w.create_chunk(0, 0);
-        chunk.set_block(10, 5, 8, Block::Stone);
-        chunk.set_block(9, 5, 8, Block::Torch);
+        chunk.set_block(10, 5, 8, Block::stone);
+        chunk.set_block(9, 5, 8, Block::torch);
         chunk.set_block_metadata(9, 5, 8, 2);
 
         let on_torch = cast(&w, Vec3::new(5.0, 5.5, 8.5), [1.0, 0.0, 0.0], 20.0).unwrap();
@@ -247,8 +246,8 @@ mod tests {
     fn a_standing_torch_is_only_targetable_down_its_own_narrow_column() {
         let mut w = World::new();
         let chunk = w.create_chunk(0, 0);
-        chunk.set_block(8, 5, 8, Block::Stone);
-        chunk.set_block(8, 6, 8, Block::Torch);
+        chunk.set_block(8, 5, 8, Block::stone);
+        chunk.set_block(8, 6, 8, Block::torch);
         chunk.set_block_metadata(8, 6, 8, 5);
 
         let centred = cast(&w, Vec3::new(8.5, 12.0, 8.5), [0.0, -1.0, 0.0], 20.0).unwrap();
@@ -264,8 +263,8 @@ mod tests {
     fn fire_cannot_be_targeted_so_the_ray_carries_on_to_the_block_behind_it() {
         let mut w = World::new();
         let chunk = w.create_chunk(0, 0);
-        chunk.set_block(8, 5, 8, Block::Stone);
-        chunk.set_block(8, 6, 8, Block::Fire);
+        chunk.set_block(8, 5, 8, Block::stone);
+        chunk.set_block(8, 6, 8, Block::fire);
 
         let hit = cast(&w, Vec3::new(8.5, 12.0, 8.5), [0.0, -1.0, 0.0], 20.0).unwrap();
         assert_eq!(5, hit.pos.y);
@@ -276,8 +275,8 @@ mod tests {
     fn a_snow_layer_is_only_hit_within_its_eighth_of_a_block() {
         let mut w = World::new();
         let chunk = w.create_chunk(0, 0);
-        chunk.set_block(10, 5, 8, Block::Stone);
-        chunk.set_block(9, 5, 8, Block::SnowLayer);
+        chunk.set_block(10, 5, 8, Block::stone);
+        chunk.set_block(9, 5, 8, Block::snow_layer);
 
         let low = cast(&w, Vec3::new(5.0, 5.05, 8.5), [1.0, 0.0, 0.0], 20.0).unwrap();
         assert_eq!(9, low.pos.x);
@@ -290,7 +289,7 @@ mod tests {
     fn standing_inside_a_plant_still_targets_it_by_the_face_the_ray_leaves_through() {
         let mut w = World::new();
         let chunk = w.create_chunk(0, 0);
-        chunk.set_block(8, 5, 8, Block::TallGrass);
+        chunk.set_block(8, 5, 8, Block::tall_grass);
 
         let hit = cast(&w, Vec3::new(8.5, 5.4, 8.5), [0.0, -1.0, 0.0], 20.0).unwrap();
         assert_eq!(8, hit.pos.x);

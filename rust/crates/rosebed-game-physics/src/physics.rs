@@ -1,11 +1,11 @@
 //! Port of `src/game/physics.zig`.
 
+use rosebed_block::block::{self, Block, Bounds, Material, Shape};
+use rosebed_chunk::chunk;
 use rosebed_core::math::{Aabb, Vec3, util};
 use rosebed_core::world::block_pos::BlockPos;
-
-use crate::shim::block::{self, Block, Bounds, Material, Shape};
-use crate::shim::fluid;
-use crate::shim::world::{Chunk, World};
+use rosebed_fluid::fluid;
+use rosebed_world::world::World;
 
 const MAX_COLLIDING_BOXES: usize = 64;
 
@@ -27,22 +27,22 @@ fn offset_box(bounds: Bounds, pos: BlockPos) -> Aabb {
 }
 
 fn block_boxes(world_map: &World, id: Block, pos: BlockPos, out: &mut [Aabb; 2]) -> usize {
-    if id == Block::Cactus {
-        out[0] = offset_box(block::CACTUS_COLLISION_BOUNDS, pos);
+    if id == Block::cactus {
+        out[0] = offset_box(block::cactus_collision_bounds, pos);
         return 1;
     }
 
-    if id == Block::SoulSand {
-        out[0] = offset_box(block::SOUL_SAND_COLLISION_BOUNDS, pos);
+    if id == Block::soul_sand {
+        out[0] = offset_box(block::soul_sand_collision_bounds, pos);
         return 1;
     }
 
-    if id == Block::Fence {
-        out[0] = offset_box(block::FENCE_COLLISION_BOUNDS, pos);
+    if id == Block::fence {
+        out[0] = offset_box(block::fence_collision_bounds, pos);
         return 1;
     }
 
-    if id == Block::Farmland {
+    if id == Block::farmland {
         out[0] = offset_box(
             Bounds {
                 min: [0.0, 0.0, 0.0],
@@ -60,7 +60,7 @@ fn block_boxes(world_map: &World, id: Block, pos: BlockPos, out: &mut [Aabb; 2])
         Shape::Ladder => block::ladder_bounds(world_map.get_block_metadata(pos)),
         Shape::Bed => Bounds {
             min: [0.0, 0.0, 0.0],
-            max: [1.0, block::BED_HEIGHT, 1.0],
+            max: [1.0, block::bed_height, 1.0],
         },
         Shape::Stairs => {
             let boxes = block::stairs_boxes(world_map.get_block_metadata(pos));
@@ -75,14 +75,14 @@ fn block_boxes(world_map: &World, id: Block, pos: BlockPos, out: &mut [Aabb; 2])
                 Some(state) => *state,
                 None => return 0,
             };
-            if state.stored == Block::Air || state.stored == Block::PistonMoving {
+            if state.stored == Block::air || state.stored == Block::piston_moving {
                 return 0;
             }
             if !state.stored.has_collision() {
                 return 0;
             }
 
-            let shift = state.displacement(0.0);
+            let shift = piston_displacement(state, 0.0);
             let bounds = state.stored.selection_bounds(state.stored_metadata);
             out[0] = offset_box(
                 Bounds {
@@ -120,11 +120,46 @@ fn block_boxes(world_map: &World, id: Block, pos: BlockPos, out: &mut [Aabb; 2])
     1
 }
 
+// PORT-STUB: `rosebed-fluid` implements its `BlockView` for its own
+// `world_shim::World` wrapper and for `rosebed_chunk::Chunk`, but not for
+// `rosebed_world::World`; the orphan rule forbids implementing the foreign
+// trait for the foreign type here. This newtype forwards the two accessors.
+struct FluidBlockView<'a>(&'a World);
+
+impl fluid::BlockView for FluidBlockView<'_> {
+    fn get_block(&self, pos: BlockPos) -> Block {
+        self.0.get_block(pos)
+    }
+
+    fn get_block_metadata(&self, pos: BlockPos) -> u8 {
+        self.0.get_block_metadata(pos)
+    }
+}
+
+// PORT-STUB: `rosebed-world`'s piston tile shim `Moving` is the type
+// `World.pistons` actually stores, and it has no `displacement`. The real port
+// in `rosebed-piston-rail` cannot stand in for it here: its `Moving.stored` is
+// `rosebed_piston_rail::block_shim::Block`, a lossy 18-id enum, so it cannot
+// represent a moving piston carrying any other block. This reproduces the
+// four-line `displacement` from `offset` and `facing`.
+fn piston_displacement(
+    state: rosebed_world::tile_shims::piston::Moving,
+    partial_ticks: f32,
+) -> [f32; 3] {
+    let along = state.offset(partial_ticks);
+    let delta = state.facing.step();
+    [
+        along * delta[0] as f32,
+        along * delta[1] as f32,
+        along * delta[2] as f32,
+    ]
+}
+
 fn colliding_boxes(world_map: &World, query: Aabb, out: &mut [Aabb; MAX_COLLIDING_BOXES]) -> usize {
     let min_x = util::floor_double(query.min_x);
     let max_x = util::floor_double(query.max_x);
-    let min_y = (util::floor_double(query.min_y) - 1).clamp(0, Chunk::HEIGHT as i32 - 1);
-    let max_y = util::floor_double(query.max_y).clamp(0, Chunk::HEIGHT as i32 - 1);
+    let min_y = (util::floor_double(query.min_y) - 1).clamp(0, chunk::HEIGHT as i32 - 1);
+    let max_y = util::floor_double(query.max_y).clamp(0, chunk::HEIGHT as i32 - 1);
     let min_z = util::floor_double(query.min_z);
     let max_z = util::floor_double(query.max_z);
 
@@ -328,8 +363,8 @@ pub fn ground_friction(world_map: &World, bx: Aabb, x: f64, z: f64, air_friction
         util::floor_double(bx.min_y) - 1,
         util::floor_double(z),
     ));
-    let slipperiness = if below == Block::Air {
-        block::DEFAULT_SLIPPERINESS
+    let slipperiness = if below == Block::air {
+        block::default_slipperiness
     } else {
         below.slipperiness()
     };
@@ -376,7 +411,10 @@ pub fn handle_water_movement(world_map: &World, bx: Aabb) -> Option<Vec3> {
                     continue;
                 }
                 touching = true;
-                flow = flow.add(fluid::flow_vector(world_map, BlockPos::new(x, y, z)));
+                flow = flow.add(fluid::flow_vector(
+                    &FluidBlockView(world_map),
+                    BlockPos::new(x, y, z),
+                ));
                 z += 1;
             }
             y += 1;
@@ -484,7 +522,7 @@ pub fn is_bounding_box_burning(world_map: &World, bx: Aabb) -> bool {
 
     while let Some(cell) = cells.next() {
         match world_map.get_block(BlockPos::new(cell[0], cell[1], cell[2])) {
-            Block::Fire | Block::FlowingLava | Block::StationaryLava => return true,
+            Block::fire | Block::flowing_lava | Block::stationary_lava => return true,
             _ => {}
         }
     }
@@ -670,12 +708,12 @@ mod tests {
 
     fn test_world_with_floor(floor_top_y: u32) -> World {
         let mut w = World::new();
-        let chunk = w.create_chunk(0, 0);
-        for x in 0..Chunk::WIDTH {
-            for z in 0..Chunk::WIDTH {
+        let column = w.create_chunk(0, 0);
+        for x in 0..chunk::WIDTH as u32 {
+            for z in 0..chunk::WIDTH as u32 {
                 let mut y: u32 = 0;
                 while y < floor_top_y {
-                    chunk.set_block(x, y, z, Block::Stone);
+                    column.set_block(x, y, z, Block::stone);
                     y += 1;
                 }
             }
@@ -686,7 +724,7 @@ mod tests {
     #[test]
     fn a_single_slab_is_half_a_block_tall_to_walk_onto_a_double_slab_a_whole_one() {
         let mut w = test_world_with_floor(1);
-        w.set_block(BlockPos::new(2, 1, 0), Block::Slab);
+        w.set_block(BlockPos::new(2, 1, 0), Block::slab);
 
         let aabb = Aabb::new(1.2, 1.5, -0.3, 1.8, 2.4, 0.3);
         let onto_slab =
@@ -694,7 +732,7 @@ mod tests {
         approx(0.4, onto_slab.dx);
         approx(1.5, onto_slab.aabb.min_y);
 
-        w.set_block(BlockPos::new(2, 1, 0), Block::SlabDouble);
+        w.set_block(BlockPos::new(2, 1, 0), Block::slab_double);
         let onto_double =
             move_entity_stepping(&w, aabb, 0.4, -0.08, 0.0, 0.5, true, false, 0.0, &[]);
         approx(0.4, onto_double.dx);
@@ -704,7 +742,7 @@ mod tests {
     #[test]
     fn a_stairs_tread_is_walked_onto_while_its_tall_half_blocks_the_way() {
         let mut w = test_world_with_floor(1);
-        w.set_block(BlockPos::new(2, 1, 0), Block::StairsCobblestone);
+        w.set_block(BlockPos::new(2, 1, 0), Block::stairs_cobblestone);
         w.set_block_metadata(BlockPos::new(2, 1, 0), 0);
 
         let aabb = Aabb::new(1.2, 1.5, -0.3, 1.8, 2.4, 0.3);
@@ -721,7 +759,7 @@ mod tests {
     #[test]
     fn a_rise_of_half_a_block_is_stepped_over_when_the_entity_has_step_height() {
         let mut w = test_world_with_floor(1);
-        w.set_block(BlockPos::new(2, 1, 0), Block::Stone);
+        w.set_block(BlockPos::new(2, 1, 0), Block::stone);
 
         let aabb = Aabb::new(1.2, 1.5, -0.3, 1.8, 2.4, 0.3);
         let stepped =
@@ -734,7 +772,7 @@ mod tests {
     #[test]
     fn the_same_rise_stops_an_entity_that_cannot_step() {
         let mut w = test_world_with_floor(1);
-        w.set_block(BlockPos::new(2, 1, 0), Block::Stone);
+        w.set_block(BlockPos::new(2, 1, 0), Block::stone);
 
         let aabb = Aabb::new(1.2, 1.5, -0.3, 1.8, 2.4, 0.3);
         let blocked =
@@ -747,7 +785,7 @@ mod tests {
     #[test]
     fn a_step_that_lands_mid_block_locks_out_stepping_until_the_offset_decays() {
         let mut w = test_world_with_floor(1);
-        w.set_block(BlockPos::new(2, 1, 0), Block::Stone);
+        w.set_block(BlockPos::new(2, 1, 0), Block::stone);
 
         let aabb = Aabb::new(1.2, 1.5, -0.3, 1.8, 2.4, 0.3);
         let stepped =
@@ -762,7 +800,7 @@ mod tests {
     #[test]
     fn a_cactus_is_a_sixteenth_narrower_and_shorter_than_the_cell_it_sits_in() {
         let mut w = test_world_with_floor(1);
-        w.set_block(BlockPos::new(9, 1, 8), Block::Cactus);
+        w.set_block(BlockPos::new(9, 1, 8), Block::cactus);
 
         let walking = Aabb::new(7.7, 1.0, 7.7, 8.3, 2.8, 8.3);
         let into = move_entity(&w, walking, 1.0, 0.0, 0.0);
@@ -776,8 +814,8 @@ mod tests {
     #[test]
     fn a_ladder_is_a_two_sixteenth_panel_that_only_blocks_the_wall_it_hangs_on() {
         let mut w = test_world_with_floor(1);
-        w.set_block(BlockPos::new(9, 1, 8), Block::Stone);
-        w.set_block(BlockPos::new(8, 1, 8), Block::Ladder);
+        w.set_block(BlockPos::new(9, 1, 8), Block::stone);
+        w.set_block(BlockPos::new(8, 1, 8), Block::ladder);
         w.set_block_metadata(BlockPos::new(8, 1, 8), 4);
 
         let walking = Aabb::new(7.2, 1.0, 7.7, 7.8, 2.8, 8.3);
@@ -788,30 +826,30 @@ mod tests {
     #[test]
     fn a_box_counts_as_touching_the_cell_it_barely_overlaps_but_not_the_one_it_only_abuts() {
         let mut w = test_world_with_floor(1);
-        w.set_block(BlockPos::new(9, 1, 8), Block::Cactus);
+        w.set_block(BlockPos::new(9, 1, 8), Block::cactus);
 
         let brushing = Aabb::new(8.2, 1.0, 7.7, 9.05, 2.8, 8.3);
-        assert!(touches_block(&w, brushing, Block::Cactus));
+        assert!(touches_block(&w, brushing, Block::cactus));
 
         let flush = Aabb::new(8.2, 1.0, 7.7, 9.0, 2.8, 8.3);
-        assert!(!touches_block(&w, flush, Block::Cactus));
+        assert!(!touches_block(&w, flush, Block::cactus));
 
         let standing_on_top = Aabb::new(8.7, 1.9375, 7.7, 9.3, 3.7375, 8.3);
-        assert!(touches_block(&w, standing_on_top, Block::Cactus));
+        assert!(touches_block(&w, standing_on_top, Block::cactus));
 
-        assert!(!touches_block(&w, brushing, Block::Sand));
+        assert!(!touches_block(&w, brushing, Block::sand));
     }
 
-    fn trapdoor_world(metadata: block::Metadata) -> World {
+    fn trapdoor_world(metadata: u8) -> World {
         let mut w = test_world_with_floor(1);
-        w.set_block(BlockPos::new(8, 1, 9), Block::Stone);
-        w.set_block_and_metadata_with_notify(BlockPos::new(8, 1, 8), Block::Trapdoor, metadata);
+        w.set_block(BlockPos::new(8, 1, 9), Block::stone);
+        w.set_block_and_metadata_with_notify(BlockPos::new(8, 1, 8), Block::trapdoor, metadata);
         w
     }
 
     #[test]
     fn an_open_trapdoor_drops_an_entity_through_and_bars_the_way_instead() {
-        let w = trapdoor_world(block::TRAPDOOR_OPEN_BIT);
+        let w = trapdoor_world(block::trapdoor_open_bit);
 
         let above = Aabb::new(8.2, 2.0, 7.9, 8.8, 3.8, 8.5);
         let fell = move_entity(&w, above, 0.0, -1.0, 0.0);
@@ -819,7 +857,7 @@ mod tests {
 
         let beside = Aabb::new(8.2, 1.0, 6.7, 8.8, 2.8, 7.3);
         let blocked = move_entity(&w, beside, 0.0, 0.0, 2.0);
-        let bounds = block::trapdoor_bounds(block::TRAPDOOR_OPEN_BIT);
+        let bounds = block::trapdoor_bounds(block::trapdoor_open_bit);
         approx(8.0 + bounds.min[2] as f64, blocked.aabb.max_z);
     }
 
@@ -831,10 +869,10 @@ mod tests {
 
         assert!(!step_is_jumpable(&w, bx, east));
 
-        w.set_block(BlockPos::new(2, 0, 0), Block::Stone);
+        w.set_block(BlockPos::new(2, 0, 0), Block::stone);
         assert!(step_is_jumpable(&w, bx, east));
 
-        w.set_block(BlockPos::new(2, 1, 0), Block::Stone);
+        w.set_block(BlockPos::new(2, 1, 0), Block::stone);
         assert!(!step_is_jumpable(&w, bx, east));
     }
 }
