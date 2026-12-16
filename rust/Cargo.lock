@@ -291,6 +291,9 @@ name = "rosebed-chat-hud"
 version = "0.1.0"
 dependencies = [
  "rosebed-core",
+ "rosebed-gl",
+ "rosebed-render-core",
+ "rosebed-render-gl",
 ]
 
 [[package]]
@@ -646,6 +649,7 @@ name = "rosebed-render-gl"
 version = "0.1.0"
 dependencies = [
  "rosebed-core",
+ "rosebed-gl",
 ]
 
 [[package]]

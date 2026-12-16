@@ -8,7 +8,9 @@
 //! the strings at runtime because concatenating static strings is not a const
 //! operation without an extra crate.
 
-use crate::shader::{Gl, Shader, ShaderError};
+use rosebed_gl::Gl;
+
+use crate::shader::{Shader, ShaderError};
 
 /// `@embedFile("shaders/terrain.vert")`.
 pub const TERRAIN_VERT: &str = include_str!("../shaders/terrain.vert");
