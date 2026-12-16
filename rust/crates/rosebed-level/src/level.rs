@@ -5,12 +5,14 @@
 //! blocks, keeps the player roster and the per-player views mobs read from,
 //! and drives one game tick in the exact order the original does.
 //!
-//! Everything Level.zig depends on but that is not ported yet is shimmed at
-//! the bottom of this file: the world storage and its ticking hooks, the
-//! entity collection, the animal/player/mob types, the inventory stack, the
-//! mob spawner and the spawner phases, the physics helpers and the block
-//! enum. Every shim is marked `PORT-STUB:` and covers only what Level.zig
-//! uses, with signatures extracted from the Zig sources.
+//! This crate is a hub, so most of what Level.zig imports now comes from the
+//! real workspace ports: `rosebed-block`, `rosebed-item`, `rosebed-inventory`,
+//! `rosebed-entity`, `rosebed-animal`, `rosebed-mobs` (the mob registry ids),
+//! `rosebed-player`, `rosebed-world`, `rosebed-chunk`, `rosebed-terrain` and
+//! `rosebed-game-physics`. The pieces whose real crates are still bound to
+//! their own local world shims (the entity collection, the mob spawners,
+//! redstone, farming, portals and TNT) stay as thin adapters at the bottom of
+//! this file, each marked `// PORT-STUB:` with the exact reason.
 //!
 //! Adaptations, following the rest of the Rust port:
 //! - Allocator parameters disappear: allocation failures abort in Rust, so
@@ -18,23 +20,23 @@
 //!   infallible here.
 //! - Zig's `*Player` becomes `Rc<RefCell<Player>>` (`PlayerRef`), the shared
 //!   handle the rest of the port already uses.
-//! - Shims whose Zig signature takes both a world and `*JavaRandom` derived
-//!   from that world drop the RNG parameter; the shim reads the world's RNG
-//!   itself when it needs one.
+//! - `animal.Players` borrows the view list instead of owning it, so call
+//!   sites build it from `&self.views` inline where the borrow checker needs
+//!   the fields to stay disjoint.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use rosebed_core::math::{self, Aabb, Vec3};
+use rosebed_animal::animal::{Animal, PlayerView, Players};
+use rosebed_core::math::{Aabb, Vec3};
+use rosebed_core::world::block_pos::BlockPos;
+use rosebed_entity::entity;
+use rosebed_game_physics::physics;
+use rosebed_player::player::{self, Player};
 
-pub use rosebed_core::world::block_pos::BlockPos;
-use rosebed_core::world::java_random::JavaRandom;
-
-use animal::{Animal, PlayerView, Players};
 use entities::{BoatRider, Entities};
 use inventory::ItemStack;
-use player::Player;
 use world::{ChunkCoord, Generator, World};
 
 /// A player is shared between the session that owns it, the level roster and
@@ -61,7 +63,7 @@ pub struct Level {
 }
 
 impl Level {
-    pub fn players(&self) -> Players {
+    pub fn players(&self) -> Players<'_> {
         Players::of(&self.views)
     }
 
@@ -181,19 +183,12 @@ impl Level {
         self.world_map.changed.clear();
 
         for coord in columns.keys() {
-            world::light::relight_chunk(&mut self.world_map, coord.x, coord.z);
+            rosebed_world::light_bridge::relight_chunk(&mut self.world_map, coord.x, coord.z);
         }
 
         let dropped = std::mem::take(&mut self.world_map.dropped);
         for drop in dropped {
-            self.drop_stack_at(
-                drop.pos,
-                ItemStack {
-                    id: drop.stack.id,
-                    count: drop.stack.count,
-                    meta: drop.stack.meta,
-                },
-            );
+            self.drop_stack_at(drop.pos, carried_stack(drop.stack));
         }
 
         let falling = std::mem::take(&mut self.world_map.falling);
@@ -408,7 +403,7 @@ impl Level {
         for index in 0..self.occupants.len() {
             let player = self.occupants[index].player.clone();
             if player.borrow().sleeping {
-                player.borrow_mut().wake_up(&mut self.world_map, false, true);
+                let _ = player.borrow_mut().wake_up(&mut self.world_map, false, true);
             }
         }
         self.world_map.weather.clear();
@@ -549,25 +544,23 @@ impl Level {
         self.world_map.spill_orphan_dispensers();
         self.world_map.tick_pistons();
         self.world_map.forget_orphan_spawners();
-        let players = self.players();
         mob_spawner::tick_all(mob_spawner::Context {
             entities: &mut self.entities,
             world_map: &mut self.world_map,
-            players,
+            players: Players::of(&self.views),
             world_seed: self.generator.world_seed(),
         });
         self.entities
             .apply_piston_shoves(&mut self.world_map, &self.roster);
         self.apply_block_changes();
         self.refresh_views();
-        let players = self.players();
         self.entities
-            .tick_mobs(&mut self.world_map, &self.roster, players);
+            .tick_mobs(&mut self.world_map, &self.roster, Players::of(&self.views));
         self.seat_mob_riders();
 
         if self.all_players_fully_asleep() {
             let difficulty = self.world_map.difficulty;
-            let disturbed = difficulty.at_least(world::Difficulty::easy)
+            let disturbed = difficulty.at_least(world::Difficulty::Easy)
                 && spawner::perform_sleep_spawning(
                     &mut self.entities,
                     &mut self.world_map,
@@ -594,6 +587,21 @@ impl Level {
     }
 }
 
+/// `World.DroppedBlock.stack` is `rosebed_world::stack_shim::Stack`; the
+/// entity list carries the real `rosebed-inventory` stack. Both wrap the same
+/// real `Block`/`Item` ids, so only the id enum has to be rebuilt.
+fn carried_stack(stack: rosebed_world::stack_shim::Stack) -> ItemStack {
+    let id = match stack.id {
+        rosebed_world::stack_shim::Id::Block(block) => inventory::Id::Block(block),
+        rosebed_world::stack_shim::Id::Item(item) => inventory::Id::Item(item),
+    };
+    ItemStack {
+        id,
+        count: stack.count,
+        meta: stack.meta,
+    }
+}
+
 fn mounted_seat(animal: &Animal) -> Vec3 {
     Vec3::new(
         animal.base.position.x,
@@ -604,7 +612,7 @@ fn mounted_seat(animal: &Animal) -> Vec3 {
 
 fn player_seat(animal: &Animal) -> Vec3 {
     let seat = mounted_seat(animal);
-    Vec3::new(seat.x, seat.y + Player::RIDER_Y_OFFSET, seat.z)
+    Vec3::new(seat.x, seat.y + player::RIDER_Y_OFFSET, seat.z)
 }
 
 fn player_chunk_coord(player: &Player) -> ChunkCoord {
@@ -646,289 +654,42 @@ fn probe_any_in_box(context: *mut (), box_: Aabb, living_only: bool) -> bool {
 }
 
 // ===========================================================================
-// Shims
+// Adapters over the real crates
 // ===========================================================================
 
-/// PORT-STUB: `src/world/block.zig` is not ported here. This is the subset of
-/// the `Block` enum Level.zig (and the shims around it) touches, with the
-/// handful of predicates Level.zig calls.
-#[allow(non_camel_case_types, dead_code)]
-pub mod block {
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-    pub enum Block {
-        air,
-        stone,
-        sand,
-        tnt,
-        netherrack,
-        obsidian,
-        fire,
-        portal,
-        pressure_plate_stone,
-        pressure_plate_planks,
-        ore_redstone,
-        ore_redstone_glowing,
-    }
-
-    impl Block {
-        pub fn is_solid(self) -> bool {
-            !matches!(self, Block::air)
-        }
-
-        pub fn can_fall_into(self) -> bool {
-            matches!(self, Block::air | Block::fire | Block::portal)
-        }
-
-        pub fn is_opaque_cube(self) -> bool {
-            matches!(
-                self,
-                Block::stone
-                    | Block::sand
-                    | Block::tnt
-                    | Block::netherrack
-                    | Block::obsidian
-                    | Block::ore_redstone
-                    | Block::ore_redstone_glowing
-            )
-        }
-
-        pub fn is_liquid(self) -> bool {
-            false
-        }
-
-        pub fn is_falling(self) -> bool {
-            matches!(self, Block::sand)
-        }
-    }
-}
-
-/// PORT-STUB: `src/world/item.zig` is not ported here; only the item ids the
-/// shims mention exist.
-#[allow(non_camel_case_types, dead_code)]
-pub mod item {
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub enum Item {
-        fish_raw,
-        painting,
-        arrow,
-        egg,
-        snowball,
-        stick,
-    }
-}
-
-/// PORT-STUB: `src/game/Inventory.zig` is not ported here. `ItemStack` mirrors
-/// `world.Stack` (block.zig) as `Inventory.ItemStack` aliases it, and the
-/// inventory itself only answers `selectedStack`.
-#[allow(dead_code)]
+/// Rename adapter over the real `rosebed-inventory` port: this file was
+/// written against the Zig names `ItemId`/`ItemStack`, which are the real
+/// `Id`/`Stack`.
 pub mod inventory {
-    use super::block::Block;
-    use super::item::Item;
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    #[allow(non_camel_case_types)]
-    pub enum ItemId {
-        block(Block),
-        item(Item),
-    }
-
-    impl ItemId {
-        pub const fn block(id: Block) -> ItemId {
-            ItemId::block(id)
-        }
-
-        pub const fn item(id: Item) -> ItemId {
-            ItemId::item(id)
-        }
-
-        pub fn eql(self, other: ItemId) -> bool {
-            self == other
-        }
-    }
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub struct ItemStack {
-        pub id: ItemId,
-        pub count: u8,
-        pub meta: u16,
-    }
-
-    #[derive(Clone, Debug, Default)]
-    pub struct Inventory {}
-
-    impl Inventory {
-        pub fn selected_stack(&self) -> Option<ItemStack> {
-            None
-        }
-    }
+    pub use rosebed_inventory::inventory::{Id, Id as ItemId, Inventory, Stack as ItemStack};
 }
 
-/// PORT-STUB: `src/game/Entity.zig` is not ported here. Only the base fields
-/// Level.zig reads (id, position, motion, stepped_on, size) are mirrored.
-#[allow(non_camel_case_types, dead_code)]
-pub mod entity {
-    use rosebed_core::math::{Aabb, Vec3};
-
-    pub type Id = u32;
-    pub const NO_ID: Id = 0;
-
-    #[derive(Clone, Copy, Debug)]
-    pub struct Entity {
-        pub id: Id,
-        pub position: Vec3,
-        pub prev_position: Vec3,
-        pub motion: Vec3,
-        pub stepped_on: Option<[i32; 3]>,
-        pub width: f64,
-        pub height: f64,
-        pub step_height: f64,
-    }
-
-    impl Entity {
-        pub fn init(position: Vec3, width: f64, height: f64) -> Entity {
-            Entity {
-                id: NO_ID,
-                position,
-                prev_position: position,
-                motion: Vec3::ZERO,
-                stepped_on: None,
-                width,
-                height,
-                step_height: 0.0,
-            }
-        }
-
-        pub fn bounding_box(&self) -> Aabb {
-            let half = self.width / 2.0;
-            Aabb::new(
-                self.position.x - half,
-                self.position.y,
-                self.position.z - half,
-                self.position.x + half,
-                self.position.y + self.height,
-                self.position.z + half,
-            )
-        }
-    }
-}
-
-/// PORT-STUB: `src/game/entity/Animal.zig` is not ported here. The shim keeps
-/// the fields Level.zig reads (`base`, `health`, `riding`, `mounted_offset`)
-/// plus the player view types mobs consume.
-#[allow(dead_code)]
-pub mod animal {
-    use rosebed_core::math::Vec3;
-
-    use super::entity::{Entity, Id};
-    use super::item::Item;
-
-    #[derive(Clone, Copy, Debug)]
-    pub struct Spec {
-        pub width: f64,
-        pub height: f64,
-        pub max_health: i32,
-        pub step_height: f64,
-    }
-
-    impl Spec {
-        pub const fn new(width: f64, height: f64) -> Spec {
-            Spec {
-                width,
-                height,
-                max_health: 10,
-                step_height: 0.5,
-            }
-        }
-
-        pub const fn with_health(mut self, max_health: i32) -> Spec {
-            self.max_health = max_health;
-            self
-        }
-    }
-
-    #[derive(Clone, Debug)]
-    pub struct Animal {
-        pub base: Entity,
-        pub max_health: i32,
-        pub health: i32,
-        pub mounted_offset: f64,
-        pub riding: Id,
-    }
-
-    impl Animal {
-        pub fn spawn(position: Vec3, spec: Spec) -> Animal {
-            let mut base = Entity::init(position, spec.width, spec.height);
-            base.step_height = spec.step_height;
-            Animal {
-                base,
-                max_health: spec.max_health,
-                health: spec.max_health,
-                mounted_offset: 0.0,
-                riding: super::entity::NO_ID,
-            }
-        }
-
-        pub fn is_alive(&self) -> bool {
-            self.health > 0
-        }
-
-        pub fn eye_height(&self) -> f64 {
-            self.base.height * 0.85
-        }
-    }
-
-    #[derive(Clone, Copy, Debug)]
-    pub struct PlayerView {
-        pub id: Id,
-        pub position: Vec3,
-        pub eye_height: f64,
-        pub alive: bool,
-        pub height: f64,
-        pub held: Option<Item>,
-    }
-
-    #[derive(Clone, Debug, Default)]
-    pub struct Players {
-        pub views: Vec<PlayerView>,
-    }
-
-    impl Players {
-        pub fn of(views: &[PlayerView]) -> Players {
-            Players {
-                views: views.to_vec(),
-            }
-        }
-
-        pub fn one(view: &PlayerView) -> Players {
-            Players { views: vec![*view] }
-        }
-    }
-}
-
-/// PORT-STUB: `src/game/mob.zig` is not ported here. A mob entry is its animal
-/// plus the type id the shims use to count species.
+/// Adapter over the real `rosebed-mobs` registry: the mob type ids and kinds
+/// come straight from `rosebed_mobs::mob`. [`Mob`] stays a plain value pair
+/// because the real registry stores heap-pinned `*mut Animal` bodies through
+/// its own shim types instead of this hub's value list.
 #[allow(dead_code, non_upper_case_globals)]
 pub mod mob {
-    use super::animal::Animal;
+    use rosebed_animal::animal::Animal;
+    use rosebed_mobs::mob as real;
 
-    pub type Id = u16;
+    pub use real::Id;
 
-    pub const pig: Id = 0;
-    pub const sheep: Id = 1;
-    pub const cow: Id = 2;
-    pub const chicken: Id = 3;
-    pub const slime: Id = 4;
-    pub const wolf: Id = 5;
-    pub const ghast: Id = 6;
-    pub const creeper: Id = 7;
-    pub const skeleton: Id = 8;
-    pub const spider: Id = 9;
-    pub const zombie: Id = 10;
-    pub const pig_zombie: Id = 11;
-    pub const squid: Id = 12;
-    pub const giant: Id = 13;
+    pub const pig: Id = real::PIG;
+    pub const sheep: Id = real::SHEEP;
+    pub const cow: Id = real::COW;
+    pub const chicken: Id = real::CHICKEN;
+    pub const slime: Id = real::SLIME;
+    pub const wolf: Id = real::WOLF;
+    pub const ghast: Id = real::GHAST;
+    pub const creeper: Id = real::CREEPER;
+    pub const skeleton: Id = real::SKELETON;
+    pub const spider: Id = real::SPIDER;
+    pub const zombie: Id = real::ZOMBIE;
+    pub const pig_zombie: Id = real::PIG_ZOMBIE;
+    pub const squid: Id = real::SQUID;
+    pub const giant: Id = real::GIANT;
 
-    #[derive(Clone, Debug)]
     pub struct Mob {
         pub animal: Animal,
         pub type_id: Id,
@@ -941,108 +702,217 @@ pub mod mob {
     }
 }
 
-/// PORT-STUB: `src/game/Player.zig` is not ported here. Only the fields and
-/// methods Level.zig touches exist: the entity base, riding state, sleep and
-/// portal flags, and the eye position the entity probe reads.
-#[allow(dead_code)]
-pub mod player {
-    use rosebed_core::math::Vec3;
+/// Adapter over the real `rosebed-world`, `rosebed-chunk` and
+/// `rosebed-terrain` ports. The types are re-exported under the names
+/// Level.zig uses; the submodules whose real crates still carry their own
+/// local `World` shim keep the small entry points Level.zig calls.
+pub mod world {
+    pub use rosebed_block::block::Block;
+    pub use rosebed_chunk::chunk::{Chunk, HEIGHT, WIDTH};
+    pub use rosebed_terrain::generator::Dimension;
+    pub use rosebed_world::world::{
+        Access, ChunkCoord, Difficulty, Dispensed, DroppedBlock, EntityIo, EntityProbe, FallingBlock,
+        PrimedTnt, World,
+    };
 
-    use super::entity::{Entity, Id};
-    use super::inventory::Inventory;
-    use super::world::World;
+    /// `Chunk.width` as the signed value the chunk-coordinate math uses.
+    pub const CHUNK_WIDTH: i32 = WIDTH as i32;
+    /// `Chunk.height`.
+    pub const CHUNK_HEIGHT: i32 = HEIGHT as i32;
 
-    pub const WIDTH: f64 = 0.6;
-    pub const HEIGHT: f64 = 1.8;
-    pub const EYE_HEIGHT: f64 = 1.62;
-    pub const PORTAL_COOLDOWN: i32 = 20;
-    pub const PORTAL_REENTRY_COOLDOWN: i32 = 10;
-    pub const SLEEP_FADE_TICKS: i32 = 100;
-
-    #[derive(Clone, Debug)]
-    pub struct Player {
-        pub base: Entity,
-        pub riding: Id,
-        pub ride_input: Vec3,
-        pub health: i32,
-        pub sleeping: bool,
-        pub sleep_timer: i32,
-        pub in_portal: bool,
-        pub time_in_portal: f32,
-        pub time_until_portal: i32,
-        pub inventory: Inventory,
-        pub y_size: f64,
+    /// Adapter over `rosebed-terrain`'s generator.
+    ///
+    /// PORT-STUB: `rosebed-terrain::generator::Generator` is written against
+    /// its own `shim::chunk::Chunk`/`shim::world::World` types; the level only
+    /// needs the generator's identity (dimension and seed), so it keeps this
+    /// thin wrapper instead.
+    pub struct Generator {
+        inner: rosebed_terrain::generator::Generator,
     }
 
-    impl Player {
-        pub const RIDER_Y_OFFSET: f64 = -0.5;
-
-        pub fn spawn(position: Vec3) -> Player {
-            let mut base = Entity::init(position, WIDTH, HEIGHT);
-            base.step_height = 0.5;
-            Player {
-                base,
-                riding: super::entity::NO_ID,
-                ride_input: Vec3::ZERO,
-                health: 20,
-                sleeping: false,
-                sleep_timer: 0,
-                in_portal: false,
-                time_in_portal: 0.0,
-                time_until_portal: PORTAL_COOLDOWN,
-                inventory: Inventory::default(),
-                y_size: 0.0,
+    impl Generator {
+        pub fn init(which: Dimension, seed: i64) -> Generator {
+            Generator {
+                inner: rosebed_terrain::generator::Generator::new(which, seed),
             }
         }
 
-        pub fn eye_position(&self) -> Vec3 {
-            Vec3::new(
-                self.base.position.x,
-                self.base.position.y + EYE_HEIGHT - self.y_size,
-                self.base.position.z,
-            )
+        pub fn deinit(&mut self) {}
+
+        pub fn dimension(&self) -> Dimension {
+            self.inner.dimension()
         }
 
-        pub fn is_fully_asleep(&self) -> bool {
-            self.sleeping && self.sleep_timer >= SLEEP_FADE_TICKS
+        pub fn world_seed(&self) -> i64 {
+            self.inner.world_seed()
         }
+    }
 
-        pub fn wake_up(&mut self, _world_map: &mut World, immediately: bool, _set_spawn: bool) {
-            self.base.width = WIDTH;
-            self.base.height = HEIGHT;
-            self.y_size = 0.0;
-            // PORT-STUB: bed handling and spawn point updates are not shimmed.
-            self.sleeping = false;
-            self.sleep_timer = if immediately { 0 } else { SLEEP_FADE_TICKS };
-        }
+    /// PORT-STUB: `rosebed-redstone` is bound to its own local `world::World`
+    /// (`rosebed_redstone::redstone::world`), which cannot hold a
+    /// `rosebed-world::World`. Only the two entry points Level.zig calls are
+    /// mirrored here, exactly as the previous shim did.
+    pub mod redstone {
+        use rosebed_block::block::Block;
+        use rosebed_core::world::block_pos::BlockPos;
 
-        pub fn set_in_portal(&mut self) {
-            if self.time_until_portal > 0 {
-                self.time_until_portal = PORTAL_REENTRY_COOLDOWN;
-            } else {
-                self.in_portal = true;
+        use super::World;
+
+        pub fn on_entity_collided(world_map: &mut World, pos: BlockPos) {
+            let id = world_map.get_block(pos);
+            if id != Block::pressure_plate_stone && id != Block::pressure_plate_planks {
+                return;
             }
+            if world_map.get_block_metadata(pos) == 1 {
+                return;
+            }
+            world_map.set_block_metadata(pos, 1);
+        }
+
+        pub fn light_redstone_ore(world_map: &mut World, pos: BlockPos) {
+            if world_map.get_block(pos) != Block::ore_redstone {
+                return;
+            }
+            world_map.set_block_with_notify(pos, Block::ore_redstone_glowing);
+        }
+    }
+
+    /// PORT-STUB: `rosebed-block-behavior`'s farming functions take its own
+    /// local world shim, not `rosebed-world::World`; trampling stays a no-op
+    /// exactly as it was in the previous shim.
+    pub mod farming {
+        use rosebed_core::world::block_pos::BlockPos;
+
+        use super::World;
+
+        pub fn trample(_world_map: &mut World, _pos: BlockPos) {}
+    }
+
+    /// PORT-STUB: `rosebed-nether`'s portal search is bound to its own local
+    /// world shim, not `rosebed-world::World`. The frame search and fill are
+    /// the ones from the Zig original, kept unchanged.
+    #[allow(non_upper_case_globals)]
+    pub mod portal {
+        use rosebed_block::block::Block;
+        use rosebed_core::world::block_pos::BlockPos;
+
+        use super::World;
+
+        pub const frame_width: i32 = 2;
+        pub const frame_height: i32 = 3;
+
+        fn block_at(world_map: &World, pos: BlockPos) -> Block {
+            world_map.get_block(pos)
+        }
+
+        fn set_block_at(world_map: &mut World, pos: BlockPos, id: Block) {
+            world_map.set_block_with_notify(pos, id);
+        }
+
+        pub fn try_create(world_map: &mut World, origin: BlockPos) -> bool {
+            let mut pos = origin;
+
+            let mut step_x: i32 = 0;
+            let mut step_z: i32 = 0;
+            if block_at(world_map, pos.offset(-1, 0, 0)) == Block::obsidian
+                || block_at(world_map, pos.offset(1, 0, 0)) == Block::obsidian
+            {
+                step_x = 1;
+            }
+            if block_at(world_map, pos.offset(0, 0, -1)) == Block::obsidian
+                || block_at(world_map, pos.offset(0, 0, 1)) == Block::obsidian
+            {
+                step_z = 1;
+            }
+            if step_x == step_z {
+                return false;
+            }
+
+            if block_at(world_map, pos.offset(-step_x, 0, -step_z)) == Block::air {
+                pos = pos.offset(-step_x, 0, -step_z);
+            }
+
+            for across in -1..=frame_width {
+                for up in -1..=frame_height {
+                    let on_frame = across == -1
+                        || across == frame_width
+                        || up == -1
+                        || up == frame_height;
+                    if (across == -1 || across == frame_width)
+                        && (up == -1 || up == frame_height)
+                    {
+                        continue;
+                    }
+
+                    let found = block_at(world_map, pos.offset(step_x * across, up, step_z * across));
+                    if on_frame {
+                        if found != Block::obsidian {
+                            return false;
+                        }
+                    } else if found != Block::air && found != Block::fire {
+                        return false;
+                    }
+                }
+            }
+
+            // PORT-STUB: `editing_blocks` is not tracked by this adapter.
+            for across in 0..frame_width {
+                for up in 0..frame_height {
+                    set_block_at(
+                        world_map,
+                        pos.offset(step_x * across, up, step_z * across),
+                        Block::portal,
+                    );
+                }
+            }
+            true
+        }
+    }
+
+    /// PORT-STUB: `rosebed-bed-tnt`'s TNT behavior is bound to its own local
+    /// world shim, not `rosebed-world::World`. Priming only records the lit
+    /// block, exactly as the previous shim did.
+    #[allow(non_upper_case_globals)]
+    pub mod tnt {
+        use rosebed_core::world::block_pos::BlockPos;
+
+        use super::{PrimedTnt, World};
+
+        pub const fuse_ticks: i32 = 80;
+
+        pub fn prime_by_player(world_map: &mut World, pos: BlockPos) {
+            world_map.primed.push(PrimedTnt {
+                pos,
+                fuse: fuse_ticks,
+            });
         }
     }
 }
 
-/// PORT-STUB: the entity collection from `src/game/Entities.zig`. Only the
-/// lists and methods Level.zig calls exist; the per-entity ticking routines
-/// are empty stubs, and the ones that take a `*JavaRandom` alongside the world
-/// drop it (the shim derives the RNG from the world when it needs one).
+/// PORT-STUB: adapter for the entity collection from `src/game/Entities.zig`.
+///
+/// The real port (`rosebed-entities`) stores heap-pinned `*mut Animal` bodies
+/// through its own local `Animal`/`Entity` shims, while this hub keeps the
+/// value-based lists `Level.zig` walks. Adopting it would fork the animal type
+/// or turn every access in the tests into an unsafe pointer dereference, so
+/// only the lists and methods Level.zig calls stay here. The per-entity
+/// ticking routines are no-ops, exactly as before; the ones whose Zig
+/// signature takes a `*JavaRandom` alongside the world drop it (the world owns
+/// the RNG here).
 #[allow(dead_code)]
 pub mod entities {
     use rosebed_core::math::{Aabb, Vec3};
     use rosebed_core::world::java_random::JavaRandom;
+    use rosebed_core::world::nbt::{Compound, Tag};
+    use rosebed_entity::entity::{Entity, Id, NO_ID};
+    use rosebed_player::player::{self, Player};
+    use rosebed_world::world::{Dispensed, EntityIo, PrimedTnt, World};
 
-    use super::animal::{Animal, PlayerView, Players};
-    use super::block::Block;
-    use super::entity::{Entity, Id, NO_ID};
-    use super::inventory::{ItemId, ItemStack};
+    use rosebed_animal::animal::{self, PlayerView, Players, Spec};
+    use super::inventory::ItemStack;
     use super::mob::{self, Mob};
-    use super::player::{self, Player};
-    use super::world::{EntityIo, PrimedTnt, World};
-    use super::BlockPos;
+    use super::world::Block;
+    use super::{BlockPos, PlayerRef};
 
     #[derive(Clone, Copy, Debug)]
     pub struct BoatRider {
@@ -1163,7 +1033,6 @@ pub mod entities {
         }
     }
 
-    #[derive(Debug)]
     pub struct Entities {
         pub items: Vec<ItemEntity>,
         pub falling_blocks: Vec<FallingBlockEntity>,
@@ -1195,8 +1064,8 @@ pub mod entities {
             .inventory
             .selected_stack()
             .and_then(|stack| match stack.id {
-                ItemId::item(id) => Some(id),
-                ItemId::block(_) => None,
+                rosebed_inventory::inventory::Id::Item(id) => Some(id),
+                rosebed_inventory::inventory::Id::Block(_) => None,
             });
 
         PlayerView {
@@ -1206,8 +1075,13 @@ pub mod entities {
             alive: player.health > 0,
             height: player::HEIGHT,
             held,
+            ..PlayerView::default()
         }
     }
+
+    fn collect_entities(_: *mut (), _: i32, _: i32, _: &mut Vec<Tag>) {}
+
+    fn restore_entity(_: *mut (), _: Compound) {}
 
     impl Entities {
         pub fn take_id(&mut self) -> Id {
@@ -1270,6 +1144,8 @@ pub mod entities {
         pub fn entity_io(&mut self) -> EntityIo {
             EntityIo {
                 context: self as *mut Entities as *mut (),
+                collect: collect_entities,
+                restore: restore_entity,
             }
         }
 
@@ -1311,18 +1187,13 @@ pub mod entities {
             });
         }
 
-        pub fn dispense(&mut self, _shot: super::world::Dispensed, _rand: &mut JavaRandom) {}
+        pub fn dispense(&mut self, _shot: Dispensed, _rand: &mut JavaRandom) {}
 
         pub fn spawn_torch_burnout_smoke(&mut self, _pos: BlockPos, _rand: &mut JavaRandom) {}
 
         pub fn spawn_evaporation_smoke(&mut self, _pos: BlockPos, _rand: &mut JavaRandom) {}
 
-        pub fn spawn_redstone_ore_particles(
-            &mut self,
-            _world_map: &World,
-            _pos: BlockPos,
-        ) {
-        }
+        pub fn spawn_redstone_ore_particles(&mut self, _world_map: &World, _pos: BlockPos) {}
 
         pub fn tick_boats(&mut self, _world_map: &mut World, _rider: Option<BoatRider>) {}
 
@@ -1344,58 +1215,53 @@ pub mod entities {
                 .position(|entry| entry.animal.base.id == id)
         }
 
-        pub fn tick_minecarts(&mut self, _world_map: &mut World, _roster: &[super::PlayerRef]) {}
+        pub fn tick_minecarts(&mut self, _world_map: &mut World, _roster: &[PlayerRef]) {}
 
-        pub fn tick_hooks(&mut self, _world_map: &World, _roster: &[super::PlayerRef]) {}
+        pub fn tick_hooks(&mut self, _world_map: &World, _roster: &[PlayerRef]) {}
 
-        pub fn tick_arrows(&mut self, _world_map: &World, _roster: &[super::PlayerRef]) {}
+        pub fn tick_arrows(&mut self, _world_map: &World, _roster: &[PlayerRef]) {}
 
-        pub fn tick_fireballs(&mut self, _world_map: &World, _roster: &[super::PlayerRef]) {}
+        pub fn tick_fireballs(&mut self, _world_map: &World, _roster: &[PlayerRef]) {}
 
-        pub fn tick_thrown(&mut self, _world_map: &World, _roster: &[super::PlayerRef]) {}
+        pub fn tick_thrown(&mut self, _world_map: &World, _roster: &[PlayerRef]) {}
 
-        pub fn tick_items(&mut self, _world_map: &World, _roster: &[super::PlayerRef]) {}
+        pub fn tick_items(&mut self, _world_map: &World, _roster: &[PlayerRef]) {}
 
-        pub fn tick_primed(&mut self, _world_map: &mut World, _roster: &[super::PlayerRef]) {}
+        pub fn tick_primed(&mut self, _world_map: &mut World, _roster: &[PlayerRef]) {}
 
-        pub fn tick_lightning(&mut self, _world_map: &mut World, _roster: &[super::PlayerRef]) {}
+        pub fn tick_lightning(&mut self, _world_map: &mut World, _roster: &[PlayerRef]) {}
 
         pub fn strike_lightning(&mut self, _world_map: &mut World, _at: Vec3) {}
 
-        pub fn apply_piston_shoves(
-            &mut self,
-            _world_map: &mut World,
-            _roster: &[super::PlayerRef],
-        ) {
-        }
+        pub fn apply_piston_shoves(&mut self, _world_map: &mut World, _roster: &[PlayerRef]) {}
 
         pub fn tick_mobs(
             &mut self,
             _world_map: &mut World,
-            _roster: &[super::PlayerRef],
-            _players: Players,
+            _roster: &[PlayerRef],
+            _players: Players<'_>,
         ) {
         }
 
         pub fn tick_paintings(&mut self, _world_map: &mut World) {}
 
         pub fn spawn_pig(&mut self, position: Vec3) {
-            let mut animal = Animal::spawn(position, PIG_SPEC);
-            animal.base.id = self.take_id();
-            self.mobs.push(Mob::new(mob::pig, animal));
+            let mut spawned = animal::spawn(position, pig_spec());
+            spawned.base.id = self.take_id();
+            self.mobs.push(Mob::new(mob::pig, spawned));
         }
 
         pub fn spawn_spider(&mut self, position: Vec3) {
-            let mut animal = Animal::spawn(position, SPIDER_SPEC);
-            animal.mounted_offset = -0.5;
-            animal.base.id = self.take_id();
-            self.mobs.push(Mob::new(mob::spider, animal));
+            let mut spawned = animal::spawn(position, spider_spec());
+            spawned.mounted_offset = -0.5;
+            spawned.base.id = self.take_id();
+            self.mobs.push(Mob::new(mob::spider, spawned));
         }
 
         pub fn spawn_skeleton(&mut self, position: Vec3) {
-            let mut animal = Animal::spawn(position, SKELETON_SPEC);
-            animal.base.id = self.take_id();
-            self.mobs.push(Mob::new(mob::skeleton, animal));
+            let mut spawned = animal::spawn(position, skeleton_spec());
+            spawned.base.id = self.take_id();
+            self.mobs.push(Mob::new(mob::skeleton, spawned));
         }
 
         pub fn animal_count(&self) -> usize {
@@ -1411,832 +1277,66 @@ pub mod entities {
         }
     }
 
-    pub const PIG_SPEC: super::animal::Spec = super::animal::Spec {
-        width: 0.9,
-        height: 0.9,
-        max_health: 10,
-        step_height: 0.5,
-    };
-
-    pub const SPIDER_SPEC: super::animal::Spec = super::animal::Spec {
-        width: 1.4,
-        height: 0.9,
-        max_health: 20,
-        step_height: 0.5,
-    };
-
-    pub const SKELETON_SPEC: super::animal::Spec = super::animal::Spec {
-        width: 0.6,
-        height: 1.8,
-        max_health: 20,
-        step_height: 0.5,
-    };
-}
-
-/// PORT-STUB: `src/world/World.zig` and its chunk/generator types are not
-/// ported here. The shim world stores chunks densely like the original,
-/// implements the block accessors, change notification, the day/night light
-/// curve and the RNG, and leaves the ticking hooks empty.
-#[allow(dead_code)]
-pub mod world {
-    use std::collections::HashMap;
-
-    use rosebed_core::math::Vec3;
-    use rosebed_core::world::weather::Weather;
-
-    use super::math;
-    use super::Aabb;
-    use super::BlockPos;
-    use super::JavaRandom;
-    use super::inventory::ItemStack;
-
-    pub use super::block::Block;
-
-    pub const CHUNK_WIDTH: i32 = 16;
-    pub const CHUNK_HEIGHT: i32 = 128;
-    pub const CHUNK_VOLUME: usize = 16 * 128 * 16;
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
-    pub struct ChunkCoord {
-        pub x: i32,
-        pub z: i32,
-    }
-
-    #[derive(Clone, Copy, Debug)]
-    pub struct DroppedBlock {
-        pub pos: BlockPos,
-        pub stack: ItemStack,
-    }
-
-    #[derive(Clone, Copy, Debug)]
-    pub struct Dispensed {
-        pub pos: BlockPos,
-        pub step: [i32; 2],
-        pub stack: ItemStack,
-    }
-
-    #[derive(Clone, Copy, Debug)]
-    pub struct FallingBlock {
-        pub pos: BlockPos,
-        pub id: Block,
-    }
-
-    #[derive(Clone, Copy, Debug)]
-    pub struct PrimedTnt {
-        pub pos: BlockPos,
-        pub fuse: i32,
-    }
-
-    #[derive(Clone, Copy)]
-    pub struct Access {
-        pub context: *mut (),
-        pub mark_block_needs_update: fn(*mut (), BlockPos),
-        pub update_all_renderers: fn(*mut ()),
-    }
-
-    /// PORT-STUB: the real `EntityIo` carries NBT callbacks; the shim keeps
-    /// only the context pointer because Level.zig only wires it through.
-    #[derive(Clone, Copy)]
-    pub struct EntityIo {
-        pub context: *mut (),
-    }
-
-    #[derive(Clone, Copy)]
-    pub struct EntityProbe {
-        pub context: *mut (),
-        pub any_in_box: fn(*mut (), Aabb, bool) -> bool,
-        pub closest_player: Option<fn(*mut (), Vec3, f64) -> Option<Vec3>>,
-    }
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-    #[allow(non_camel_case_types)]
-    pub enum Difficulty {
-        peaceful,
-        easy,
-        normal,
-        hard,
-    }
-
-    impl Difficulty {
-        pub fn at_least(self, floor: Difficulty) -> bool {
-            self >= floor
+    fn pig_spec() -> Spec {
+        Spec {
+            width: 0.9,
+            height: 0.9,
+            max_health: 10,
+            step_height: 0.5,
+            ..Spec::default()
         }
     }
 
-    pub struct Chunk {
-        pub x: i32,
-        pub z: i32,
-        blocks: Box<[Block; CHUNK_VOLUME]>,
-        metadata: Box<[u8; CHUNK_VOLUME]>,
-        sky_light: Box<[u8; CHUNK_VOLUME]>,
-        block_light: Box<[u8; CHUNK_VOLUME]>,
-    }
-
-    fn block_index(x: usize, y: usize, z: usize) -> usize {
-        (x << 11) | (z << 7) | y
-    }
-
-    impl Chunk {
-        pub fn init(x: i32, z: i32) -> Chunk {
-            Chunk {
-                x,
-                z,
-                blocks: Box::new([Block::air; CHUNK_VOLUME]),
-                metadata: Box::new([0; CHUNK_VOLUME]),
-                sky_light: Box::new([0; CHUNK_VOLUME]),
-                block_light: Box::new([0; CHUNK_VOLUME]),
-            }
-        }
-
-        pub fn get_block(&self, x: usize, y: usize, z: usize) -> Block {
-            self.blocks[block_index(x, y, z)]
-        }
-
-        pub fn set_block(&mut self, x: usize, y: usize, z: usize, id: Block) {
-            self.blocks[block_index(x, y, z)] = id;
-        }
-
-        pub fn get_block_metadata(&self, x: usize, y: usize, z: usize) -> u8 {
-            self.metadata[block_index(x, y, z)]
-        }
-
-        pub fn set_block_metadata(&mut self, x: usize, y: usize, z: usize, value: u8) {
-            self.metadata[block_index(x, y, z)] = value;
-        }
-
-        pub fn get_sky_light(&self, x: usize, y: usize, z: usize) -> u8 {
-            self.sky_light[block_index(x, y, z)]
-        }
-
-        pub fn set_sky_light(&mut self, x: usize, y: usize, z: usize, value: u8) {
-            self.sky_light[block_index(x, y, z)] = value;
-        }
-
-        pub fn get_block_light(&self, x: usize, y: usize, z: usize) -> u8 {
-            self.block_light[block_index(x, y, z)]
-        }
-
-        pub fn set_block_light(&mut self, x: usize, y: usize, z: usize, value: u8) {
-            self.block_light[block_index(x, y, z)] = value;
+    fn spider_spec() -> Spec {
+        Spec {
+            width: 1.4,
+            height: 0.9,
+            max_health: 20,
+            step_height: 0.5,
+            ..Spec::default()
         }
     }
 
-    /// PORT-STUB: `src/world/gen/generator.zig`.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    #[allow(non_camel_case_types)]
-    #[repr(i8)]
-    pub enum Dimension {
-        overworld = 0,
-        nether = -1,
-    }
-
-    #[derive(Clone, Copy, Debug)]
-    pub struct Generator {
-        dimension: Dimension,
-        seed: i64,
-    }
-
-    impl Generator {
-        pub fn init(which: Dimension, seed: i64) -> Generator {
-            Generator {
-                dimension: which,
-                seed,
-            }
-        }
-
-        pub fn deinit(self) {}
-
-        pub fn dimension(self) -> Dimension {
-            self.dimension
-        }
-
-        pub fn world_seed(self) -> i64 {
-            self.seed
-        }
-    }
-
-    pub struct World {
-        pub chunks: HashMap<ChunkCoord, Chunk>,
-        pub changed: Vec<BlockPos>,
-        pub dropped: Vec<DroppedBlock>,
-        pub falling: Vec<FallingBlock>,
-        pub primed: Vec<PrimedTnt>,
-        pub dispensed: Vec<Dispensed>,
-        pub burnt_out: Vec<BlockPos>,
-        pub evaporated: Vec<BlockPos>,
-        pub rand: JavaRandom,
-        pub time: i64,
-        pub difficulty: Difficulty,
-        pub skylight_subtracted: u8,
-        pub weather: Weather,
-        pub has_sky: bool,
-        pub strikes: Vec<BlockPos>,
-        pub access: Option<Access>,
-        pub persistence: Option<()>,
-        pub entity_io: Option<EntityIo>,
-        pub entity_probe: Option<EntityProbe>,
-    }
-
-    impl Default for World {
-        fn default() -> World {
-            World {
-                chunks: HashMap::new(),
-                changed: Vec::new(),
-                dropped: Vec::new(),
-                falling: Vec::new(),
-                primed: Vec::new(),
-                dispensed: Vec::new(),
-                burnt_out: Vec::new(),
-                evaporated: Vec::new(),
-                rand: JavaRandom::new(0),
-                time: 0,
-                difficulty: Difficulty::normal,
-                skylight_subtracted: 0,
-                weather: Weather::default(),
-                has_sky: true,
-                strikes: Vec::new(),
-                access: None,
-                persistence: None,
-                entity_io: None,
-                entity_probe: None,
-            }
-        }
-    }
-
-    impl World {
-        pub const TICKS_PER_DAY: i64 = 24000;
-
-        pub fn init() -> World {
-            World::default()
-        }
-
-        pub fn deinit(&mut self) {
-            self.chunks.clear();
-            self.changed.clear();
-            self.dropped.clear();
-            self.falling.clear();
-            self.primed.clear();
-            self.dispensed.clear();
-            self.burnt_out.clear();
-            self.evaporated.clear();
-            self.strikes.clear();
-        }
-
-        fn floor_div(value: i32, divisor: i32) -> i32 {
-            value.div_euclid(divisor)
-        }
-
-        fn floor_mod(value: i32, divisor: i32) -> i32 {
-            value.rem_euclid(divisor)
-        }
-
-        pub fn get_chunk(&self, chunk_x: i32, chunk_z: i32) -> Option<&Chunk> {
-            self.chunks.get(&ChunkCoord {
-                x: chunk_x,
-                z: chunk_z,
-            })
-        }
-
-        pub fn get_chunk_mut(&mut self, chunk_x: i32, chunk_z: i32) -> Option<&mut Chunk> {
-            self.chunks.get_mut(&ChunkCoord {
-                x: chunk_x,
-                z: chunk_z,
-            })
-        }
-
-        pub fn create_chunk(&mut self, chunk_x: i32, chunk_z: i32) -> &mut Chunk {
-            self.chunks
-                .entry(ChunkCoord {
-                    x: chunk_x,
-                    z: chunk_z,
-                })
-                .or_insert_with(|| Chunk::init(chunk_x, chunk_z))
-        }
-
-        pub fn get_block(&self, pos: BlockPos) -> Block {
-            if pos.y < 0 || pos.y >= CHUNK_HEIGHT {
-                return Block::air;
-            }
-            let chunk = match self.get_chunk(
-                Self::floor_div(pos.x, CHUNK_WIDTH),
-                Self::floor_div(pos.z, CHUNK_WIDTH),
-            ) {
-                Some(chunk) => chunk,
-                None => return Block::air,
-            };
-            chunk.get_block(
-                Self::floor_mod(pos.x, CHUNK_WIDTH) as usize,
-                pos.y as usize,
-                Self::floor_mod(pos.z, CHUNK_WIDTH) as usize,
-            )
-        }
-
-        pub fn set_block(&mut self, pos: BlockPos, id: Block) {
-            if pos.y < 0 || pos.y >= CHUNK_HEIGHT {
-                return;
-            }
-            let chunk = match self.get_chunk_mut(
-                Self::floor_div(pos.x, CHUNK_WIDTH),
-                Self::floor_div(pos.z, CHUNK_WIDTH),
-            ) {
-                Some(chunk) => chunk,
-                None => return,
-            };
-            chunk.set_block(
-                Self::floor_mod(pos.x, CHUNK_WIDTH) as usize,
-                pos.y as usize,
-                Self::floor_mod(pos.z, CHUNK_WIDTH) as usize,
-                id,
-            );
-        }
-
-        pub fn get_block_metadata(&self, pos: BlockPos) -> u8 {
-            if pos.y < 0 || pos.y >= CHUNK_HEIGHT {
-                return 0;
-            }
-            let chunk = match self.get_chunk(
-                Self::floor_div(pos.x, CHUNK_WIDTH),
-                Self::floor_div(pos.z, CHUNK_WIDTH),
-            ) {
-                Some(chunk) => chunk,
-                None => return 0,
-            };
-            chunk.get_block_metadata(
-                Self::floor_mod(pos.x, CHUNK_WIDTH) as usize,
-                pos.y as usize,
-                Self::floor_mod(pos.z, CHUNK_WIDTH) as usize,
-            )
-        }
-
-        pub fn set_block_metadata(&mut self, pos: BlockPos, value: u8) {
-            if pos.y < 0 || pos.y >= CHUNK_HEIGHT {
-                return;
-            }
-            let chunk = match self.get_chunk_mut(
-                Self::floor_div(pos.x, CHUNK_WIDTH),
-                Self::floor_div(pos.z, CHUNK_WIDTH),
-            ) {
-                Some(chunk) => chunk,
-                None => return,
-            };
-            chunk.set_block_metadata(
-                Self::floor_mod(pos.x, CHUNK_WIDTH) as usize,
-                pos.y as usize,
-                Self::floor_mod(pos.z, CHUNK_WIDTH) as usize,
-                value,
-            );
-        }
-
-        pub fn get_sky_light(&self, pos: BlockPos) -> u8 {
-            if pos.y < 0 {
-                return 0;
-            }
-            if pos.y >= CHUNK_HEIGHT {
-                return 15;
-            }
-            let chunk = match self.get_chunk(
-                Self::floor_div(pos.x, CHUNK_WIDTH),
-                Self::floor_div(pos.z, CHUNK_WIDTH),
-            ) {
-                Some(chunk) => chunk,
-                None => return 0,
-            };
-            chunk.get_sky_light(
-                Self::floor_mod(pos.x, CHUNK_WIDTH) as usize,
-                pos.y as usize,
-                Self::floor_mod(pos.z, CHUNK_WIDTH) as usize,
-            )
-        }
-
-        pub fn set_sky_light(&mut self, pos: BlockPos, value: u8) {
-            if pos.y < 0 || pos.y >= CHUNK_HEIGHT {
-                return;
-            }
-            let chunk = match self.get_chunk_mut(
-                Self::floor_div(pos.x, CHUNK_WIDTH),
-                Self::floor_div(pos.z, CHUNK_WIDTH),
-            ) {
-                Some(chunk) => chunk,
-                None => return,
-            };
-            chunk.set_sky_light(
-                Self::floor_mod(pos.x, CHUNK_WIDTH) as usize,
-                pos.y as usize,
-                Self::floor_mod(pos.z, CHUNK_WIDTH) as usize,
-                value,
-            );
-        }
-
-        pub fn get_block_light(&self, pos: BlockPos) -> u8 {
-            if pos.y < 0 || pos.y >= CHUNK_HEIGHT {
-                return 0;
-            }
-            let chunk = match self.get_chunk(
-                Self::floor_div(pos.x, CHUNK_WIDTH),
-                Self::floor_div(pos.z, CHUNK_WIDTH),
-            ) {
-                Some(chunk) => chunk,
-                None => return 0,
-            };
-            chunk.get_block_light(
-                Self::floor_mod(pos.x, CHUNK_WIDTH) as usize,
-                pos.y as usize,
-                Self::floor_mod(pos.z, CHUNK_WIDTH) as usize,
-            )
-        }
-
-        pub fn set_block_light(&mut self, pos: BlockPos, value: u8) {
-            if pos.y < 0 || pos.y >= CHUNK_HEIGHT {
-                return;
-            }
-            let chunk = match self.get_chunk_mut(
-                Self::floor_div(pos.x, CHUNK_WIDTH),
-                Self::floor_div(pos.z, CHUNK_WIDTH),
-            ) {
-                Some(chunk) => chunk,
-                None => return,
-            };
-            chunk.set_block_light(
-                Self::floor_mod(pos.x, CHUNK_WIDTH) as usize,
-                pos.y as usize,
-                Self::floor_mod(pos.z, CHUNK_WIDTH) as usize,
-                value,
-            );
-        }
-
-        pub fn mark_changed(&mut self, pos: BlockPos) {
-            self.changed.push(pos);
-            if let Some(access) = self.access {
-                (access.mark_block_needs_update)(access.context, pos);
-            }
-        }
-
-        pub fn update_all_renderers(&mut self) {
-            if let Some(access) = self.access {
-                (access.update_all_renderers)(access.context);
-            }
-        }
-
-        /// PORT-STUB: neighbour notifications are not shimmed.
-        pub fn notify_block_change(&mut self, pos: BlockPos) {
-            self.mark_changed(pos);
-        }
-
-        pub fn set_block_with_notify(&mut self, pos: BlockPos, id: Block) {
-            if pos.y < 0 || pos.y >= CHUNK_HEIGHT {
-                return;
-            }
-            if self
-                .get_chunk(
-                    Self::floor_div(pos.x, CHUNK_WIDTH),
-                    Self::floor_div(pos.z, CHUNK_WIDTH),
-                )
-                .is_none()
-            {
-                return;
-            }
-            {
-                let chunk = self
-                    .get_chunk_mut(
-                        Self::floor_div(pos.x, CHUNK_WIDTH),
-                        Self::floor_div(pos.z, CHUNK_WIDTH),
-                    )
-                    .unwrap();
-                let local_x = Self::floor_mod(pos.x, CHUNK_WIDTH) as usize;
-                let local_z = Self::floor_mod(pos.z, CHUNK_WIDTH) as usize;
-                chunk.set_block(local_x, pos.y as usize, local_z, id);
-                chunk.set_block_metadata(local_x, pos.y as usize, local_z, 0);
-            }
-            // PORT-STUB: redstone.onBlockRemoved, leaf_decay.onBlockRemoved and
-            // World.onBlockAdded are not shimmed.
-            self.notify_block_change(pos);
-        }
-
-        pub fn set_block_metadata_with_notify(&mut self, pos: BlockPos, meta: u8) {
-            if pos.y < 0 || pos.y >= CHUNK_HEIGHT {
-                return;
-            }
-            if self
-                .get_chunk(
-                    Self::floor_div(pos.x, CHUNK_WIDTH),
-                    Self::floor_div(pos.z, CHUNK_WIDTH),
-                )
-                .is_none()
-            {
-                return;
-            }
-            self.set_block_metadata(pos, meta);
-            self.notify_block_change(pos);
-        }
-
-        pub fn set_time(&mut self, time: i64) {
-            self.time = time;
-        }
-
-        pub fn skip_to_dawn(&mut self) {
-            let tomorrow = self.time + Self::TICKS_PER_DAY;
-            self.time = tomorrow - tomorrow.rem_euclid(Self::TICKS_PER_DAY);
-        }
-
-        pub fn celestial_angle(&self, partial_ticks: f32) -> f32 {
-            let day_time: f32 = self.time.rem_euclid(Self::TICKS_PER_DAY) as f32;
-            let mut fraction = (day_time + partial_ticks) / Self::TICKS_PER_DAY as f32 - 0.25;
-            if fraction < 0.0 {
-                fraction += 1.0;
-            }
-            if fraction > 1.0 {
-                fraction -= 1.0;
-            }
-
-            let linear = fraction;
-            let eased_f64 = ((linear as f64 * std::f64::consts::PI).cos() + 1.0) / 2.0;
-            let eased: f32 = 1.0 - eased_f64 as f32;
-            linear + (eased - linear) / 3.0
-        }
-
-        pub fn calculate_skylight_subtracted(&self, partial_ticks: f32) -> u8 {
-            let angle = self.celestial_angle(partial_ticks);
-            let darkness = (1.0
-                - (math::util::cos(angle * std::f32::consts::PI * 2.0) * 2.0 + 0.5))
-                .clamp(0.0, 1.0);
-
-            let mut daylight: f64 = 1.0 - f64::from(darkness);
-            daylight *= 1.0 - f64::from(self.weather.rain_strength(partial_ticks) * 5.0) / 16.0;
-            daylight *= 1.0 - f64::from(self.weather.thunder_strength(partial_ticks) * 5.0) / 16.0;
-            ((1.0 - daylight) * 11.0) as u8
-        }
-
-        pub fn tick_weather(&mut self) {
-            if !self.has_sky {
-                return;
-            }
-            self.weather.tick(&mut self.rand);
-        }
-
-        /// PORT-STUB: random block ticks, frost, lightning strikes and cave
-        /// ambience are not shimmed.
-        pub fn tick_random_blocks(&mut self, _center_chunk_x: i32, _center_chunk_z: i32) {}
-
-        pub fn take_strikes(&self) -> &[BlockPos] {
-            &self.strikes
-        }
-
-        pub fn clear_strikes(&mut self) {
-            self.strikes.clear();
-        }
-
-        /// PORT-STUB: scheduled block updates are not shimmed.
-        pub fn tick_updates(&mut self) {}
-
-        /// PORT-STUB: furnace ticking is not shimmed.
-        pub fn tick_furnaces(&mut self) {}
-
-        /// PORT-STUB: orphan tile-entity cleanup is not shimmed.
-        pub fn spill_orphan_chests(&mut self) {}
-
-        pub fn spill_orphan_jukeboxes(&mut self) {}
-
-        pub fn forget_orphan_notes(&mut self) {}
-
-        pub fn spill_orphan_dispensers(&mut self) {}
-
-        pub fn tick_pistons(&mut self) {}
-
-        pub fn forget_orphan_spawners(&mut self) {}
-    }
-
-    /// PORT-STUB: `src/world/light.zig`.
-    pub mod light {
-        use super::World;
-
-        pub fn relight_chunk(_world_map: &mut World, _chunk_x: i32, _chunk_z: i32) {}
-    }
-
-    /// PORT-STUB: `src/world/redstone.zig`. Only the pressure-plate collision
-    /// and the redstone ore glow are mirrored, without power propagation.
-    pub mod redstone {
-        use super::{Block, BlockPos, World};
-
-        pub fn on_entity_collided(world_map: &mut World, pos: BlockPos) {
-            let id = world_map.get_block(pos);
-            if id != Block::pressure_plate_stone && id != Block::pressure_plate_planks {
-                return;
-            }
-            if world_map.get_block_metadata(pos) == 1 {
-                return;
-            }
-            world_map.set_block_metadata(pos, 1);
-        }
-
-        pub fn light_redstone_ore(world_map: &mut World, pos: BlockPos) {
-            if world_map.get_block(pos) != Block::ore_redstone {
-                return;
-            }
-            world_map.set_block_with_notify(pos, Block::ore_redstone_glowing);
-        }
-    }
-
-    /// PORT-STUB: `src/world/farming.zig`. Trampling farmland is not shimmed.
-    pub mod farming {
-        use super::{BlockPos, World};
-
-        pub fn trample(_world_map: &mut World, _pos: BlockPos) {}
-    }
-
-    /// PORT-STUB: `src/world/portal.zig`, with the frame search and fill kept
-    /// from the original.
-    #[allow(non_upper_case_globals)]
-    pub mod portal {
-        use super::{Block, BlockPos, World};
-
-        pub const frame_width: i32 = 2;
-        pub const frame_height: i32 = 3;
-
-        fn block_at(world_map: &World, pos: BlockPos) -> Block {
-            world_map.get_block(pos)
-        }
-
-        fn set_block_at(world_map: &mut World, pos: BlockPos, id: Block) {
-            world_map.set_block_with_notify(pos, id);
-        }
-
-        pub fn try_create(world_map: &mut World, origin: BlockPos) -> bool {
-            let mut pos = origin;
-
-            let mut step_x: i32 = 0;
-            let mut step_z: i32 = 0;
-            if block_at(world_map, pos.offset(-1, 0, 0)) == Block::obsidian
-                || block_at(world_map, pos.offset(1, 0, 0)) == Block::obsidian
-            {
-                step_x = 1;
-            }
-            if block_at(world_map, pos.offset(0, 0, -1)) == Block::obsidian
-                || block_at(world_map, pos.offset(0, 0, 1)) == Block::obsidian
-            {
-                step_z = 1;
-            }
-            if step_x == step_z {
-                return false;
-            }
-
-            if block_at(world_map, pos.offset(-step_x, 0, -step_z)) == Block::air {
-                pos = pos.offset(-step_x, 0, -step_z);
-            }
-
-            for across in -1..=frame_width {
-                for up in -1..=frame_height {
-                    let on_frame = across == -1
-                        || across == frame_width
-                        || up == -1
-                        || up == frame_height;
-                    if (across == -1 || across == frame_width)
-                        && (up == -1 || up == frame_height)
-                    {
-                        continue;
-                    }
-
-                    let found = block_at(world_map, pos.offset(step_x * across, up, step_z * across));
-                    if on_frame {
-                        if found != Block::obsidian {
-                            return false;
-                        }
-                    } else if found != Block::air && found != Block::fire {
-                        return false;
-                    }
-                }
-            }
-
-            // PORT-STUB: `editing_blocks` is not tracked by the shim world.
-            for across in 0..frame_width {
-                for up in 0..frame_height {
-                    set_block_at(
-                        world_map,
-                        pos.offset(step_x * across, up, step_z * across),
-                        Block::portal,
-                    );
-                }
-            }
-            true
-        }
-    }
-
-    /// PORT-STUB: `src/world/tnt.zig`. Priming only records the lit block.
-    #[allow(non_upper_case_globals)]
-    pub mod tnt {
-        use super::{BlockPos, PrimedTnt, World};
-
-        pub const fuse_ticks: i32 = 80;
-
-        pub fn prime_by_player(world_map: &mut World, pos: BlockPos) {
-            world_map.primed.push(PrimedTnt {
-                pos,
-                fuse: fuse_ticks,
-            });
+    fn skeleton_spec() -> Spec {
+        Spec {
+            width: 0.6,
+            height: 1.8,
+            max_health: 20,
+            step_height: 0.5,
+            ..Spec::default()
         }
     }
 }
 
-/// PORT-STUB: `src/game/physics.zig` is not ported here; the cell walk of an
-// bounding box is mirrored exactly, the world queries are simplified.
-#[allow(dead_code)]
-pub mod physics {
-    use super::math;
-    use super::world::{Block, World};
-    use super::Aabb;
-    use super::BlockPos;
-
-    pub const COLLIDED_INSET: f64 = 0.001;
-
-    pub struct TouchedCells {
-        min: [i32; 3],
-        max: [i32; 3],
-        cursor: [i32; 3],
-        exhausted: bool,
-    }
-
-    impl TouchedCells {
-        pub fn next(&mut self) -> Option<[i32; 3]> {
-            if self.exhausted {
-                return None;
-            }
-            let cell = self.cursor;
-            self.cursor[2] += 1;
-            if self.cursor[2] > self.max[2] {
-                self.cursor[2] = self.min[2];
-                self.cursor[1] += 1;
-                if self.cursor[1] > self.max[1] {
-                    self.cursor[1] = self.min[1];
-                    self.cursor[0] += 1;
-                    if self.cursor[0] > self.max[0] {
-                        self.exhausted = true;
-                    }
-                }
-            }
-            Some(cell)
-        }
-    }
-
-    pub fn touched_cells(box_: Aabb) -> TouchedCells {
-        let min: [i32; 3] = [
-            math::util::floor_double(box_.min_x + COLLIDED_INSET),
-            math::util::floor_double(box_.min_y + COLLIDED_INSET),
-            math::util::floor_double(box_.min_z + COLLIDED_INSET),
-        ];
-        let max: [i32; 3] = [
-            math::util::floor_double(box_.max_x - COLLIDED_INSET),
-            math::util::floor_double(box_.max_y - COLLIDED_INSET),
-            math::util::floor_double(box_.max_z - COLLIDED_INSET),
-        ];
-        TouchedCells {
-            min,
-            max,
-            cursor: min,
-            exhausted: min[0] > max[0] || min[1] > max[1] || min[2] > max[2],
-        }
-    }
-
-    /// PORT-STUB: World.chunksExist is not shimmed; a missing chunk reads air.
-    pub fn count_touched_blocks(world_map: &World, box_: Aabb, id: Block) -> u32 {
-        let mut cells = touched_cells(box_);
-        let mut count: u32 = 0;
-        while let Some(cell) = cells.next() {
-            if world_map.get_block(BlockPos::new(cell[0], cell[1], cell[2])) == id {
-                count += 1;
-            }
-        }
-        count
-    }
-
-    pub fn touches_block(world_map: &World, box_: Aabb, id: Block) -> bool {
-        count_touched_blocks(world_map, box_, id) > 0
-    }
-}
-
-/// PORT-STUB: `src/game/mob_spawner.zig`. Spawners are ticked by the world;
-/// the shim does nothing.
+/// PORT-STUB: `rosebed-mobs`' `mob_spawner` ticks through its own internal
+/// shim `Entities`/`Players` (raw-pointer mob storage), which cannot hold this
+/// hub's value-based entity list. The context keeps the shape Level.zig
+/// passes and the body stays a no-op, exactly as before.
 pub mod mob_spawner {
-    use super::animal::Players;
+    use rosebed_animal::animal::Players;
+    use rosebed_world::world::World;
+
     use super::entities::Entities;
-    use super::world::World;
 
     pub struct Context<'a> {
         pub entities: &'a mut Entities,
         pub world_map: &'a mut World,
-        pub players: Players,
+        pub players: Players<'a>,
         pub world_seed: i64,
-        // PORT-STUB: Zig also passes `gpa` and `*JavaRandom`; the RNG lives in
-        // `world_map` here and allocation errors do not exist in Rust.
     }
 
     pub fn tick_all(_context: Context<'_>) {}
 }
 
-/// PORT-STUB: `src/game/spawner.zig`. Natural and sleep spawning are not
-/// shimmed; no mobs are ever spawned.
+/// PORT-STUB: `rosebed-mobs`' `spawner` is bound to its internal shim
+/// `Entities`/`Animal`, not this hub's list, so it cannot be called here.
+/// Natural and sleep spawning stay no-ops, exactly as before.
 pub mod spawner {
-    use super::animal::PlayerView;
+    use rosebed_animal::animal::PlayerView;
+    use rosebed_world::world::World;
+
     use super::entities::Entities;
-    use super::world::{Dimension, World};
+    use super::world::Dimension;
     use super::PlayerRef;
 
     pub fn perform_spawning(
@@ -2265,16 +1365,18 @@ pub mod spawner {
 
 #[cfg(test)]
 mod tests {
+    use rosebed_core::world::java_random::JavaRandom;
+
     use super::*;
 
     fn test_level() -> Level {
-        let mut level = Level::init(world::Generator::init(world::Dimension::overworld, 1));
+        let mut level = Level::init(world::Generator::init(world::Dimension::Overworld, 1));
 
         for chunk_x in -1..=1 {
             for chunk_z in -1..=1 {
                 let chunk = level.world_map.create_chunk(chunk_x, chunk_z);
-                for x in 0..world::CHUNK_WIDTH as usize {
-                    for z in 0..world::CHUNK_WIDTH as usize {
+                for x in 0..world::CHUNK_WIDTH as u32 {
+                    for z in 0..world::CHUNK_WIDTH as u32 {
                         chunk.set_block(x, 0, z, world::Block::stone);
                         chunk.set_sky_light(x, 1, z, 15);
                     }
@@ -2723,13 +1825,13 @@ mod tests {
 
     #[test]
     fn the_nether_spawns_none_of_the_overworlds_animals() {
-        let mut level = Level::init(world::Generator::init(world::Dimension::nether, 1));
+        let mut level = Level::init(world::Generator::init(world::Dimension::Nether, 1));
 
         for chunk_x in -1..=1 {
             for chunk_z in -1..=1 {
                 let chunk = level.world_map.create_chunk(chunk_x, chunk_z);
-                for x in 0..world::CHUNK_WIDTH as usize {
-                    for z in 0..world::CHUNK_WIDTH as usize {
+                for x in 0..world::CHUNK_WIDTH as u32 {
+                    for z in 0..world::CHUNK_WIDTH as u32 {
                         chunk.set_block(x, 0, z, world::Block::netherrack);
                     }
                 }
