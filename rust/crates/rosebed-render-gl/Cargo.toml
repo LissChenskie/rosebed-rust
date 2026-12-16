@@ -1,0 +1,10 @@
+[package]
+name = "rosebed-render-gl"
+description = "Rust port of rosebed's OpenGL render glue (text wrapping, shader wrapper, terrain shader sources, biome colorizer)."
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+repository = "https://github.com/LissChenskie/rosebed-rust"
+
+[dependencies]
+rosebed-core = { path = "../rosebed-core" }

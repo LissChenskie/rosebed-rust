@@ -1,0 +1,495 @@
+//! Port of `src/render/Shader.zig`.
+//!
+//! The original talks to the generated `gl` OpenGL bindings. Those bindings
+//! are external and will become a Rust crate later, so the GL entry points the
+//! shader wrapper actually calls sit behind the [`Gl`] trait, keeping the same
+//! names. Everything else - uniform layout, compile/link error handling, the
+//! alpha-cutoff default - mirrors the Zig original.
+
+pub const DEFAULT_ALPHA_CUTOFF: f32 = 0.1;
+
+/// `gl.FALSE` from the OpenGL headers.
+pub const FALSE: i32 = 0;
+/// `gl.VERTEX_SHADER`.
+pub const VERTEX_SHADER: u32 = 0x8B31;
+/// `gl.FRAGMENT_SHADER`.
+pub const FRAGMENT_SHADER: u32 = 0x8B30;
+/// `gl.COMPILE_STATUS`.
+pub const COMPILE_STATUS: u32 = 0x8B81;
+/// `gl.LINK_STATUS`.
+pub const LINK_STATUS: u32 = 0x8B82;
+
+/// `gl.uint`: GLuint.
+pub type GlUint = u32;
+/// `gl.int`: GLint.
+pub type GlInt = i32;
+/// `gl.@"enum"`: GLenum.
+pub type GlEnum = u32;
+/// `gl.sizei`: GLsizei.
+pub type GlSizei = i32;
+
+/// Uniform names, in declaration order: the variant's index is its backing
+/// integer, exactly like the Zig enum.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(usize)]
+pub enum Uniform {
+    UAlphaCutoff,
+    UAlphaTest,
+    UAtlas,
+    UFogColor,
+    UFogDensity,
+    UFogEnabled,
+    UFogEnd,
+    UFogExponential,
+    UFogStart,
+    UModelOffset,
+    UTextured,
+    UTint,
+    UViewProj,
+}
+
+impl Uniform {
+    pub const ALL: [Uniform; 13] = [
+        Uniform::UAlphaCutoff,
+        Uniform::UAlphaTest,
+        Uniform::UAtlas,
+        Uniform::UFogColor,
+        Uniform::UFogDensity,
+        Uniform::UFogEnabled,
+        Uniform::UFogEnd,
+        Uniform::UFogExponential,
+        Uniform::UFogStart,
+        Uniform::UModelOffset,
+        Uniform::UTextured,
+        Uniform::UTint,
+        Uniform::UViewProj,
+    ];
+
+    /// The GLSL name queried with `glGetUniformLocation`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Uniform::UAlphaCutoff => "u_alpha_cutoff",
+            Uniform::UAlphaTest => "u_alpha_test",
+            Uniform::UAtlas => "u_atlas",
+            Uniform::UFogColor => "u_fog_color",
+            Uniform::UFogDensity => "u_fog_density",
+            Uniform::UFogEnabled => "u_fog_enabled",
+            Uniform::UFogEnd => "u_fog_end",
+            Uniform::UFogExponential => "u_fog_exponential",
+            Uniform::UFogStart => "u_fog_start",
+            Uniform::UModelOffset => "u_model_offset",
+            Uniform::UTextured => "u_textured",
+            Uniform::UTint => "u_tint",
+            Uniform::UViewProj => "u_view_proj",
+        }
+    }
+}
+
+/// Number of members of [`Uniform`], i.e. `uniform_count` in the original.
+pub const UNIFORM_COUNT: usize = Uniform::ALL.len();
+
+// PORT-STUB: the `gl` OpenGL bindings are external and not ported. This trait
+// extracts exactly the GL entry points `Shader.zig` calls, with the same names
+// in snake_case. A real implementation arrives with the Rust gl crate.
+pub trait Gl {
+    fn create_shader(&mut self, kind: GlEnum) -> GlUint;
+    fn shader_source(&mut self, shader: GlUint, source: &str);
+    fn compile_shader(&mut self, shader: GlUint);
+    fn get_shader_iv(&mut self, shader: GlUint, pname: GlEnum, params: &mut GlInt);
+    fn get_shader_info_log(&mut self, shader: GlUint, log: &mut [u8]) -> GlSizei;
+    fn delete_shader(&mut self, shader: GlUint);
+    fn create_program(&mut self) -> GlUint;
+    fn attach_shader(&mut self, program: GlUint, shader: GlUint);
+    fn link_program(&mut self, program: GlUint);
+    fn get_program_iv(&mut self, program: GlUint, pname: GlEnum, params: &mut GlInt);
+    fn get_program_info_log(&mut self, program: GlUint, log: &mut [u8]) -> GlSizei;
+    fn get_uniform_location(&mut self, program: GlUint, name: &str) -> GlInt;
+    fn use_program(&mut self, program: GlUint);
+    fn uniform_matrix_4fv(
+        &mut self,
+        location: GlInt,
+        count: GlSizei,
+        transpose: u8,
+        value: &[f32; 16],
+    );
+    fn uniform_1i(&mut self, location: GlInt, value: GlInt);
+    fn uniform_1f(&mut self, location: GlInt, value: f32);
+    fn uniform_3f(&mut self, location: GlInt, v0: f32, v1: f32, v2: f32);
+    fn uniform_4f(&mut self, location: GlInt, v0: f32, v1: f32, v2: f32, v3: f32);
+    fn delete_program(&mut self, program: GlUint);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShaderError {
+    ShaderCompileFailed,
+    ProgramLinkFailed,
+}
+
+impl std::fmt::Display for ShaderError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ShaderError::ShaderCompileFailed => f.write_str("shader compile failed"),
+            ShaderError::ProgramLinkFailed => f.write_str("program link failed"),
+        }
+    }
+}
+
+impl std::error::Error for ShaderError {}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shader {
+    pub program: GlUint,
+    locations: [GlInt; UNIFORM_COUNT],
+}
+
+fn compile(gl: &mut dyn Gl, kind: GlEnum, source: &str) -> Result<GlUint, ShaderError> {
+    let shader = gl.create_shader(kind);
+    gl.shader_source(shader, source);
+    gl.compile_shader(shader);
+
+    let mut status: GlInt = 0;
+    gl.get_shader_iv(shader, COMPILE_STATUS, &mut status);
+    if status == FALSE {
+        let mut log = [0u8; 1024];
+        let len = gl.get_shader_info_log(shader, &mut log);
+        let len = (len.max(0) as usize).min(log.len());
+        eprintln!(
+            "shader compile error: {}",
+            String::from_utf8_lossy(&log[..len])
+        );
+        return Err(ShaderError::ShaderCompileFailed);
+    }
+    Ok(shader)
+}
+
+pub fn init(
+    gl: &mut dyn Gl,
+    vertex_source: &str,
+    fragment_source: &str,
+) -> Result<Shader, ShaderError> {
+    let vertex = compile(gl, VERTEX_SHADER, vertex_source)?;
+    let fragment = match compile(gl, FRAGMENT_SHADER, fragment_source) {
+        Ok(fragment) => fragment,
+        Err(error) => {
+            gl.delete_shader(vertex);
+            return Err(error);
+        }
+    };
+
+    let program = gl.create_program();
+    gl.attach_shader(program, vertex);
+    gl.attach_shader(program, fragment);
+    gl.link_program(program);
+    gl.delete_shader(vertex);
+    gl.delete_shader(fragment);
+
+    let mut status: GlInt = 0;
+    gl.get_program_iv(program, LINK_STATUS, &mut status);
+    if status == FALSE {
+        let mut log = [0u8; 1024];
+        let len = gl.get_program_info_log(program, &mut log);
+        let len = (len.max(0) as usize).min(log.len());
+        eprintln!("program link error: {}", String::from_utf8_lossy(&log[..len]));
+        return Err(ShaderError::ProgramLinkFailed);
+    }
+
+    let mut locations: [GlInt; UNIFORM_COUNT] = [0; UNIFORM_COUNT];
+    for (index, uniform) in Uniform::ALL.iter().enumerate() {
+        locations[index] = gl.get_uniform_location(program, uniform.name());
+    }
+
+    Ok(Shader { program, locations })
+}
+
+impl Shader {
+    pub fn init(
+        gl: &mut dyn Gl,
+        vertex_source: &str,
+        fragment_source: &str,
+    ) -> Result<Shader, ShaderError> {
+        init(gl, vertex_source, fragment_source)
+    }
+
+    fn location_of(&self, name: Uniform) -> GlInt {
+        self.locations[name as usize]
+    }
+
+    /// `Shader.use`: binds the program and resets the alpha cutoff.
+    pub fn use_program(&self, gl: &mut dyn Gl) {
+        gl.use_program(self.program);
+        self.set_float(gl, Uniform::UAlphaCutoff, DEFAULT_ALPHA_CUTOFF);
+    }
+
+    /// `Shader.setMat4`. The value is the column-major array; `Mat4::m` from
+    /// `rosebed_core::math` is exactly this `[f32; 16]`.
+    pub fn set_mat4(&self, gl: &mut dyn Gl, name: Uniform, value: [f32; 16]) {
+        let location = self.location_of(name);
+        gl.uniform_matrix_4fv(location, 1, FALSE as u8, &value);
+    }
+
+    pub fn set_int(&self, gl: &mut dyn Gl, name: Uniform, value: GlInt) {
+        let location = self.location_of(name);
+        gl.uniform_1i(location, value);
+    }
+
+    pub fn set_float(&self, gl: &mut dyn Gl, name: Uniform, value: f32) {
+        let location = self.location_of(name);
+        gl.uniform_1f(location, value);
+    }
+
+    pub fn set_vec3(&self, gl: &mut dyn Gl, name: Uniform, value: [f32; 3]) {
+        let location = self.location_of(name);
+        gl.uniform_3f(location, value[0], value[1], value[2]);
+    }
+
+    pub fn set_vec4(&self, gl: &mut dyn Gl, name: Uniform, value: [f32; 4]) {
+        let location = self.location_of(name);
+        gl.uniform_4f(location, value[0], value[1], value[2], value[3]);
+    }
+
+    pub fn deinit(&self, gl: &mut dyn Gl) {
+        gl.delete_program(self.program);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct MockGl {
+        next_shader: GlUint,
+        next_program: GlUint,
+        created_shaders: Vec<GlEnum>,
+        sources: Vec<(GlUint, String)>,
+        compiled: Vec<GlUint>,
+        attached: Vec<(GlUint, GlUint)>,
+        linked: Vec<GlUint>,
+        deleted_shaders: Vec<GlUint>,
+        deleted_programs: Vec<GlUint>,
+        used_programs: Vec<GlUint>,
+        uniform_names: Vec<String>,
+        ints: Vec<(GlInt, GlInt)>,
+        floats: Vec<(GlInt, f32)>,
+        vec3s: Vec<(GlInt, [f32; 3])>,
+        vec4s: Vec<(GlInt, [f32; 4])>,
+        mat4s: Vec<(GlInt, [f32; 16])>,
+        fail_compile: bool,
+        fail_link: bool,
+    }
+
+    impl MockGl {
+        fn new() -> MockGl {
+            MockGl {
+                next_shader: 1,
+                next_program: 100,
+                ..MockGl::default()
+            }
+        }
+    }
+
+    fn write_log(dst: &mut [u8], message: &[u8]) -> GlSizei {
+        let len = message.len().min(dst.len());
+        dst[..len].copy_from_slice(&message[..len]);
+        len as GlSizei
+    }
+
+    impl Gl for MockGl {
+        fn create_shader(&mut self, kind: GlEnum) -> GlUint {
+            self.created_shaders.push(kind);
+            let shader = self.next_shader;
+            self.next_shader += 1;
+            shader
+        }
+
+        fn shader_source(&mut self, shader: GlUint, source: &str) {
+            self.sources.push((shader, source.to_string()));
+        }
+
+        fn compile_shader(&mut self, shader: GlUint) {
+            self.compiled.push(shader);
+        }
+
+        fn get_shader_iv(&mut self, _shader: GlUint, pname: GlEnum, params: &mut GlInt) {
+            assert_eq!(pname, COMPILE_STATUS);
+            *params = if self.fail_compile { FALSE } else { 1 };
+        }
+
+        fn get_shader_info_log(&mut self, _shader: GlUint, log: &mut [u8]) -> GlSizei {
+            write_log(log, b"compile failed")
+        }
+
+        fn delete_shader(&mut self, shader: GlUint) {
+            self.deleted_shaders.push(shader);
+        }
+
+        fn create_program(&mut self) -> GlUint {
+            let program = self.next_program;
+            self.next_program += 1;
+            program
+        }
+
+        fn attach_shader(&mut self, program: GlUint, shader: GlUint) {
+            self.attached.push((program, shader));
+        }
+
+        fn link_program(&mut self, program: GlUint) {
+            self.linked.push(program);
+        }
+
+        fn get_program_iv(&mut self, _program: GlUint, pname: GlEnum, params: &mut GlInt) {
+            assert_eq!(pname, LINK_STATUS);
+            *params = if self.fail_link { FALSE } else { 1 };
+        }
+
+        fn get_program_info_log(&mut self, _program: GlUint, log: &mut [u8]) -> GlSizei {
+            write_log(log, b"link failed")
+        }
+
+        fn get_uniform_location(&mut self, _program: GlUint, name: &str) -> GlInt {
+            self.uniform_names.push(name.to_string());
+            Uniform::ALL
+                .iter()
+                .position(|uniform| uniform.name() == name)
+                .expect("unknown uniform") as GlInt
+        }
+
+        fn use_program(&mut self, program: GlUint) {
+            self.used_programs.push(program);
+        }
+
+        fn uniform_matrix_4fv(
+            &mut self,
+            location: GlInt,
+            count: GlSizei,
+            transpose: u8,
+            value: &[f32; 16],
+        ) {
+            assert_eq!(count, 1);
+            assert_eq!(transpose, FALSE as u8);
+            self.mat4s.push((location, *value));
+        }
+
+        fn uniform_1i(&mut self, location: GlInt, value: GlInt) {
+            self.ints.push((location, value));
+        }
+
+        fn uniform_1f(&mut self, location: GlInt, value: f32) {
+            self.floats.push((location, value));
+        }
+
+        fn uniform_3f(&mut self, location: GlInt, v0: f32, v1: f32, v2: f32) {
+            self.vec3s.push((location, [v0, v1, v2]));
+        }
+
+        fn uniform_4f(&mut self, location: GlInt, v0: f32, v1: f32, v2: f32, v3: f32) {
+            self.vec4s.push((location, [v0, v1, v2, v3]));
+        }
+
+        fn delete_program(&mut self, program: GlUint) {
+            self.deleted_programs.push(program);
+        }
+    }
+
+    #[test]
+    fn init_compiles_attaches_links_and_queries_every_uniform_in_order() {
+        let mut gl = MockGl::new();
+        let shader = Shader::init(&mut gl, "vertex", "fragment").unwrap();
+
+        assert_eq!(shader.program, 100);
+        assert_eq!(gl.created_shaders, vec![VERTEX_SHADER, FRAGMENT_SHADER]);
+        assert_eq!(
+            gl.sources,
+            vec![(1, "vertex".to_string()), (2, "fragment".to_string())]
+        );
+        assert_eq!(gl.compiled, vec![1, 2]);
+        assert_eq!(gl.attached, vec![(100, 1), (100, 2)]);
+        assert_eq!(gl.linked, vec![100]);
+        assert_eq!(gl.deleted_shaders, vec![1, 2]);
+
+        let expected: Vec<String> = Uniform::ALL
+            .iter()
+            .map(|uniform| uniform.name().to_string())
+            .collect();
+        assert_eq!(gl.uniform_names, expected);
+    }
+
+    #[test]
+    fn use_binds_the_program_then_resets_the_alpha_cutoff() {
+        let mut gl = MockGl::new();
+        let shader = Shader::init(&mut gl, "vertex", "fragment").unwrap();
+        shader.use_program(&mut gl);
+
+        assert_eq!(gl.used_programs, vec![100]);
+        assert_eq!(
+            gl.floats,
+            vec![(Uniform::UAlphaCutoff as GlInt, DEFAULT_ALPHA_CUTOFF)]
+        );
+    }
+
+    #[test]
+    fn setters_dispatch_to_the_location_of_their_uniform() {
+        let mut gl = MockGl::new();
+        let shader = Shader::init(&mut gl, "vertex", "fragment").unwrap();
+
+        shader.set_int(&mut gl, Uniform::UFogEnabled, 1);
+        shader.set_float(&mut gl, Uniform::UFogDensity, 0.5);
+        shader.set_vec3(&mut gl, Uniform::UFogColor, [1.0, 2.0, 3.0]);
+        shader.set_vec4(&mut gl, Uniform::UTint, [4.0, 5.0, 6.0, 7.0]);
+        let mut matrix = [0.0f32; 16];
+        for (index, value) in matrix.iter_mut().enumerate() {
+            *value = index as f32;
+        }
+        shader.set_mat4(&mut gl, Uniform::UViewProj, matrix);
+
+        assert_eq!(gl.ints, vec![(Uniform::UFogEnabled as GlInt, 1)]);
+        assert_eq!(gl.floats, vec![(Uniform::UFogDensity as GlInt, 0.5)]);
+        assert_eq!(
+            gl.vec3s,
+            vec![(Uniform::UFogColor as GlInt, [1.0, 2.0, 3.0])]
+        );
+        assert_eq!(
+            gl.vec4s,
+            vec![(Uniform::UTint as GlInt, [4.0, 5.0, 6.0, 7.0])]
+        );
+        assert_eq!(gl.mat4s, vec![(Uniform::UViewProj as GlInt, matrix)]);
+    }
+
+    #[test]
+    fn a_shader_compile_failure_is_reported_without_creating_a_program() {
+        let mut gl = MockGl::new();
+        gl.fail_compile = true;
+
+        assert_eq!(
+            Shader::init(&mut gl, "vertex", "fragment").unwrap_err(),
+            ShaderError::ShaderCompileFailed
+        );
+        assert_eq!(gl.created_shaders, vec![VERTEX_SHADER]);
+        assert!(gl.linked.is_empty());
+        assert!(gl.deleted_shaders.is_empty());
+        assert!(gl.uniform_names.is_empty());
+    }
+
+    #[test]
+    fn a_program_link_failure_is_reported_after_the_shaders_are_deleted() {
+        let mut gl = MockGl::new();
+        gl.fail_link = true;
+
+        assert_eq!(
+            Shader::init(&mut gl, "vertex", "fragment").unwrap_err(),
+            ShaderError::ProgramLinkFailed
+        );
+        assert_eq!(gl.linked, vec![100]);
+        assert_eq!(gl.deleted_shaders, vec![1, 2]);
+        assert!(gl.uniform_names.is_empty());
+    }
+
+    #[test]
+    fn deinit_deletes_the_program() {
+        let mut gl = MockGl::new();
+        let shader = Shader::init(&mut gl, "vertex", "fragment").unwrap();
+        shader.deinit(&mut gl);
+
+        assert_eq!(gl.deleted_programs, vec![100]);
+    }
+}
