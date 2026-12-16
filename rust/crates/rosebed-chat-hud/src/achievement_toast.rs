@@ -2,14 +2,18 @@
 //!
 //! The sliding achievement toast in the top-right corner: either a "taken"
 //! banner with the achievement title, or a hint with the wrapped description.
-//! `game.achievements`, `Atlas`, `gui`, `MeshBuilder` and `text_wrap` come
-//! from the local `PORT-STUB` shims; see the crate root.
+//! `text_wrap` is the real `rosebed-render-gl` port, `MeshBuilder` is the real
+//! `rosebed-render-core` port and the GL bindings are the real `rosebed-gl`
+//! crate; `game.achievements`, `Atlas`, `gui` and `Font` still come from the
+//! local `PORT-STUB` shims; see the crate root.
+
+use rosebed_gl::Gl;
+use rosebed_render_core::mesh_builder::MeshBuilder;
+use rosebed_render_gl::text_wrap;
 
 use crate::atlas_shim::Uv;
 use crate::game_shim::achievements;
 use crate::gui_shim::{self as gui, Ui};
-use crate::mesh_builder_shim::MeshBuilder;
-use crate::text_wrap_shim as text_wrap;
 
 pub const WINDOW_WIDTH: f32 = 160.0;
 pub const WINDOW_HEIGHT: f32 = 32.0;
@@ -113,7 +117,7 @@ fn window_uv() -> Uv {
 
 /// `achievement_toast.draw`: the toast window, its text and the achievement
 /// icon.
-pub fn draw(ui: Ui, state: State, now_ms: f64, inventory_key: &[u8]) {
+pub fn draw(gl: &mut dyn Gl, ui: Ui, state: State, now_ms: f64, inventory_key: &[u8]) {
     let Some(id) = state.shown else {
         return;
     };
@@ -125,7 +129,7 @@ pub fn draw(ui: Ui, state: State, now_ms: f64, inventory_key: &[u8]) {
     let x = ui.res.width - WINDOW_WIDTH;
     let y: f32 = slide_offset(state.progress(now_ms)) as f32;
 
-    gui::begin_overlay();
+    gui::begin_overlay(gl);
 
     let mut window = MeshBuilder::default();
     gui::append_rect(
@@ -137,7 +141,7 @@ pub fn draw(ui: Ui, state: State, now_ms: f64, inventory_key: &[u8]) {
         window_uv(),
         ui.res,
     );
-    gui::draw_textured_mesh(&window, ui.shader, ui.textures.achievement);
+    gui::draw_textured_mesh(gl, &window, ui.shader, ui.textures.achievement);
 
     let mut text = MeshBuilder::default();
     match state.kind {
@@ -179,7 +183,7 @@ pub fn draw(ui: Ui, state: State, now_ms: f64, inventory_key: &[u8]) {
             );
         }
     }
-    gui::draw_textured_mesh(&text, ui.shader, ui.font);
+    gui::draw_textured_mesh(gl, &text, ui.shader, ui.font);
 
     let mut blocks = MeshBuilder::default();
     let mut items = MeshBuilder::default();
@@ -200,10 +204,10 @@ pub fn draw(ui: Ui, state: State, now_ms: f64, inventory_key: &[u8]) {
         y + ICON_Y,
         ui.res,
     );
-    gui::draw_textured_mesh(&blocks, ui.shader, ui.textures.terrain);
-    gui::draw_textured_mesh(&items, ui.shader, ui.textures.items);
+    gui::draw_textured_mesh(gl, &blocks, ui.shader, ui.textures.terrain);
+    gui::draw_textured_mesh(gl, &items, ui.shader, ui.textures.items);
 
-    gui::end_overlay();
+    gui::end_overlay(gl);
 }
 
 /// `achievement_toast.argb`: unpack a packed ARGB integer into RGBA bytes.

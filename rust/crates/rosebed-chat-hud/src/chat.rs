@@ -2,12 +2,15 @@
 //!
 //! The chat backlog: lines fade out over [`FADE_TICKS`] ticks, history is
 //! navigated by depth (newest first) and the open input line is drawn with a
-//! blinking cursor. `gui`, `Font` and `MeshBuilder` come from the local
-//! `PORT-STUB` shims; see the crate root.
+//! blinking cursor. The GL bindings are the real `rosebed-gl` crate and
+//! `MeshBuilder` is the real `rosebed-render-core` port; `gui` and `Font`
+//! still come from the local `PORT-STUB` shims; see the crate root.
+
+use rosebed_gl::Gl;
+use rosebed_render_core::mesh_builder::MeshBuilder;
 
 use crate::font_shim::Font;
 use crate::gui_shim::{self as gui, Ui};
-use crate::mesh_builder_shim::MeshBuilder;
 
 pub const MAX_MESSAGE_LENGTH: usize = 100;
 pub const MAX_LINES: usize = 50;
@@ -285,8 +288,8 @@ impl State {
 }
 
 /// `chat.draw`: the fading backlog and, when open, the input line.
-pub fn draw(ui: Ui, state: &State) {
-    gui::begin_overlay();
+pub fn draw(gl: &mut dyn Gl, ui: Ui, state: &State) {
+    gui::begin_overlay(gl);
 
     let mut backgrounds = MeshBuilder::default();
     let mut text = MeshBuilder::default();
@@ -360,10 +363,10 @@ pub fn draw(ui: Ui, state: &State) {
         );
     }
 
-    gui::draw_color_mesh(&backgrounds, ui.shader);
-    gui::draw_textured_mesh(&text, ui.shader, ui.font);
+    gui::draw_color_mesh(gl, &backgrounds, ui.shader);
+    gui::draw_textured_mesh(gl, &text, ui.shader, ui.font);
 
-    gui::end_overlay();
+    gui::end_overlay(gl);
 }
 
 #[cfg(test)]

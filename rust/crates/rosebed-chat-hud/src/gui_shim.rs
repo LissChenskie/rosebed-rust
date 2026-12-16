@@ -3,15 +3,21 @@
 // Only what the three ported renderers reach is extracted: the `Ui` context,
 // its `Scaled` resolution, the overlay begin/end, the rectangle and text mesh
 // appends, the mesh draw calls, the pixel-UV helper and the stack-icon entry
-// point. The Zig allocator arguments are dropped (Rust owns its buffers);
-// shader uniforms, GPU mesh upload and the 3D block icon need the `gl`
-// bindings and the `world` block registry, so those calls stay stubbed.
+// point. `MeshBuilder` is the real `rosebed-render-core` port and the GL entry
+// points come from the real `rosebed-gl` crate. The `Ui` context itself,
+// `Shader`, the texture handles and the draw-call plumbing stay local: the
+// `rosebed-gui` port carries its own `PORT-STUB` shims and a different shape,
+// and shader uniforms, GPU mesh upload and the 3D block icon still need the
+// `world` block registry. The Zig allocator arguments are dropped (Rust owns
+// its buffers).
+
+use rosebed_gl::constants as gl;
+use rosebed_gl::Gl;
+use rosebed_render_core::mesh_builder::MeshBuilder;
 
 use crate::atlas_shim::Uv;
 use crate::font_shim::{self, Font};
 use crate::game_shim::Stack;
-use crate::gl_shim as gl;
-use crate::mesh_builder_shim::MeshBuilder;
 
 pub const GUI_TEXTURE_SIZE: f32 = 256.0;
 
@@ -45,26 +51,32 @@ impl Default for Scaled {
     }
 }
 
-// PORT-STUB: opaque `Shader` handle (`Shader.zig` is ported in
-// rosebed-render-gl, but it needs the GL bindings).
+// PORT-STUB: opaque `Shader` handle. `Shader.zig` is ported in
+// rosebed-render-gl, but that port keeps its own GL shim shape and this crate
+// only needs an opaque handle to thread through the draw calls.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Shader;
 
 /// Anything an atlas can bind as a texture source.
 pub trait Bind {
-    fn bind(&self);
+    fn bind(&self, gl: &mut dyn Gl);
 }
 
-// PORT-STUB: opaque texture handle standing in for `Atlas`'s GL texture.
+// PORT-STUB: texture handle standing in for `Atlas`'s GL texture; only the
+// GL texture name is modelled.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Texture;
+pub struct Texture(pub u32);
 
 impl Bind for Texture {
-    fn bind(&self) {}
+    fn bind(&self, gl: &mut dyn Gl) {
+        gl.bind_texture(gl::TEXTURE_2D, self.0);
+    }
 }
 
 impl Bind for Font {
-    fn bind(&self) {}
+    fn bind(&self, gl: &mut dyn Gl) {
+        gl.bind_texture(gl::TEXTURE_2D, self.texture);
+    }
 }
 
 /// The texture atlases `Ui` carries; only the ones the ported files use.
@@ -134,15 +146,15 @@ pub fn append_rect(mesh: &mut MeshBuilder, x: f32, y: f32, w: f32, h: f32, uv: U
 }
 
 /// `gui.beginOverlay`: disable depth testing and enable alpha blending.
-pub fn begin_overlay() {
-    gl::disable(gl::DEPTH_TEST);
-    gl::enable(gl::BLEND);
-    gl::blend_func(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA);
+pub fn begin_overlay(gl: &mut dyn Gl) {
+    gl.disable(gl::DEPTH_TEST);
+    gl.enable(gl::BLEND);
+    gl.blend_func(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA);
 }
 
-pub fn end_overlay() {
-    gl::disable(gl::BLEND);
-    gl::enable(gl::DEPTH_TEST);
+pub fn end_overlay(gl: &mut dyn Gl) {
+    gl.disable(gl::BLEND);
+    gl.enable(gl::DEPTH_TEST);
 }
 
 fn append_glyphs(
@@ -206,22 +218,27 @@ pub fn shadow_color(color: [u8; 4]) -> [u8; 4] {
 
 /// `gui.drawTexturedMesh`: nothing to do for an empty mesh; otherwise bind the
 /// texture and draw it.
-pub fn draw_textured_mesh<M: Bind>(mesh: &MeshBuilder, _shader: Shader, texture: M) {
+pub fn draw_textured_mesh<M: Bind>(
+    gl: &mut dyn Gl,
+    mesh: &MeshBuilder,
+    _shader: Shader,
+    texture: M,
+) {
     if mesh.vertices.is_empty() {
         return;
     }
-    texture.bind();
-    // PORT-STUB: shader uniform setup, GpuMesh upload and the draw call need
-    // the GL bindings.
+    texture.bind(gl);
+    // PORT-STUB: shader uniform setup, GpuMesh upload and the draw call are
+    // not ported yet.
 }
 
 /// `gui.drawColorMesh`: same, without a texture.
-pub fn draw_color_mesh(mesh: &MeshBuilder, _shader: Shader) {
+pub fn draw_color_mesh(_gl: &mut dyn Gl, mesh: &MeshBuilder, _shader: Shader) {
     if mesh.vertices.is_empty() {
         return;
     }
-    // PORT-STUB: shader uniform setup, GpuMesh upload and the draw call need
-    // the GL bindings.
+    // PORT-STUB: shader uniform setup, GpuMesh upload and the draw call are
+    // not ported yet.
 }
 
 /// `gui.appendStackIcon`: PORT-STUB. The block/item icon, the stack count

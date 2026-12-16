@@ -2,7 +2,12 @@
 //
 // The glyph atlas upload (`load`, `bind`, `deinit`) needs SDL3 and GL; only
 // the metrics the chat/HUD/toast renderers use are extracted here, copied from
-// the Zig original.
+// the Zig original. The real `rosebed-font` port exists, but it keeps its own
+// GL/SDL shims and this crate only needs the metrics subset, so the extraction
+// stays local. It does implement the real `text_wrap` `Font` trait from
+// `rosebed-render-gl` so the real wrapping code can measure it.
+
+use rosebed_render_gl::text_wrap;
 
 use crate::atlas_shim::Uv;
 
@@ -48,5 +53,13 @@ impl Font {
             total += u32::from(self.char_width[c as usize]);
         }
         total
+    }
+}
+
+impl text_wrap::Font for Font {
+    fn string_width(&self, text: &[u8]) -> u32 {
+        // Method syntax resolves the inherent `Font::string_width` first, so
+        // this is not recursive.
+        self.string_width(text)
     }
 }
