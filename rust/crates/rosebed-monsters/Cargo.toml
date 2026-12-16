@@ -5,5 +5,14 @@ edition = "2024"
 description = "Rust port of rosebed's hostile mobs: Creeper, Skeleton, Spider and Zombie."
 
 [dependencies]
+rosebed-block = { path = "../rosebed-block" }
+rosebed-chunk = { path = "../rosebed-chunk" }
 rosebed-core = { path = "../rosebed-core" }
+rosebed-entity = { path = "../rosebed-entity" }
+rosebed-entity-nbt = { path = "../rosebed-entity-nbt" }
+rosebed-game-physics = { path = "../rosebed-game-physics" }
+rosebed-gameplay = { path = "../rosebed-gameplay" }
+rosebed-light = { path = "../rosebed-light" }
+rosebed-net = { path = "../rosebed-net" }
+rosebed-world = { path = "../rosebed-world" }
 

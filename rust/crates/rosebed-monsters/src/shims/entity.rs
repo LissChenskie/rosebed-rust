@@ -1,157 +1,59 @@
-//! PORT-STUB: minimal stand-in for `src/game/Entity.zig`.
+//! Thin adapter over the real `rosebed-entity` port.
 //!
-//! Keeps the fields and geometric helpers the monster files reach. The
-//! collision move is a simplified axis sweep against full solid blocks; the
-//! remote-position interpolation, walking sounds and web/soul-sand dragging of
-//! the original are not shimmed.
+//! `Entity` and its pure helpers come straight from `rosebed-entity`. Only the
+//! world-coupled bits (`move_entity`, `update_water_state`, `is_on_ladder`)
+//! remain here as an extension trait: the real `Entity` methods take
+//! `rosebed-entity`'s own `shim::world::World`, not `rosebed-world::World`, so
+//! they cannot be called from this crate. The collision sweep below keeps the
+//! simplified full-cube behavior the monster tests were carried over with.
 
+use rosebed_core::math::Aabb;
 use rosebed_core::math::util;
-use rosebed_core::math::{Aabb, Vec3};
 use rosebed_core::world::block_pos::BlockPos;
 
-use crate::shims::world::World;
+use rosebed_block::block::Block;
+use rosebed_world::world::World;
 
-pub type Id = u32;
-pub const NO_ID: Id = 0;
+pub use rosebed_entity::entity::{
+    CAUGHT_FIRE_TICKS, Entity, FireContact, Id, Moved, NO_ID, step_fire_contact, wrap_degrees,
+};
 
-pub const CAUGHT_FIRE_TICKS: i32 = 300;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FireContact {
-    None,
-    Sizzled,
+pub trait EntityExt {
+    fn is_on_ladder_in(&self, world: &World) -> bool;
+    fn update_water_state_in(&mut self, world: &World);
+    fn move_entity(&mut self, world: &World) -> Moved;
 }
 
-/// `Entity.stepFireContact`.
-pub fn step_fire_contact(fire: &mut i32, resistance: i32, burning: bool, wet: bool) -> FireContact {
-    if burning {
-        if !wet {
-            *fire += 1;
-            if *fire == 0 {
-                *fire = CAUGHT_FIRE_TICKS;
-            }
-        }
-    } else if *fire <= 0 {
-        *fire = -resistance;
-    }
-
-    if wet && *fire > 0 {
-        *fire = -resistance;
-        return FireContact::Sizzled;
-    }
-    FireContact::None
-}
-
-#[derive(Clone, Debug)]
-pub struct Entity {
-    pub id: Id,
-    pub position: Vec3,
-    pub prev_position: Vec3,
-    pub motion: Vec3,
-    pub on_ground: bool,
-    pub blocked_horizontally: bool,
-    pub in_water: bool,
-    pub in_web: bool,
-    pub sneaking: bool,
-    pub triggers_walking: bool,
-    pub distance_walked: f32,
-    pub prev_distance_walked: f32,
-    pub next_step_distance: i32,
-    pub stepped_on: Option<[i32; 3]>,
-    pub width: f64,
-    pub height: f64,
-    pub step_height: f64,
-    pub y_size: f64,
-    /// PORT-STUB: the original is `?Remote`; nothing in this crate reads its
-    /// payload, only whether a remote controller is attached.
-    pub remote: Option<Remote>,
-}
-
-/// PORT-STUB: the remote interpolation payload is not shimmed.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Remote;
-
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Moved {
-    pub dx: f64,
-    pub dy: f64,
-    pub dz: f64,
-    pub blocked_x: bool,
-    pub blocked_y: bool,
-    pub blocked_z: bool,
-}
-
-impl Entity {
-    pub fn init(position: Vec3, width: f64, height: f64) -> Entity {
-        Entity {
-            id: NO_ID,
-            position,
-            prev_position: position,
-            motion: Vec3::ZERO,
-            on_ground: false,
-            blocked_horizontally: false,
-            in_water: false,
-            in_web: false,
-            sneaking: false,
-            triggers_walking: true,
-            distance_walked: 0.0,
-            prev_distance_walked: 0.0,
-            next_step_distance: 1,
-            stepped_on: None,
-            width,
-            height,
-            step_height: 0.0,
-            y_size: 0.0,
-            remote: None,
-        }
-    }
-
-    pub fn bounding_box(&self) -> Aabb {
-        let half = self.width / 2.0;
-        Aabb::new(
-            self.position.x - half,
-            self.position.y,
-            self.position.z - half,
-            self.position.x + half,
-            self.position.y + self.height,
-            self.position.z + half,
-        )
-    }
-
-    pub fn light_sample_position(&self) -> [i32; 3] {
-        [
-            util::floor_double(self.position.x),
-            util::floor_double(self.position.y + self.height * 0.66),
-            util::floor_double(self.position.z),
-        ]
-    }
-
-    pub fn is_on_ladder(&self, world: &World) -> bool {
+impl EntityExt for Entity {
+    fn is_on_ladder_in(&self, world: &World) -> bool {
         world.get_block(BlockPos::new(
             util::floor_double(self.position.x),
             util::floor_double(self.bounding_box().min_y),
             util::floor_double(self.position.z),
-        )) == crate::shims::block::Block::Ladder
+        )) == Block::ladder
     }
 
-    pub fn begin_tick(&mut self) {
-        self.prev_position = self.position;
-    }
-
-    pub fn update_water_state(&mut self, world: &World) {
-        // PORT-STUB: the flowing-water push is not shimmed; only the
+    fn update_water_state_in(&mut self, world: &World) {
+        // PORT-STUB: the flowing-water push is not modelled; only the
         // in-water flag the monster files read is kept.
         self.in_water =
             crate::shims::physics::is_any_liquid(world, self.bounding_box().expand(0.0, -0.4, 0.0));
     }
 
     /// PORT-STUB: simplified axis-by-axis collision against full solid blocks.
-    pub fn move_entity(&mut self, world: &World) -> Moved {
+    fn move_entity(&mut self, world: &World) -> Moved {
         let requested_x = self.motion.x;
         let requested_y = self.motion.y;
         let requested_z = self.motion.z;
 
-        let mut moved = Moved::default();
+        let mut moved = Moved {
+            dx: 0.0,
+            dy: 0.0,
+            dz: 0.0,
+            blocked_x: false,
+            blocked_y: false,
+            blocked_z: false,
+        };
 
         let mut box_ = self.bounding_box();
         let mut dy = requested_y;
@@ -214,9 +116,8 @@ fn solid_boxes_in(world: &World, box_: Aabb) -> Vec<Aabb> {
     for x in min_x..max_x {
         for y in min_y..max_y {
             for z in min_z..max_z {
-                if let Some(block_box) = world
-                    .get_block(BlockPos::new(x, y, z))
-                    .collision_box(x, y, z)
+                if let Some(block_box) =
+                    collision_box(world.get_block(BlockPos::new(x, y, z)), x, y, z)
                 {
                     if block_box.intersects(box_) {
                         out.push(block_box);
@@ -228,14 +129,16 @@ fn solid_boxes_in(world: &World, box_: Aabb) -> Vec<Aabb> {
     out
 }
 
-/// `Entity.wrapDegrees`.
-pub fn wrap_degrees(value: f32) -> f32 {
-    let mut wrapped = value;
-    while wrapped < -180.0 {
-        wrapped += 360.0;
+fn collision_box(id: Block, x: i32, y: i32, z: i32) -> Option<Aabb> {
+    if !id.is_solid() {
+        return None;
     }
-    while wrapped >= 180.0 {
-        wrapped -= 360.0;
-    }
-    wrapped
+    Some(Aabb::new(
+        x as f64,
+        y as f64,
+        z as f64,
+        x as f64 + 1.0,
+        y as f64 + 1.0,
+        z as f64 + 1.0,
+    ))
 }

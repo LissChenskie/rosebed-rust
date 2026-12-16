@@ -1,19 +1,11 @@
-//! PORT-STUB: minimal stand-in for `src/assets/root.zig`.
+//! PORT-STUB: local extension of `rosebed-world`'s asset stand-in.
 //!
-//! The generated asset catalogue is not part of this checkout. Only the
-//! `Sound` values the four monster files reference exist here; each is just
-//! the stable key the Zig code compares against.
+//! There is no real assets crate yet: the generated asset catalogue is not
+//! part of this checkout. `Sound` is re-exported from `rosebed-world` so the
+//! monster code and the world's sound sink speak the same type; this module
+//! only adds the mob and random sound constants the four monster files name.
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Sound {
-    pub key: &'static str,
-}
-
-impl Sound {
-    pub const fn new(key: &'static str) -> Sound {
-        Sound { key }
-    }
-}
+pub use rosebed_world::assets_shim::Sound;
 
 pub mod sounds {
     use super::Sound;
@@ -21,23 +13,37 @@ pub mod sounds {
     pub mod mob {
         use super::Sound;
 
-        pub const CREEPER: Sound = Sound::new("mob.creeper");
-        pub const CREEPERDEATH: Sound = Sound::new("mob.creeperdeath");
-        pub const SKELETON: Sound = Sound::new("mob.skeleton");
-        pub const SKELETONHURT: Sound = Sound::new("mob.skeletonhurt");
-        pub const SPIDER: Sound = Sound::new("mob.spider");
-        pub const SPIDERDEATH: Sound = Sound::new("mob.spiderdeath");
-        pub const ZOMBIE: Sound = Sound::new("mob.zombie");
-        pub const ZOMBIEHURT: Sound = Sound::new("mob.zombiehurt");
-        pub const ZOMBIEDEATH: Sound = Sound::new("mob.zombiedeath");
+        pub const CREEPER: Sound = Sound { key: "mob.creeper" };
+        pub const CREEPERDEATH: Sound = Sound {
+            key: "mob.creeperdeath",
+        };
+        pub const SKELETON: Sound = Sound {
+            key: "mob.skeleton",
+        };
+        pub const SKELETONHURT: Sound = Sound {
+            key: "mob.skeletonhurt",
+        };
+        pub const SPIDER: Sound = Sound { key: "mob.spider" };
+        pub const SPIDERDEATH: Sound = Sound {
+            key: "mob.spiderdeath",
+        };
+        pub const ZOMBIE: Sound = Sound { key: "mob.zombie" };
+        pub const ZOMBIEHURT: Sound = Sound {
+            key: "mob.zombiehurt",
+        };
+        pub const ZOMBIEDEATH: Sound = Sound {
+            key: "mob.zombiedeath",
+        };
     }
 
     pub mod random {
         use super::Sound;
 
-        pub const EXPLODE: Sound = Sound::new("random.explode");
-        pub const FIZZ: Sound = Sound::new("random.fizz");
-        pub const FUSE: Sound = Sound::new("random.fuse");
-        pub const HURT: Sound = Sound::new("random.hurt");
+        pub const EXPLODE: Sound = Sound {
+            key: "random.explode",
+        };
+        pub const FIZZ: Sound = Sound { key: "random.fizz" };
+        pub const FUSE: Sound = Sound { key: "random.fuse" };
+        pub const HURT: Sound = Sound { key: "random.hurt" };
     }
 }

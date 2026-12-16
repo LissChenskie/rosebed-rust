@@ -14,9 +14,9 @@ use rosebed_core::world::nbt::{Compound, Tag};
 use crate::shims::animal::{Animal, Attacker, Players};
 use crate::shims::entities::Entities;
 use crate::shims::entity;
-pub use crate::shims::net::{Metadata, MetadataValue, Watched};
 use crate::shims::player::Player;
 use crate::shims::world::{Stack, World};
+pub use rosebed_net::packet::{Metadata, MetadataValue, Watched};
 
 pub const FLAGS_KEY: u8 = 0;
 pub const BURNING_FLAG: u8 = 0;
@@ -129,7 +129,7 @@ pub trait MobEntity: Any {
 }
 
 pub struct Type {
-    pub name: &'static str,
+    pub name: &'static [u8],
     pub wire_id: Option<u8>,
     pub monster: bool,
     pub vanishes_on_peaceful: bool,
@@ -149,7 +149,7 @@ pub struct Type {
 
 impl Type {
     pub const fn of<T: MobEntity + 'static>(
-        name: &'static str,
+        name: &'static [u8],
         wire_id: Option<u8>,
         monster: bool,
         vanishes_on_peaceful: bool,

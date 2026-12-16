@@ -1,5 +1,8 @@
 //! PORT-STUB: minimal stand-in for `src/game/raycast.zig`.
 //!
+//! `rosebed-game-physics::raycast` is the real port, but it casts against that
+//! crate's own internal `World`/`Block` shims, not `rosebed-world::World`.
+//!
 //! A sampled voxel walk instead of exact AABB ray tests; it is enough to tell
 //! "player behind a wall" from "player in the open".
 

@@ -19,10 +19,10 @@ use rosebed_core::world::java_random::JavaRandom;
 use crate::shims::animal::{Animal, Attacker, Players, Spec};
 use crate::shims::assets;
 use crate::shims::entity;
-use crate::shims::entity_nbt;
 use crate::shims::mob::{self, MobEntity};
 use crate::shims::monster::{self, Monster, StrikeBehavior};
 use crate::shims::world::{self, Item, World};
+use rosebed_entity_nbt::entity_nbt;
 
 pub const MAX_HEALTH: i32 = monster::MAX_HEALTH;
 
@@ -195,7 +195,7 @@ impl Zombie {
 pub const WIRE_ID: u8 = 54;
 
 pub const MOB_TYPE: mob::Type =
-    mob::Type::of::<Zombie>(entity_nbt::ZOMBIE_ID, Some(WIRE_ID), true, true);
+    mob::Type::of::<Zombie>(entity_nbt::zombie_id, Some(WIRE_ID), true, true);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Drops {
@@ -284,9 +284,9 @@ mod tests {
     use std::rc::Rc;
 
     use super::*;
-    use crate::shims::chunk::WIDTH as CHUNK_WIDTH;
     use crate::shims::testing;
     use crate::shims::world::SoundSink;
+    use rosebed_chunk::chunk::WIDTH as CHUNK_WIDTH;
 
     #[test]
     fn a_zombie_needs_no_provocation_to_come_after_the_player() {
@@ -330,7 +330,7 @@ mod tests {
         for x in 0..CHUNK_WIDTH {
             for z in 0..CHUNK_WIDTH {
                 for y in 1..=4usize {
-                    chunk.set_sky_light(x, y, z, 15);
+                    chunk.set_sky_light(x as u32, y as u32, z as u32, 15);
                 }
             }
         }
@@ -358,7 +358,7 @@ mod tests {
         let chunk = world.get_chunk_mut(0, 0).unwrap();
         for x in 0..CHUNK_WIDTH {
             for z in 0..CHUNK_WIDTH {
-                chunk.set_block(x, 4, z, crate::shims::block::Block::Stone);
+                chunk.set_block(x as u32, 4, z as u32, rosebed_block::block::Block::stone);
             }
         }
         crate::shims::light::relight_chunk(&mut world, 0, 0);
@@ -366,7 +366,7 @@ mod tests {
         for x in 0..CHUNK_WIDTH {
             for z in 0..CHUNK_WIDTH {
                 for y in 1..=3usize {
-                    chunk.set_block_light(x, y, z, 15);
+                    chunk.set_block_light(x as u32, y as u32, z as u32, 15);
                 }
             }
         }
@@ -392,7 +392,7 @@ mod tests {
         for x in 0..CHUNK_WIDTH {
             for z in 0..CHUNK_WIDTH {
                 for y in 1..=4usize {
-                    chunk.set_sky_light(x, y, z, 15);
+                    chunk.set_sky_light(x as u32, y as u32, z as u32, 15);
                 }
             }
         }
@@ -440,28 +440,44 @@ mod tests {
         count: usize,
     }
 
-    struct HurtSoundsSink(Rc<RefCell<HurtSounds>>);
+    thread_local! {
+        static HEARD: RefCell<Option<Rc<RefCell<HurtSounds>>>> = const { RefCell::new(None) };
+    }
 
-    impl SoundSink for HurtSoundsSink {
-        fn play_sound(&mut self, sound: assets::Sound, _at: Vec3, _volume: f32, _pitch: f32) {
-            let mut heard = self.0.borrow_mut();
+    fn record_hurt_sound(
+        _context: *mut (),
+        sound: assets::Sound,
+        _at: Vec3,
+        _volume: f32,
+        _pitch: f32,
+    ) {
+        HEARD.with(|slot| {
+            let Some(heard) = slot.borrow().clone() else {
+                return;
+            };
+            let mut heard = heard.borrow_mut();
             if heard.count == heard.keys.len() {
                 return;
             }
             let index = heard.count;
             heard.keys[index] = sound.key;
             heard.count += 1;
-        }
-
-        fn play_record(&mut self, _name: Option<&[u8]>, _pos: BlockPos) {}
+        });
     }
+
+    fn ignore_record(_context: *mut (), _name: Option<&[u8]>, _pos: BlockPos) {}
 
     #[test]
     fn a_wounded_zombie_groans_a_dying_one_cries_out_and_a_shrugged_off_hit_is_silent() {
-        let world = World::new();
+        let mut world = World::new();
 
         let heard = Rc::new(RefCell::new(HurtSounds::default()));
-        *world.sound_sink.borrow_mut() = Some(Box::new(HurtSoundsSink(heard.clone())));
+        HEARD.with(|slot| *slot.borrow_mut() = Some(heard.clone()));
+        world.sound_sink = Some(SoundSink {
+            context: std::ptr::null_mut(),
+            play_sound: record_hurt_sound,
+            play_record: ignore_record,
+        });
 
         let mut rand = JavaRandom::new(0);
         let mut zombie = Zombie::spawn(Vec3::new(8.0, 1.0, 8.0));

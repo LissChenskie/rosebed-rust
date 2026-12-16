@@ -233,7 +233,16 @@ dependencies = [
 name = "rosebed-animal"
 version = "0.1.0"
 dependencies = [
+ "rosebed-block",
+ "rosebed-chunk",
  "rosebed-core",
+ "rosebed-entity",
+ "rosebed-entity-nbt",
+ "rosebed-game-physics",
+ "rosebed-item",
+ "rosebed-mobs",
+ "rosebed-pathfinder",
+ "rosebed-world",
 ]
 
 [[package]]
@@ -575,6 +584,7 @@ dependencies = [
  "rosebed-entity-fx",
  "rosebed-light",
  "rosebed-net",
+ "rosebed-player",
  "rosebed-world",
  "rosebed-worldgen",
 ]
@@ -595,6 +605,8 @@ dependencies = [
  "rosebed-core",
  "rosebed-entity",
  "rosebed-entity-nbt",
+ "rosebed-game-physics",
+ "rosebed-gameplay",
  "rosebed-light",
  "rosebed-net",
  "rosebed-world",

@@ -1,5 +1,9 @@
 //! PORT-STUB: minimal stand-in for `src/game/explosion.zig`.
 //!
+//! `rosebed-gameplay::explosion` is the real port, but its `detonate` takes
+//! that crate's own shim `World`/`Entities`/`Player` types; only the pure
+//! blast pitch (and its constants) is re-exported from it here.
+//!
 //! Keeps the `detonate` entry point and the blast pitch roll (so the RNG
 //! stream stays aligned) but carves no blocks, throws no entities and scatters
 //! no rubble.
@@ -23,13 +27,9 @@ pub const DROP_CHANCE: f32 = 0.3;
 pub const FIRE_CHANCE: i32 = 3;
 pub const PARTICLE_SPREAD: f64 = 0.5;
 pub const PARTICLE_FALLOFF: f64 = 0.1;
-pub const BLAST_VOLUME: f32 = 4.0;
-pub const BLAST_PITCH_SPREAD: f32 = 0.2;
-pub const BLAST_PITCH_SCALE: f32 = 0.7;
-
-pub fn blast_pitch(rand: &mut JavaRandom) -> f32 {
-    (1.0 + (rand.next_float() - rand.next_float()) * BLAST_PITCH_SPREAD) * BLAST_PITCH_SCALE
-}
+pub use rosebed_gameplay::explosion::{
+    BLAST_PITCH_SCALE, BLAST_PITCH_SPREAD, BLAST_VOLUME, blast_pitch,
+};
 
 pub fn detonate(
     _entities: &mut Entities,

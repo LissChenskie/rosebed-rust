@@ -1,11 +1,13 @@
 //! Rust port of rosebed's hostile mobs:
 //! `src/game/entity/Creeper.zig`, `Skeleton.zig`, `Spider.zig` and `Zombie.zig`.
 //!
-//! The mobs import pieces of the game that are not ported to Rust yet
-//! (`Animal`, `Monster`, `mob`, `Entity`, the world, assets, explosion and the
-//! entity list). Those live under [`shims`] as minimal local stand-ins
-//! extracted from the Zig originals; every reduced spot is marked
-//! `PORT-STUB:`.
+//! The shared pieces now come from the real workspace crates where they can:
+//! `rosebed-world` (with `rosebed-block`, `rosebed-chunk` and `rosebed-light`)
+//! for the world, `rosebed-entity` for `Entity`, `rosebed-entity-nbt` for the
+//! stored records and `rosebed-net` for watched metadata. The remaining
+//! modules under [`shims`] are local adapters or stand-ins for ports that are
+//! tied to their own internal shim stacks; every reduced spot is marked
+//! `PORT-STUB:` with the reason.
 //!
 //! Ownership adaptations from Zig (also noted in each module):
 //! - Zig's `@fieldParentPtr` recoveries of an owning mob from an embedded

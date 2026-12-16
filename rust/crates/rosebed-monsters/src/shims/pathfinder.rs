@@ -1,8 +1,13 @@
 //! PORT-STUB: minimal stand-in for `src/world/pathfinder.zig`.
 //!
-//! The real A* search over the world is replaced by a straight-line path to
-//! the requested point. That is enough for the shimmed chase code to walk a
-//! mob toward its target across open ground.
+//! `rosebed-pathfinder` is the real A* port, but `to_position`/`to_block` take
+//! that crate's own internal `World`/`Block` shims (it cannot name
+//! `rosebed-world::World`), so it cannot be driven from this crate. Its `Path`
+//! also lacks the `Clone`/`Debug` derives this crate's `Animal` needs.
+//!
+//! The search is replaced by a straight-line path to the requested point.
+//! That is enough for the shimmed chase code to walk a mob toward its target
+//! across open ground.
 
 use rosebed_core::math::Vec3;
 

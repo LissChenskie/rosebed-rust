@@ -16,10 +16,10 @@ use rosebed_core::world::java_random::JavaRandom;
 use crate::shims::animal::{Animal, Attacker, PlayerView, Players, Spec};
 use crate::shims::assets;
 use crate::shims::entity;
-use crate::shims::entity_nbt;
 use crate::shims::mob::{self, Metadata, MetadataValue, MobEntity, Watched};
 use crate::shims::monster::{self, Monster, MonsterBehavior};
 use crate::shims::world::{self, Item, World};
+use rosebed_entity_nbt::entity_nbt;
 
 pub const MAX_HEALTH: i32 = monster::MAX_HEALTH;
 
@@ -396,7 +396,7 @@ pub const WATCHED_STATE: u8 = 16;
 pub const WATCHED_POWERED: u8 = 17;
 
 pub const MOB_TYPE: mob::Type =
-    mob::Type::of::<Creeper>(entity_nbt::CREEPER_ID, Some(WIRE_ID), true, true);
+    mob::Type::of::<Creeper>(entity_nbt::creeper_id, Some(WIRE_ID), true, true);
 
 impl MobEntity for Creeper {
     fn animal(&self) -> &Animal {

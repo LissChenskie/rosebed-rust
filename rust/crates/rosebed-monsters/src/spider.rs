@@ -15,10 +15,10 @@ use rosebed_core::world::java_random::JavaRandom;
 use crate::shims::animal::{Animal, Attacker, PlayerView, Players, Spec};
 use crate::shims::assets;
 use crate::shims::entity;
-use crate::shims::entity_nbt;
 use crate::shims::mob::{self, MobEntity};
 use crate::shims::monster::{self, Monster, MonsterBehavior};
 use crate::shims::world::{self, Item, World};
+use rosebed_entity_nbt::entity_nbt;
 
 pub const MAX_HEALTH: i32 = monster::MAX_HEALTH;
 
@@ -236,7 +236,7 @@ impl MonsterBehavior for SpiderBehavior {
 pub const WIRE_ID: u8 = 52;
 
 pub const MOB_TYPE: mob::Type =
-    mob::Type::of::<Spider>(entity_nbt::SPIDER_ID, Some(WIRE_ID), true, true);
+    mob::Type::of::<Spider>(entity_nbt::spider_id, Some(WIRE_ID), true, true);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Drops {
@@ -322,8 +322,8 @@ impl MobEntity for Spider {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shims::block::Block;
-    use crate::shims::chunk::WIDTH as CHUNK_WIDTH;
+    use rosebed_block::block::Block;
+    use rosebed_chunk::chunk::WIDTH as CHUNK_WIDTH;
 
     const WALL_PUSH: f64 = 0.5;
 
@@ -334,7 +334,7 @@ mod tests {
                 let chunk = w.create_chunk(chunk_x, chunk_z);
                 for x in 0..CHUNK_WIDTH {
                     for z in 0..CHUNK_WIDTH {
-                        chunk.set_block(x, 0, z, Block::Stone);
+                        chunk.set_block(x as u32, 0, z as u32, Block::stone);
                     }
                 }
             }
@@ -349,7 +349,7 @@ mod tests {
                 for x in 0..CHUNK_WIDTH {
                     for z in 0..CHUNK_WIDTH {
                         for y in 1..=4usize {
-                            chunk.set_sky_light(x, y, z, 15);
+                            chunk.set_sky_light(x as u32, y as u32, z as u32, 15);
                         }
                     }
                 }
@@ -411,7 +411,7 @@ mod tests {
         for y in 1..=4 {
             world.set_block(
                 rosebed_core::world::block_pos::BlockPos::new(10, y, 8),
-                Block::Stone,
+                Block::stone,
             );
         }
 
@@ -514,7 +514,7 @@ mod tests {
             for wall_z in 6..=11 {
                 world.set_block(
                     rosebed_core::world::block_pos::BlockPos::new(10, wall_y, wall_z),
-                    Block::Stone,
+                    Block::stone,
                 );
             }
         }

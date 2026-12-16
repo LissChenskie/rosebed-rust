@@ -1,5 +1,10 @@
 //! PORT-STUB: minimal stand-in for `src/game/entity/Monster.zig`.
 //!
+//! `rosebed-monster` is the real port, but its `Monster` methods take that
+//! crate's own internal `Animal`, `World`, `Players` and `Path` shims; there is
+//! no way to hand it this crate's `Animal`/`rosebed-world::World` without
+//! adopting the whole stack (and losing the carried-over behavior).
+//!
 //! Keeps the monster state (target, attack timers, reach) and the shared AI
 //! helpers. Ownership adaptation: Zig's `attack`/`attack_blocked` function
 //! pointer slots recover the owning mob with `@fieldParentPtr`; Rust has no

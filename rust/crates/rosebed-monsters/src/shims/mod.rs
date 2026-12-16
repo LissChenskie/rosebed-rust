@@ -1,23 +1,19 @@
-//! Minimal local stand-ins for the not-yet-ported modules that the four
-//! monster files import.
+//! Local adapters for the pieces of the game the four monster files reach.
 //!
-//! Each module covers exactly what `creeper.rs`, `skeleton.rs`, `spider.rs`,
-//! `zombie.rs` and their carried-over tests reach, extracted from the Zig
-//! original. Reductions are marked `PORT-STUB:`.
+//! Modules whose real port is usable from this crate are thin adapters over
+//! it (`entity`, `light`, `world`). The rest are minimal local stand-ins for
+//! modules that either have no real port yet or whose port is tied to its own
+//! private shim stack; each is marked `PORT-STUB:` with the exact reason.
 
 pub mod animal;
 pub mod assets;
-pub mod block;
-pub mod chunk;
 pub mod entities;
 pub mod entity;
-pub mod entity_nbt;
 pub mod explosion;
 pub mod item;
 pub mod light;
 pub mod mob;
 pub mod monster;
-pub mod net;
 pub mod pathfinder;
 pub mod physics;
 pub mod player;

@@ -1,5 +1,12 @@
 //! PORT-STUB: minimal stand-in for `src/game/entity/Animal.zig`.
 //!
+//! `rosebed-animal` is the real port, but its `Animal` is built on its own
+//! internal `world`/`entity`/`mob`/`pathfinder` shim types rather than
+//! `rosebed-world`/`rosebed-entity`, and it stores `on_death`, `action_state`
+//! and `after_move` as function pointers on the struct. This shim keeps the
+//! local World-based API (including the death-hook argument) that the monster
+//! files and their carried-over tests use.
+//!
 //! Covers what the four monster files (and their carried-over tests) reach of
 //! a living entity: health and hurt handling, fire/water/breathing updates,
 //! idle wandering, path following and the walking movement integrator.
@@ -17,12 +24,12 @@ use rosebed_core::world::block_pos::BlockPos;
 use rosebed_core::world::java_random::JavaRandom;
 
 use crate::shims::assets;
-use crate::shims::entity::{self, Entity};
-use crate::shims::entity_nbt;
+use crate::shims::entity::{self, Entity, EntityExt};
 use crate::shims::mob;
 use crate::shims::pathfinder::{self, Path};
 use crate::shims::physics;
 use crate::shims::world::{self, World};
+use rosebed_entity_nbt::entity_nbt;
 
 pub const DEFAULT_HURT_SOUND: assets::Sound = assets::sounds::random::HURT;
 pub const LIVING_SOUND_ROLL: i32 = 1000;
@@ -363,7 +370,7 @@ impl Animal {
         if self.climbs_walls {
             return self.base.blocked_horizontally;
         }
-        self.base.is_on_ladder(world_map)
+        self.base.is_on_ladder_in(world_map)
     }
 
     pub fn is_alive(&self) -> bool {
@@ -879,7 +886,7 @@ impl Animal {
     }
 
     pub fn block_path_weight(world_map: &World, pos: BlockPos) -> f32 {
-        if world_map.get_block(pos.offset(0, -1, 0)) == crate::shims::block::Block::Grass {
+        if world_map.get_block(pos.offset(0, -1, 0)) == rosebed_block::block::Block::grass {
             return 10.0;
         }
         crate::shims::light::brightness_at(world_map, pos, 0) - 0.5
@@ -891,7 +898,7 @@ impl Animal {
         let y = util::floor_double(box_.min_y);
         let z = util::floor_double(self.base.position.z);
 
-        if world_map.get_block(BlockPos::new(x, y - 1, z)) != crate::shims::block::Block::Grass {
+        if world_map.get_block(BlockPos::new(x, y - 1, z)) != rosebed_block::block::Block::grass {
             return false;
         }
         if world_map
@@ -909,7 +916,7 @@ impl Animal {
     }
 
     fn update_fire_and_water(&mut self, world_map: &World, rand: &mut JavaRandom) {
-        self.base.update_water_state(world_map);
+        self.base.update_water_state_in(world_map);
         if self.base.in_water {
             self.fall_distance = 0.0;
             self.fire = 0;

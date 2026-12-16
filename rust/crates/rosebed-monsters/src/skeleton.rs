@@ -15,11 +15,11 @@ use rosebed_core::world::java_random::JavaRandom;
 use crate::shims::animal::{Animal, Attacker, PlayerView, Players, Spec};
 use crate::shims::assets;
 use crate::shims::entity;
-use crate::shims::entity_nbt;
 use crate::shims::mob::{self, MobEntity};
 use crate::shims::monster::{self, Monster, MonsterBehavior};
 use crate::shims::world::{self, Item, World};
 use crate::zombie::Zombie;
+use rosebed_entity_nbt::entity_nbt;
 
 pub const MAX_HEALTH: i32 = monster::MAX_HEALTH;
 
@@ -270,7 +270,7 @@ impl MonsterBehavior for SkeletonBehavior<'_> {
 pub const WIRE_ID: u8 = 51;
 
 pub const MOB_TYPE: mob::Type =
-    mob::Type::of::<Skeleton>(entity_nbt::SKELETON_ID, Some(WIRE_ID), true, true);
+    mob::Type::of::<Skeleton>(entity_nbt::skeleton_id, Some(WIRE_ID), true, true);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Drops {
@@ -359,8 +359,8 @@ impl MobEntity for Skeleton {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shims::chunk::WIDTH as CHUNK_WIDTH;
     use crate::shims::testing;
+    use rosebed_chunk::chunk::WIDTH as CHUNK_WIDTH;
 
     #[test]
     fn a_skeleton_looses_an_arrow_at_a_player_inside_ten_blocks_then_draws_for_thirty_ticks() {
@@ -532,7 +532,7 @@ mod tests {
         for x in 0..CHUNK_WIDTH {
             for z in 0..CHUNK_WIDTH {
                 for y in 1..=4usize {
-                    chunk.set_sky_light(x, y, z, 15);
+                    chunk.set_sky_light(x as u32, y as u32, z as u32, 15);
                 }
             }
         }
