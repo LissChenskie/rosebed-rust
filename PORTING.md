@@ -34,7 +34,7 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/game/entity/Boat.zig` | 12 | done |
 | `src/game/entity/Chicken.zig` | 11,5 | done |
 | `src/game/entity/Cow.zig` | 5,7 | done |
-| `src/game/entity/Creeper.zig` | 20,8 | not started |
+| `src/game/entity/Creeper.zig` | 20,8 | done |
 | `src/game/entity/FallingBlock.zig` | 1,2 | done |
 | `src/game/entity/Fireball.zig` | 6,8 | done |
 | `src/game/entity/FishHook.zig` | 15,1 | done |
@@ -52,13 +52,13 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/game/entity/PrimedTnt.zig` | 4,6 | done |
 | `src/game/entity/projectile.zig` | 3,1 | done |
 | `src/game/entity/Sheep.zig` | 10,5 | done |
-| `src/game/entity/Skeleton.zig` | 14,4 | not started |
+| `src/game/entity/Skeleton.zig` | 14,4 | done |
 | `src/game/entity/Slime.zig` | 24,6 | done |
-| `src/game/entity/Spider.zig` | 16,1 | not started |
+| `src/game/entity/Spider.zig` | 16,1 | done |
 | `src/game/entity/Squid.zig` | 13,4 | done |
 | `src/game/entity/Thrown.zig` | 7,1 | done |
 | `src/game/entity/Wolf.zig` | 44,5 | done |
-| `src/game/entity/Zombie.zig` | 13,4 | not started |
+| `src/game/entity/Zombie.zig` | 13,4 | done |
 | `src/game/explosion.zig` | 9,8 | done |
 | `src/game/Freecam.zig` | 2,9 | done |
 | `src/game/interact.zig` | 18,9 | done |
