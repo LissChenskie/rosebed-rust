@@ -23,7 +23,7 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/core/process.zig` | 6,4 | done |
 | `src/core/root.zig` | 0,1 | not started |
 | `src/core/Timer.zig` | 3 | done |
-| `src/game/achievements.zig` | 11,4 | not started |
+| `src/game/achievements.zig` | 11,4 | done |
 | `src/game/bed.zig` | 1,2 | not started |
 | `src/game/commands.zig` | 12,9 | not started |
 | `src/game/crafting.zig` | 36,1 | not started |
