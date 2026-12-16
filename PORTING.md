@@ -118,18 +118,18 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/render/screen.zig` | 1,6 | not started |
 | `src/render/screen/achievements.zig` | 20,4 | not started |
 | `src/render/screen/chest.zig` | 7,2 | not started |
-| `src/render/screen/confirm.zig` | 2 | not started |
+| `src/render/screen/confirm.zig` | 2 | done |
 | `src/render/screen/container.zig` | 10,8 | not started |
 | `src/render/screen/controls.zig` | 4,4 | not started |
 | `src/render/screen/crafting.zig` | 3,2 | not started |
 | `src/render/screen/create_world.zig` | 7,7 | not started |
-| `src/render/screen/death.zig` | 2,1 | not started |
+| `src/render/screen/death.zig` | 2,1 | done |
 | `src/render/screen/dispenser.zig` | 3,4 | not started |
-| `src/render/screen/edit_sign.zig` | 4,5 | not started |
+| `src/render/screen/edit_sign.zig` | 4,5 | done |
 | `src/render/screen/furnace.zig` | 5,2 | not started |
 | `src/render/screen/inventory.zig` | 7,8 | not started |
-| `src/render/screen/loading.zig` | 1,6 | not started |
-| `src/render/screen/mojang.zig` | 1 | not started |
+| `src/render/screen/loading.zig` | 1,6 | done |
+| `src/render/screen/mojang.zig` | 1 | done |
 | `src/render/screen/multiplayer.zig` | 5,8 | not started |
 | `src/render/screen/options.zig` | 6,8 | not started |
 | `src/render/screen/scroll_list.zig` | 5 | not started |
