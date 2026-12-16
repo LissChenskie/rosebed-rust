@@ -5,9 +5,10 @@ use rosebed_core::math::util;
 use rosebed_core::world::block_pos::BlockPos;
 use rosebed_core::world::java_random::JavaRandom;
 
-use crate::shims::entity::Entity;
-use crate::shims::item::Item;
-use crate::shims::world::{Material, World};
+use rosebed_block::block::Material;
+use rosebed_entity::entity::Entity;
+use rosebed_item::item::Item;
+use rosebed_world::world::World;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -26,7 +27,7 @@ pub enum Kind {
     Rain,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Particle {
     pub base: Entity,
     pub kind: Kind,
@@ -325,7 +326,7 @@ pub fn spawn_explode(position: Vec3, drift: Vec3, rand: &mut JavaRandom) -> Part
 
 impl Particle {
     pub fn slowed_by(self, factor: f32) -> Particle {
-        let mut slowed = self;
+        let mut slowed = self.clone();
         slowed.base.motion.x *= factor as f64;
         slowed.base.motion.y = (slowed.base.motion.y - 0.1) * factor as f64 + 0.1;
         slowed.base.motion.z *= factor as f64;
@@ -333,7 +334,7 @@ impl Particle {
     }
 
     pub fn scaled_by(self, factor: f32) -> Particle {
-        let mut smaller = self;
+        let mut smaller = self.clone();
         smaller.base.width = SIZE * factor as f64;
         smaller.base.height = SIZE * factor as f64;
         smaller.scale *= factor;
@@ -560,8 +561,9 @@ pub fn brightness(&self, ambient: f32, partial_ticks: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shims::world::Block;
-    use crate::shims::world::testing::flat_world;
+    use rosebed_block::block::Block;
+
+    use crate::test_support::flat_world;
 
     fn approx(expected: f64, actual: f64, eps: f64) {
         assert!(
@@ -714,7 +716,7 @@ mod tests {
         world_map
             .get_chunk_mut(0, 0)
             .unwrap()
-            .set_block(8, 4, 8, Block::StationaryWater);
+            .set_block(8, 4, 8, Block::stationary_water);
         particle.tick(&world_map, &mut rand);
         assert!(particle.is_expired());
     }
@@ -726,7 +728,7 @@ mod tests {
         {
             let chunk = world_map.get_chunk_mut(0, 0).unwrap();
             for y in 5..9u32 {
-                chunk.set_block(8, y, 8, Block::StationaryWater);
+                chunk.set_block(8, y, 8, Block::stationary_water);
             }
         }
 

@@ -5,11 +5,13 @@ use rosebed_core::math::util;
 use rosebed_core::world::block_pos::BlockPos;
 use rosebed_core::world::java_random::JavaRandom;
 
+use rosebed_block::block::{Block, Material};
+use rosebed_entity::entity::{Entity, Id, NO_ID};
+use rosebed_game_physics::physics;
+use rosebed_player::player::Player;
+use rosebed_world::world::World;
+
 use crate::shims::assets;
-use crate::shims::entity::{Entity, Id, NO_ID};
-use crate::shims::physics;
-use crate::shims::player::Player;
-use crate::shims::world::{Block, Material, World};
 
 pub const LINE_SEGMENTS: usize = 16;
 pub const LINE_LIFT: f64 = 0.25;
@@ -107,14 +109,14 @@ pub struct FishHook {
 impl Default for FishHook {
     fn default() -> FishHook {
         FishHook {
-            base: Entity::default(),
+            base: Entity::init(Vec3::ZERO, 0.0, 0.0),
             yaw: 0.0,
             pitch: 0.0,
             prev_yaw: 0.0,
             prev_pitch: 0.0,
             angler: NO_ID,
             tile: [-1, -1, -1],
-            in_tile: Block::Air,
+            in_tile: Block::air,
             in_ground: false,
             shake: 0,
             ticks_in_ground: 0,
@@ -331,7 +333,7 @@ impl FishHook {
         let y = util::floor_double(self.base.position.y);
         let z = util::floor_double(self.base.position.z);
         let under = world_map.get_block(BlockPos::new(x, y - 1, z));
-        if under == Block::Air || under.is_liquid() {
+        if under == Block::air || under.is_liquid() {
             return;
         }
 
@@ -385,8 +387,9 @@ impl FishHook {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shims::world::Chunk;
-    use crate::shims::world::testing::flat_world;
+    use rosebed_chunk::chunk;
+
+    use crate::test_support::flat_world;
 
     fn approx(expected: f64, actual: f64, eps: f64) {
         assert!(
@@ -412,11 +415,11 @@ mod tests {
     #[test]
     fn a_bobber_floats_where_it_lands_in_water() {
         let mut w = flat_world(4);
-        for x in 0..Chunk::WIDTH {
-            for z in 0..Chunk::WIDTH {
+        for x in 0..chunk::WIDTH {
+            for z in 0..chunk::WIDTH {
                 w.get_chunk_mut(0, 0)
                     .unwrap()
-                    .set_block(x as u32, 4, z as u32, Block::StationaryWater);
+                    .set_block(x as u32, 4, z as u32, Block::stationary_water);
             }
         }
 
@@ -449,7 +452,7 @@ mod tests {
             let _ = hook.tick(&w, &mut rand);
         }
         assert!(hook.in_ground);
-        assert_eq!(Block::Stone, hook.in_tile);
+        assert_eq!(Block::stone, hook.in_tile);
 
         hook.ticks_in_ground = STUCK_LIFETIME - 1;
         let _ = hook.tick(&w, &mut rand);

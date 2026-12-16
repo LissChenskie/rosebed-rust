@@ -1,9 +1,9 @@
 //! Port of `src/game/entity/PickupFx.zig`.
 
 use rosebed_core::math::Vec3;
+use rosebed_player::player::{Player, EYE_HEIGHT};
 
 use crate::shims::item_entity::ItemEntity;
-use crate::shims::player::Player;
 
 #[derive(Clone, Debug)]
 pub struct PickupFx {
@@ -37,7 +37,7 @@ impl PickupFx {
         let mouth = player.base.render_position(partial_ticks);
         let to = Vec3::new(
             mouth.x,
-            mouth.y + Player::EYE_HEIGHT + TARGET_OFFSET - ItemEntity::HEIGHT / 2.0,
+            mouth.y + EYE_HEIGHT + TARGET_OFFSET - ItemEntity::HEIGHT / 2.0,
             mouth.z,
         );
 
@@ -53,8 +53,8 @@ mod tests {
     use super::*;
     use rosebed_core::world::java_random::JavaRandom;
 
-    use crate::shims::inventory::{ItemId, ItemStack};
-    use crate::shims::world::Block;
+    use rosebed_block::block::Block;
+    use rosebed_inventory::inventory::{Id, ItemStack};
 
     fn approx(expected: f64, actual: f64, eps: f64) {
         assert!(
@@ -68,7 +68,7 @@ mod tests {
         let mut item = ItemEntity::spawn(
             position,
             ItemStack {
-                id: ItemId::Block(Block::Stone),
+                id: Id::Block(Block::stone),
                 count: 1,
                 meta: 0,
             },
@@ -95,7 +95,7 @@ mod tests {
         assert!(middle.x > 11.5);
         approx(8.0, arrival.x, 1.0e-9);
         approx(
-            5.0 + Player::EYE_HEIGHT + TARGET_OFFSET - ItemEntity::HEIGHT / 2.0,
+            5.0 + EYE_HEIGHT + TARGET_OFFSET - ItemEntity::HEIGHT / 2.0,
             arrival.y,
             1.0e-9,
         );

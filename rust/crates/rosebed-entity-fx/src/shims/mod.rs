@@ -1,16 +1,9 @@
-//! Local stand-ins for dependencies that have not been ported yet.
+//! Thin adapters that cannot be replaced by a real workspace crate.
 //!
-//! Other agents are porting `rosebed-world`, `rosebed-entity`,
-//! `rosebed-game-physics` and friends in parallel, so this crate only depends
-//! on `rosebed-core`. Each submodule mirrors the public surface of one Zig
-//! module closely enough for the ported entity effects to compile and their
-//! tests to run, and only covers what those modules actually use.
+//! Everything else that used to live here now comes straight from
+//! `rosebed-entity`, `rosebed-game-physics`, `rosebed-world`,
+//! `rosebed-block`, `rosebed-chunk`, `rosebed-player`, `rosebed-inventory`
+//! and `rosebed-item`.
 
 pub mod assets;
-pub mod entity;
-pub mod inventory;
-pub mod item;
 pub mod item_entity;
-pub mod physics;
-pub mod player;
-pub mod world;

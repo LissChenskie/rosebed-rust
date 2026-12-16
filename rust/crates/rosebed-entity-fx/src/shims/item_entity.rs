@@ -1,12 +1,16 @@
 // PORT-STUB: `src/game/entity/ItemEntity.zig` - only the initial state
 // `PickupFx.spawn` freezes: the base entity and the item stack it carries.
+//
+// `rosebed-entities-misc` ports the full ItemEntity, but on its own private
+// shim types (`crate::shim::entity::Entity`, `crate::shim::block::Stack`), not
+// on `rosebed-entity`'s Entity or `rosebed-inventory`'s Stack, so adopting it
+// here would need a conversion layer around types PickupFx exposes directly.
 #![allow(dead_code)]
 
 use rosebed_core::math::Vec3;
 use rosebed_core::world::java_random::JavaRandom;
-
-use super::entity::Entity;
-use super::inventory::ItemStack;
+use rosebed_entity::entity::Entity;
+use rosebed_inventory::inventory::ItemStack;
 
 #[derive(Clone, Debug)]
 pub struct ItemEntity {
