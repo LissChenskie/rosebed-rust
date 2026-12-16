@@ -28,7 +28,7 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/game/commands.zig` | 12,9 | not started |
 | `src/game/crafting.zig` | 36,1 | not started |
 | `src/game/Entities.zig` | 204,2 | not started |
-| `src/game/Entity.zig` | 17 | not started |
+| `src/game/Entity.zig` | 17 | done |
 | `src/game/entity/Animal.zig` | 52,3 | not started |
 | `src/game/entity/Arrow.zig` | 15,5 | not started |
 | `src/game/entity/Boat.zig` | 12 | not started |
