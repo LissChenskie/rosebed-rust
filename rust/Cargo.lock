@@ -324,6 +324,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rosebed-client-app"
+version = "0.1.0"
+dependencies = [
+ "rosebed-core",
+]
+
+[[package]]
 name = "rosebed-client-link"
 version = "0.1.0"
 dependencies = [

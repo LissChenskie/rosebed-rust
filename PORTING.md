@@ -16,7 +16,7 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/audio/Manager.zig` | 15,2 | done |
 | `src/audio/Pool.zig` | 4 | done |
 | `src/audio/root.zig` | 0,1 | n/a (module root) |
-| `src/client/app.zig` | 238 | not started |
+| `src/client/app.zig` | 238 | done |
 | `src/client/Link.zig` | 4,9 | done |
 | `src/client/main.zig` | 0,6 | done |
 | `src/client/WebLink.zig` | 7,4 | done |
