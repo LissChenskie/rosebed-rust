@@ -6,7 +6,7 @@ use std::io;
 
 use rosebed_core::world::deflate;
 
-use crate::block_shim::Block;
+use rosebed_block::block::Block;
 use crate::chunk::{Chunk, HEIGHT, VOLUME, WIDTH};
 
 pub const BLOCKS_LEN: usize = VOLUME;
@@ -18,7 +18,7 @@ pub const FULL_LEN: usize = BLOCKS_LEN + NIBBLES_LEN * 3;
 
 pub fn write_full(chunk: &Chunk, out: &mut [u8; FULL_LEN]) {
     for (block, byte) in chunk.blocks.iter().zip(out[..BLOCKS_LEN].iter_mut()) {
-        *byte = block.backing_int();
+        *byte = block.id();
     }
     out[BLOCKS_LEN..BLOCKS_LEN + NIBBLES_LEN].copy_from_slice(&chunk.metadata.data);
     out[BLOCKS_LEN + NIBBLES_LEN..BLOCKS_LEN + NIBBLES_LEN * 2]
@@ -85,7 +85,7 @@ pub fn write_box(chunk: &Chunk, b: Box, out: &mut [u8]) {
                 .iter()
                 .zip(out[at..at + run].iter_mut())
             {
-                *byte = id.backing_int();
+                *byte = id.id();
             }
             at += run;
         }
@@ -130,7 +130,7 @@ pub fn read_box(chunk: &mut Chunk, b: Box, raw: &[u8]) -> Result<(), ReadError> 
                 .iter()
                 .zip(chunk.blocks[start..start + run].iter_mut())
             {
-                *id = Block::from_backing_int(*byte);
+                *id = Block::from_id(*byte);
             }
             at += run;
         }
@@ -188,7 +188,7 @@ pub fn read_full(chunk: &mut Chunk, raw: &[u8]) -> Result<(), ReadError> {
     }
 
     for (byte, block) in raw[..BLOCKS_LEN].iter().zip(chunk.blocks.iter_mut()) {
-        *block = Block::from_backing_int(*byte);
+        *block = Block::from_id(*byte);
     }
     chunk
         .metadata
@@ -221,7 +221,7 @@ mod tests {
     fn the_payload_is_blocks_then_metadata_then_block_light_then_sky_light() {
         let mut chunk = Chunk::init(0, 0);
 
-        chunk.set_block(1, 2, 3, Block::STONE);
+        chunk.set_block(1, 2, 3, Block::stone);
         chunk.set_block_metadata(1, 2, 3, 9);
         chunk.set_block_light(1, 2, 3, 7);
         chunk.set_sky_light(1, 2, 3, 15);
@@ -230,7 +230,7 @@ mod tests {
         write_full(&chunk, &mut out);
 
         let index = (1usize << 11) | (3usize << 7) | 2;
-        assert_eq!(Block::STONE.backing_int(), out[index]);
+        assert_eq!(Block::stone.id(), out[index]);
         assert_eq!(9u8, out[BLOCKS_LEN + index / 2] & 0x0f);
         assert_eq!(7u8, out[BLOCKS_LEN + NIBBLES_LEN + index / 2] & 0x0f);
         assert_eq!(15u8, out[BLOCKS_LEN + NIBBLES_LEN * 2 + index / 2] & 0x0f);
@@ -242,8 +242,8 @@ mod tests {
 
         for x in 0..WIDTH as u32 {
             for z in 0..WIDTH as u32 {
-                chunk.set_block(x, 0, z, Block::BEDROCK);
-                chunk.set_block(x, 1, z, Block::DIRT);
+                chunk.set_block(x, 0, z, Block::bedrock);
+                chunk.set_block(x, 1, z, Block::dirt);
                 chunk.set_sky_light(x, 2, z, 15);
             }
         }
@@ -268,7 +268,7 @@ mod tests {
             for z in 0..WIDTH as u32 {
                 for y in 0..40u32 {
                     seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-                    sent.set_block(x, y, z, Block::from_backing_int((seed >> 16) as u8));
+                    sent.set_block(x, y, z, Block::from_id((seed >> 16) as u8));
                     sent.set_block_metadata(x, y, z, ((seed >> 8) & 0x0F) as u8);
                     sent.set_block_light(x, y, z, ((seed >> 4) & 0x0F) as u8);
                     sent.set_sky_light(x, y, z, (seed & 0x0F) as u8);
@@ -292,7 +292,7 @@ mod tests {
             for z in 0..WIDTH as u32 {
                 for y in 0..HEIGHT as u32 {
                     let seed: u32 = x * 31 + z * 17 + y * 7;
-                    chunk.set_block(x, y, z, Block::from_backing_int(seed as u8));
+                    chunk.set_block(x, y, z, Block::from_id(seed as u8));
                     chunk.set_block_metadata(x, y, z, (seed & 0x0F) as u8);
                     chunk.set_block_light(x, y, z, ((seed >> 1) & 0x0F) as u8);
                     chunk.set_sky_light(x, y, z, ((seed >> 2) & 0x0F) as u8);
@@ -332,7 +332,7 @@ mod tests {
                     let want = if inside {
                         source.get_block(x, y, z)
                     } else {
-                        Block::AIR
+                        Block::air
                     };
                     assert_eq!(want, target.get_block(x, y, z));
                     if !inside {

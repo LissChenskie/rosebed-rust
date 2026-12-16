@@ -3,7 +3,7 @@
 
 use rosebed_core::world::nbt::{self, Compound, List, Tag, TagId};
 
-use crate::block_shim::Block;
+use rosebed_block::block::Block;
 use crate::chunk::{Chunk, VOLUME, WIDTH};
 
 pub const LEVEL_KEY: &str = "Level";
@@ -47,7 +47,7 @@ pub const PALETTE_KEY: &str = "BlockPalette";
 fn modded_palette(chunk: &Chunk) -> Option<Tag> {
     let mut used = [false; 256];
     for id in chunk.blocks.iter() {
-        used[id.backing_int() as usize] = true;
+        used[id.id() as usize] = true;
     }
 
     let mut entries: Vec<Tag> = Vec::new();
@@ -55,7 +55,7 @@ fn modded_palette(chunk: &Chunk) -> Option<Tag> {
         if !used[raw] {
             continue;
         }
-        let id = Block::from_backing_int(raw as u8);
+        let id = Block::from_id(raw as u8);
         if id.is_vanilla() {
             continue;
         }
@@ -66,7 +66,7 @@ fn modded_palette(chunk: &Chunk) -> Option<Tag> {
 
         let mut entry = Compound::new();
         nbt::put_duped(&mut entry, b"Id", Tag::Short(raw as i16));
-        nbt::put_duped(&mut entry, b"Key", Tag::String(key.into_bytes()));
+        nbt::put_duped(&mut entry, b"Key", Tag::String(key.as_bytes().to_vec()));
         entries.push(Tag::Compound(entry));
     }
 
@@ -85,7 +85,7 @@ fn remap_from_palette(level: &Compound, chunk: &mut Chunk) {
         _ => return,
     };
 
-    let mut remap: [Block; 256] = std::array::from_fn(|id| Block::from_backing_int(id as u8));
+    let mut remap: [Block; 256] = std::array::from_fn(|id| Block::from_id(id as u8));
 
     let mut changed = false;
     for item in &list.items {
@@ -103,8 +103,11 @@ fn remap_from_palette(level: &Compound, chunk: &mut Chunk) {
             _ => continue,
         };
 
-        let current = Block::from_key(key).unwrap_or(Block::AIR);
-        if current == Block::from_backing_int(saved) {
+        let current = std::str::from_utf8(key)
+            .ok()
+            .and_then(Block::from_key)
+            .unwrap_or(Block::air);
+        if current == Block::from_id(saved) {
             continue;
         }
         remap[saved as usize] = current;
@@ -115,7 +118,7 @@ fn remap_from_palette(level: &Compound, chunk: &mut Chunk) {
     }
 
     for id in chunk.blocks.iter_mut() {
-        *id = remap[id.backing_int() as usize];
+        *id = remap[id.id() as usize];
     }
 }
 
@@ -134,7 +137,7 @@ pub fn store(
     nbt::put_duped(
         &mut level,
         b"Blocks",
-        Tag::ByteArray(chunk.blocks.iter().map(|id| id.backing_int()).collect()),
+        Tag::ByteArray(chunk.blocks.iter().map(|id| id.id()).collect()),
     );
     nbt::put_duped(
         &mut level,
@@ -220,7 +223,7 @@ pub fn load<'a>(root: &'a Tag) -> Result<Loaded<'a>, Error> {
         .iter_mut()
         .zip(bytes_field(level, b"Blocks", VOLUME)?)
     {
-        *block = Block::from_backing_int(raw);
+        *block = Block::from_id(raw);
     }
     chunk
         .metadata
@@ -256,14 +259,24 @@ pub fn load<'a>(root: &'a Tag) -> Result<Loaded<'a>, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::block_shim::Def;
+    use rosebed_block::block::Def;
+    use std::sync::{Mutex, MutexGuard};
+
+    /// The block registry is process-global (the Zig test runner is
+    /// sequential, cargo's is not), so tests that register modded ids take
+    /// this lock to keep from seeing each other's entries.
+    static REGISTRY_LOCK: Mutex<()> = Mutex::new(());
+
+    fn registry_guard() -> MutexGuard<'static, ()> {
+        REGISTRY_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
 
     fn sample_chunk() -> Chunk {
         let mut chunk = Chunk::init(-3, 7);
         for x in 0..WIDTH as u32 {
             for z in 0..WIDTH as u32 {
-                chunk.set_block(x, 0, z, Block::BEDROCK);
-                chunk.set_block(x, 1, z, Block::STONE);
+                chunk.set_block(x, 0, z, Block::bedrock);
+                chunk.set_block(x, 1, z, Block::stone);
                 chunk.set_block_metadata(x, 1, z, (x % 16) as u8);
                 chunk.set_sky_light(x, 2, z, 15);
                 chunk.set_block_light(x, 1, z, (z % 16) as u8);
@@ -369,12 +382,14 @@ mod tests {
 
     #[test]
     fn a_registered_block_writes_its_key_into_the_palette() {
+        let _guard = registry_guard();
         Block::reset_registry();
 
-        let quartz = Block::from_backing_int(200);
+        let quartz = Block::from_id(200);
         quartz.register(Def {
-            key: "rosebed:quartz".into(),
-            name: "Rose Quartz".into(),
+            key: "rosebed:quartz",
+            name: "Rose Quartz",
+            ..Default::default()
         });
 
         let mut chunk = sample_chunk();
@@ -402,12 +417,14 @@ mod tests {
 
     #[test]
     fn a_block_whose_id_moved_between_runs_comes_back_at_its_new_id() {
+        let _guard = registry_guard();
         Block::reset_registry();
 
-        let was = Block::from_backing_int(200);
+        let was = Block::from_id(200);
         was.register(Def {
-            key: "rosebed:quartz".into(),
-            name: "Rose Quartz".into(),
+            key: "rosebed:quartz",
+            name: "Rose Quartz",
+            ..Default::default()
         });
 
         let mut chunk = sample_chunk();
@@ -416,27 +433,30 @@ mod tests {
         let tag = store(&chunk, 1, true, &[], &[]);
 
         Block::reset_registry();
-        let now = Block::from_backing_int(213);
+        let now = Block::from_id(213);
         now.register(Def {
-            key: "rosebed:quartz".into(),
-            name: "Rose Quartz".into(),
+            key: "rosebed:quartz",
+            name: "Rose Quartz",
+            ..Default::default()
         });
 
         let loaded = load(&tag).unwrap();
         assert_eq!(now, loaded.chunk.get_block(3, 5, 3));
-        assert_eq!(Block::STONE, loaded.chunk.get_block(3, 1, 3));
+        assert_eq!(Block::stone, loaded.chunk.get_block(3, 1, 3));
 
         Block::reset_registry();
     }
 
     #[test]
     fn a_block_whose_mod_is_gone_loads_as_air_rather_than_as_whatever_took_its_id() {
+        let _guard = registry_guard();
         Block::reset_registry();
 
-        let quartz = Block::from_backing_int(200);
+        let quartz = Block::from_id(200);
         quartz.register(Def {
-            key: "rosebed:quartz".into(),
-            name: "Rose Quartz".into(),
+            key: "rosebed:quartz",
+            name: "Rose Quartz",
+            ..Default::default()
         });
 
         let mut chunk = sample_chunk();
@@ -445,14 +465,15 @@ mod tests {
         let tag = store(&chunk, 1, true, &[], &[]);
 
         Block::reset_registry();
-        let squatter = Block::from_backing_int(200);
+        let squatter = Block::from_id(200);
         squatter.register(Def {
-            key: "othermod:copper".into(),
-            name: "Copper".into(),
+            key: "othermod:copper",
+            name: "Copper",
+            ..Default::default()
         });
 
         let loaded = load(&tag).unwrap();
-        assert_eq!(Block::AIR, loaded.chunk.get_block(3, 5, 3));
+        assert_eq!(Block::air, loaded.chunk.get_block(3, 5, 3));
 
         Block::reset_registry();
     }

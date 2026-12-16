@@ -297,6 +297,7 @@ dependencies = [
 name = "rosebed-chunk"
 version = "0.1.0"
 dependencies = [
+ "rosebed-block",
  "rosebed-core",
 ]
 

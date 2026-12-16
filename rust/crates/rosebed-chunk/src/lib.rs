@@ -6,7 +6,6 @@
 //! stands in for `src/world/block.zig` until that module is ported; the rest
 //! are direct ports.
 
-pub mod block_shim;
 pub mod chunk;
 pub mod nibble_array;
 pub mod chunk_payload;

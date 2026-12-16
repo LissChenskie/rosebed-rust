@@ -1,6 +1,6 @@
 //! Port of `src/world/Chunk.zig`: one 16x128x16 column of the world.
 
-use crate::block_shim::Block;
+use rosebed_block::block::Block;
 use crate::nibble_array::NibbleArray;
 
 pub const WIDTH: usize = 16;
@@ -27,7 +27,7 @@ impl Chunk {
         Chunk {
             x,
             z,
-            blocks: [Block::AIR; VOLUME],
+            blocks: [Block::air; VOLUME],
             metadata: NibbleArray::default(),
             sky_light: NibbleArray::default(),
             block_light: NibbleArray::default(),
