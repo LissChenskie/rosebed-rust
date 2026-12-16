@@ -167,7 +167,7 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/world/ChunkView.zig` | 6,1 | not started |
 | `src/world/deflate.zig` | 2,1 | done |
 | `src/world/dispenser.zig` | 4,9 | not started |
-| `src/world/entity_nbt.zig` | 37,2 | not started |
+| `src/world/entity_nbt.zig` | 37,2 | done |
 | `src/world/farming.zig` | 14,6 | not started |
 | `src/world/fluid.zig` | 23,2 | not started |
 | `src/world/furnace.zig` | 10,3 | not started |
