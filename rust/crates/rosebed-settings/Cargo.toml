@@ -1,0 +1,9 @@
+[package]
+name = "rosebed-settings"
+description = "Rust port of rosebed's game settings and options.txt persistence."
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+
+[dependencies]
+rosebed-core = { path = "../rosebed-core" }

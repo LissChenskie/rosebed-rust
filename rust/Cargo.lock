@@ -129,6 +129,13 @@ name = "rosebed-runtime"
 version = "0.1.0"
 
 [[package]]
+name = "rosebed-settings"
+version = "0.1.0"
+dependencies = [
+ "rosebed-core",
+]
+
+[[package]]
 name = "rosebed-worldgen"
 version = "0.1.0"
 dependencies = [
