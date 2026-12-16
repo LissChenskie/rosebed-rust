@@ -1,0 +1,8 @@
+[package]
+name = "rosebed-freecam-wire"
+description = "Rust port of rosebed's Freecam camera and the game<->net wire helpers (src/game/Freecam.zig, src/game/wire.zig)."
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+rosebed-core = { path = "../rosebed-core" }

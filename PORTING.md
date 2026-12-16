@@ -60,7 +60,7 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/game/entity/Wolf.zig` | 44,5 | not started |
 | `src/game/entity/Zombie.zig` | 13,4 | not started |
 | `src/game/explosion.zig` | 9,8 | not started |
-| `src/game/Freecam.zig` | 2,9 | not started |
+| `src/game/Freecam.zig` | 2,9 | done |
 | `src/game/interact.zig` | 18,9 | not started |
 | `src/game/Inventory.zig` | 10,7 | not started |
 | `src/game/Level.zig` | 36,6 | not started |
@@ -76,7 +76,7 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/game/stats.zig` | 17,3 | not started |
 | `src/game/stats_file.zig` | 10,7 | not started |
 | `src/game/Window.zig` | 12,7 | not started |
-| `src/game/wire.zig` | 0,9 | not started |
+| `src/game/wire.zig` | 0,9 | done |
 | `src/math/Aabb.zig` | 7,1 | done |
 | `src/math/Frustum.zig` | 3,3 | done |
 | `src/math/Mat4.zig` | 9,7 | done |
