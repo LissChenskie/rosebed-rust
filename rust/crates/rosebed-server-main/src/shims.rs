@@ -176,13 +176,13 @@ pub mod chunk_payload {
             if self.size_y % 2 != 0 || self.y % 2 != 0 {
                 return false;
             }
-            if self.x + self.size_x > Chunk::WIDTH as u32 {
+            if self.x + self.size_x > rosebed_chunk::chunk::WIDTH as u32 {
                 return false;
             }
-            if self.y + self.size_y > Chunk::HEIGHT as u32 {
+            if self.y + self.size_y > rosebed_chunk::chunk::HEIGHT as u32 {
                 return false;
             }
-            if self.z + self.size_z > Chunk::WIDTH as u32 {
+            if self.z + self.size_z > rosebed_chunk::chunk::WIDTH as u32 {
                 return false;
             }
             self.size_x > 0 && self.size_y > 0 && self.size_z > 0
@@ -200,7 +200,7 @@ pub mod chunk_payload {
             for z in box_.z..box_.z + box_.size_z {
                 let start = run_index(x, box_.y, z);
                 for index in 0..box_.size_y as usize {
-                    out[at] = chunk.blocks[start + index].0;
+                    out[at] = chunk.blocks[start + index].id();
                     at += 1;
                 }
             }

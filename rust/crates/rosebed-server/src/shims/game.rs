@@ -1,56 +1,28 @@
-//! PORT-STUB: local stand-in for `src/game/` covering exactly what
-//! `Session.zig` touches.
+//! The player/entity-facing half of the server adapter.
 //!
-//! The game layer is not ported yet. Types, names and the logic the session's
-//! tests exercise are extracted from the Zig sources; everything else is a
-//! reduced stand-in marked with `PORT-STUB:` comments.
+//! The base [`Entity`], [`Inventory`], crafting, statistics, commands and
+//! armour slots come from the real `rosebed-entity`, `rosebed-inventory`,
+//! `rosebed-stats`, `rosebed-commands` and `rosebed-item` ports.
+//!
+//! Kept locally (each marked `PORT-STUB:` with its reason): the [`Level`]
+//! composition, the [`Player`] record, the [`Window`] slot model, the mob and
+//! entity records, and the raycast/bed helpers.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use rosebed_core::math::Vec3;
 
-use super::world::{self, Block, BlockPos, Id, JavaRandom, Side, Stack, World};
+use super::world::{self, Block, BlockConsts, BlockPos, Id, JavaRandom, Side, Stack, World};
 
 // ---------------------------------------------------------------------------
 // Entities
 // ---------------------------------------------------------------------------
 
-pub type EntityId = u32;
-pub const NO_ID: EntityId = 0;
-
-#[derive(Clone, Debug)]
-pub struct Entity {
-    pub id: EntityId,
-    pub position: Vec3,
-    pub prev_position: Vec3,
-    pub motion: Vec3,
-    pub on_ground: bool,
-    pub sneaking: bool,
-    pub yaw: f32,
-    pub pitch: f32,
-    pub width: f64,
-    pub height: f64,
-    pub step_height: f64,
-}
-
-impl Entity {
-    pub fn init(position: Vec3, width: f64, height: f64) -> Entity {
-        Entity {
-            id: NO_ID,
-            position,
-            prev_position: position,
-            motion: Vec3::ZERO,
-            on_ground: false,
-            sneaking: false,
-            yaw: 0.0,
-            pitch: 0.0,
-            width,
-            height,
-            step_height: 0.0,
-        }
-    }
-}
+// The real base entity, ported in `rosebed-entity`.
+pub use rosebed_entity::entity::Entity;
+pub use rosebed_entity::entity::NO_ID;
+pub type EntityId = rosebed_entity::entity::Id;
 
 // ---------------------------------------------------------------------------
 // Player
@@ -363,119 +335,18 @@ impl Player {
 // Inventory
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ArmorSlot {
-    Helmet = 0,
-    Chestplate = 1,
-    Leggings = 2,
-    Boots = 3,
-}
+pub use rosebed_inventory::inventory::Inventory;
+pub use rosebed_item::item::ArmorSlot;
 
-impl ArmorSlot {
-    pub fn from_index(index: usize) -> ArmorSlot {
-        match index {
-            0 => ArmorSlot::Helmet,
-            1 => ArmorSlot::Chestplate,
-            2 => ArmorSlot::Leggings,
-            _ => ArmorSlot::Boots,
-        }
-    }
-}
-
-#[derive(Clone)]
-pub struct Inventory {
-    pub slots: [Option<Stack>; Inventory::SIZE],
-    pub armor: [Option<Stack>; Inventory::ARMOR_SIZE],
-    pub selected: u8,
-}
-
-impl Default for Inventory {
-    fn default() -> Inventory {
-        Inventory {
-            slots: [None; Inventory::SIZE],
-            armor: [None; Inventory::ARMOR_SIZE],
-            selected: 0,
-        }
-    }
-}
-
-impl Inventory {
-    pub const MAX_STACK_SIZE: u8 = 64;
-    pub const HOTBAR_SIZE: u8 = 9;
-    pub const SIZE: usize = 36;
-    pub const ARMOR_SIZE: usize = 4;
-
-    pub fn selected_stack(&self) -> Option<Stack> {
-        self.slots[self.selected as usize]
-    }
-
-    pub fn fits_armor_slot(stack: Stack, slot: ArmorSlot) -> bool {
-        match stack.id {
-            Id::Block(id) => id == Block::PUMPKIN && slot == ArmorSlot::Helmet,
-            Id::Item(id) => armor_of(id).is_some_and(|worn| worn == slot),
-        }
-    }
-
-    pub fn consume_item(&mut self, id: Id) -> bool {
-        for slot in &mut self.slots {
-            let Some(stack) = slot else { continue };
-            if stack.id != id {
-                continue;
-            }
-            if stack.count <= 1 {
-                *slot = None;
-            } else if let Some(stack) = slot {
-                stack.count -= 1;
-            }
-            return true;
-        }
-        false
-    }
-
-    pub fn add_stack(&mut self, stack: Stack) -> u8 {
-        let mut remaining = stack.count;
-        let limit = stack.id.max_stack_size();
-        while remaining > 0 {
-            let slot_index = self
-                .matching_slot(stack.id, stack.meta, limit)
-                .or_else(|| self.first_empty_slot());
-            let Some(slot_index) = slot_index else { break };
-            let slot = &mut self.slots[slot_index];
-            let existing = slot.map(|s| s.count).unwrap_or(0);
-            let room = limit - existing;
-            let added = room.min(remaining);
-            *slot = Some(Stack {
-                id: stack.id,
-                count: existing + added,
-                meta: stack.meta,
-            });
-            remaining -= added;
-        }
-        remaining
-    }
-
-    fn first_empty_slot(&self) -> Option<usize> {
-        self.slots.iter().position(|slot| slot.is_none())
-    }
-
-    fn matching_slot(&self, id: Id, meta: u16, limit: u8) -> Option<usize> {
-        self.slots.iter().position(|slot| {
-            slot.is_some_and(|s| s.id == id && s.meta == meta && s.count < limit)
-        })
-    }
-}
-
-fn armor_of(id: world::Item) -> Option<ArmorSlot> {
-    let raw = id.raw();
-    if !(298..=317).contains(&raw) {
-        return None;
-    }
-    Some(match (raw - 298) % 4 {
+/// `ArmorSlot.fromIndex` from `Inventory.zig`; the real item registry has no
+/// reverse mapping.
+pub fn armor_slot_from_index(index: usize) -> ArmorSlot {
+    match index {
         0 => ArmorSlot::Helmet,
         1 => ArmorSlot::Chestplate,
         2 => ArmorSlot::Leggings,
         _ => ArmorSlot::Boots,
-    })
+    }
 }
 
 pub fn merge_stack(targets: &[*mut Option<Stack>], moving: &mut Stack) {
@@ -557,7 +428,7 @@ pub const CRAFTING_GRID: usize = 4;
 pub const CRAFTING_SIDE: u8 = 2;
 pub const WORKBENCH_GRID: usize = 9;
 pub const WORKBENCH_SIDE: u8 = 3;
-pub const PLAYER_SLOT_COUNT: usize = Inventory::SIZE;
+pub const PLAYER_SLOT_COUNT: usize = rosebed_inventory::inventory::size;
 
 pub struct Window {
     pub slots: [Slot; MAX_WINDOW_SLOTS],
@@ -591,8 +462,8 @@ impl Window {
     }
 
     pub fn add_player(&mut self, inventory: &mut Inventory) {
-        let mut index = Inventory::HOTBAR_SIZE as usize;
-        while index < Inventory::SIZE {
+        let mut index = rosebed_inventory::inventory::hotbar_size as usize;
+        while index < rosebed_inventory::inventory::size {
             self.add(Slot {
                 stack: Some(&mut inventory.slots[index] as *mut _),
                 ..Slot::default()
@@ -600,7 +471,7 @@ impl Window {
             index += 1;
         }
         index = 0;
-        while index < Inventory::HOTBAR_SIZE as usize {
+        while index < rosebed_inventory::inventory::hotbar_size as usize {
             self.add(Slot {
                 stack: Some(&mut inventory.slots[index] as *mut _),
                 ..Slot::default()
@@ -614,7 +485,7 @@ impl Window {
     }
 
     pub fn hotbar_start(&self) -> usize {
-        self.count - Inventory::HOTBAR_SIZE as usize
+        self.count - rosebed_inventory::inventory::hotbar_size as usize
     }
 
     pub fn add_store(&mut self, slots: &mut [Option<Stack>], kind: WindowKind) {
@@ -722,7 +593,7 @@ impl Window {
 
     fn stamp_minted(&self, result: &mut Stack) {
         let Some(meta) = self.minted_map else { return };
-        if result.id != Id::Item(world::Item::MAP) {
+        if result.id != Id::Item(world::Item::map) {
             return;
         }
         result.meta = meta;
@@ -973,94 +844,36 @@ pub fn click_slot(slot: Slot, button: Click, carried: &mut Option<Stack>) {
 // Crafting
 // ---------------------------------------------------------------------------
 
-pub mod crafting {
-    use super::*;
-
-    /// PORT-STUB: the recipe book is not ported; no recipe ever matches.
-    pub fn find_match(grid: &[Option<Stack>], side: u8) -> Option<Stack> {
-        let _ = (grid, side);
-        None
-    }
-
-    pub fn consume(grid: &mut [Option<Stack>]) {
-        for slot in grid {
-            if let Some(stack) = slot {
-                stack.count = stack.count.saturating_sub(1);
-                if stack.count == 0 {
-                    *slot = None;
-                }
-            }
-        }
-    }
-}
+// The real recipe book and grid consumption, ported in `rosebed-inventory`.
+pub use rosebed_inventory::crafting;
 
 // ---------------------------------------------------------------------------
 // Commands
 // ---------------------------------------------------------------------------
 
 pub mod commands {
+    // The real command parser, ported in `rosebed-commands`.
+    pub use rosebed_commands::commands::{
+        parse, Result, Sky, Weather, NO_SKY_LINE, SET_WEATHER_LINE,
+    };
 
-    pub const NO_SKY_LINE: &str = "There is no sky here to change.";
-    pub const SET_WEATHER_LINE: &str = "Set the weather to {s}";
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub enum Sky {
-        Clear,
-        Rain,
-        Thunder,
-    }
-
-    impl Sky {
-        pub fn tag_name(self) -> &'static str {
-            match self {
-                Sky::Clear => "clear",
-                Sky::Rain => "rain",
-                Sky::Thunder => "thunder",
-            }
-        }
-    }
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub struct Weather {
-        pub sky: Sky,
-        pub duration: Option<i32>,
-    }
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub enum Result {
-        Nothing,
-        Unknown,
-        Weather(Weather),
-    }
-
-    /// PORT-STUB: only the `/weather` verb is parsed; the rest of the command
-    /// table is not ported.
-    pub fn parse(line: &str) -> Result {
-        let Some(rest) = line.strip_prefix('/') else {
-            return Result::Nothing;
-        };
-        let mut words = rest.split(' ').filter(|word| !word.is_empty());
-        let Some(verb) = words.next() else {
-            return Result::Nothing;
-        };
-        if verb != "weather" {
-            return Result::Unknown;
-        }
-        let sky = match words.next() {
-            Some("clear") => Sky::Clear,
-            Some("rain") => Sky::Rain,
-            Some("thunder") => Sky::Thunder,
-            _ => return Result::Nothing,
-        };
-        let duration = words.next().and_then(|text| text.parse::<i32>().ok());
-        Result::Weather(Weather { sky, duration })
-    }
-
+    /// The real parser applies weather to its own world shim; the server world
+    /// stores `rosebed_core`'s weather type, so the four field writes are
+    /// repeated here.
     pub fn apply_weather(weather: &mut rosebed_core::world::weather::Weather, asked: Weather) {
         weather.raining = asked.sky != Sky::Clear;
         weather.thundering = asked.sky == Sky::Thunder;
         weather.rain_time = asked.duration.unwrap_or(0);
         weather.thunder_time = asked.duration.unwrap_or(0);
+    }
+
+    /// The real `Sky` has no name lookup; `/weather` echoes the tag it parsed.
+    pub fn tag_name(sky: Sky) -> &'static str {
+        match sky {
+            Sky::Clear => "clear",
+            Sky::Rain => "rain",
+            Sky::Thunder => "thunder",
+        }
     }
 }
 
@@ -1071,62 +884,8 @@ pub mod commands {
 pub mod stats {
     use super::*;
 
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub enum General {
-        StartGame,
-        CreateWorld,
-        LoadWorld,
-        JoinMultiplayer,
-        LeaveGame,
-        MinutesPlayed,
-        DistanceWalked,
-        DistanceSwum,
-        DistanceFallen,
-        DistanceClimbed,
-        DistanceFlown,
-        DistanceDove,
-        DistanceByMinecart,
-        DistanceByBoat,
-        DistanceByPig,
-        Jump,
-        Drop,
-        DamageDealt,
-        DamageTaken,
-        Deaths,
-        MobKills,
-        PlayerKills,
-        FishCaught,
-    }
-
-    impl General {
-        pub fn stat_id(self) -> u32 {
-            match self {
-                General::StartGame => 1000,
-                General::CreateWorld => 1001,
-                General::LoadWorld => 1002,
-                General::JoinMultiplayer => 1003,
-                General::LeaveGame => 1004,
-                General::MinutesPlayed => 1100,
-                General::DistanceWalked => 2000,
-                General::DistanceSwum => 2001,
-                General::DistanceFallen => 2002,
-                General::DistanceClimbed => 2003,
-                General::DistanceFlown => 2004,
-                General::DistanceDove => 2005,
-                General::DistanceByMinecart => 2006,
-                General::DistanceByBoat => 2007,
-                General::DistanceByPig => 2008,
-                General::Jump => 2010,
-                General::Drop => 2011,
-                General::DamageDealt => 2020,
-                General::DamageTaken => 2021,
-                General::Deaths => 2022,
-                General::MobKills => 2023,
-                General::PlayerKills => 2024,
-                General::FishCaught => 2025,
-            }
-        }
-    }
+    // The real statistic table, ported in `rosebed-stats`.
+    pub use rosebed_stats::stats::General;
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub enum Key {
@@ -1137,24 +896,23 @@ pub mod stats {
         Depleted(Id),
     }
 
-    const THING_STAT_BASE: u32 = 16777216;
-    const THING_STAT_STRIDE: u32 = 65536;
-
-    pub fn id_number(id: Id) -> u16 {
+    fn registry_id(id: Id) -> rosebed_stats::stats::world::Id {
+        use rosebed_stats::stats::world;
         match id {
-            Id::Block(block) => block.0 as u16,
-            Id::Item(item) => item.0,
+            Id::Block(block) => world::Id::Block(world::Block::from_backing_int(block.id())),
+            Id::Item(item) => world::Id::Item(world::Item::from_backing_int(item.raw())),
         }
     }
 
     pub fn stat_id(stat: Key) -> u32 {
-        match stat {
-            Key::General(general) => general.stat_id(),
-            Key::Mined(id) => THING_STAT_BASE + id_number(id) as u32,
-            Key::Crafted(id) => THING_STAT_BASE + THING_STAT_STRIDE + id_number(id) as u32,
-            Key::Used(id) => THING_STAT_BASE + 2 * THING_STAT_STRIDE + id_number(id) as u32,
-            Key::Depleted(id) => THING_STAT_BASE + 3 * THING_STAT_STRIDE + id_number(id) as u32,
-        }
+        let real = match stat {
+            Key::General(general) => rosebed_stats::stats::Key::General(general),
+            Key::Mined(id) => rosebed_stats::stats::Key::Mined(registry_id(id)),
+            Key::Crafted(id) => rosebed_stats::stats::Key::Crafted(registry_id(id)),
+            Key::Used(id) => rosebed_stats::stats::Key::Used(registry_id(id)),
+            Key::Depleted(id) => rosebed_stats::stats::Key::Depleted(registry_id(id)),
+        };
+        rosebed_stats::stats::stat_id(real)
     }
 }
 
@@ -1207,6 +965,9 @@ pub mod wire {
 // ---------------------------------------------------------------------------
 
 pub mod mob {
+    // PORT-STUB: the real `rosebed-mobs` registry (`rosebed_mobs::mob`) drives
+    // its own `Animal`/`World`/`Player` shims; the server's mob records are
+    // different types, so the wire-facing subset stays here.
     use super::*;
     use rosebed_net::packet::{MetadataValue, Watched};
 
@@ -1424,10 +1185,10 @@ impl Wolf {
         _rand: &mut JavaRandom,
     ) -> Option<WolfUse> {
         let held = held?;
-        if held == world::Item::STICK {
+        if held == world::Item::stick {
             return Some(WolfUse::Refused);
         }
-        if held == world::Item::APPLE {
+        if held == world::Item::apple {
             return Some(WolfUse::Fed);
         }
         None
@@ -1443,8 +1204,8 @@ pub struct Cow;
 
 impl Cow {
     pub fn interact(held: world::Item) -> Option<world::Item> {
-        if held == world::Item::BUCKET {
-            return Some(world::Item::BUCKET_MILK);
+        if held == world::Item::bucket {
+            return Some(world::Item::bucket_milk);
         }
         None
     }
@@ -1501,8 +1262,8 @@ pub enum ThrownKind {
 
 pub fn thrown_kind(item: Option<world::Item>) -> Option<ThrownKind> {
     match item? {
-        world::Item::EGG => Some(ThrownKind::Egg),
-        world::Item::SNOWBALL => Some(ThrownKind::Snowball),
+        world::Item::egg => Some(ThrownKind::Egg),
+        world::Item::snowball => Some(ThrownKind::Snowball),
         _ => None,
     }
 }
@@ -1622,12 +1383,11 @@ impl Painting {
         // PORT-STUB: only Kebab is offered; the fit rules are not ported.
         let art = Art::KEBAB;
         let _ = rand.next_int_bound(1);
-        let mut base = Entity::init(
+        let base = Entity::init(
             Vec3::new(tile[0] as f64 + 0.5, tile[1] as f64 + 0.5, tile[2] as f64 + 0.5),
             0.5,
             0.5,
         );
-        base.yaw = 0.0;
         Some(Painting {
             base,
             art,

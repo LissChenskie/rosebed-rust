@@ -848,10 +848,14 @@ version = "0.1.0"
 dependencies = [
  "rosebed-block",
  "rosebed-chunk",
+ "rosebed-commands",
  "rosebed-core",
+ "rosebed-entity",
+ "rosebed-inventory",
  "rosebed-item",
  "rosebed-map",
  "rosebed-net",
+ "rosebed-stats",
  "rosebed-tiles",
 ]
 
@@ -859,6 +863,7 @@ dependencies = [
 name = "rosebed-server-main"
 version = "0.1.0"
 dependencies = [
+ "rosebed-chunk",
  "rosebed-core",
  "rosebed-net",
  "rosebed-server",

@@ -1,10 +1,12 @@
-//! PORT-STUB: local stand-in for `src/world/` covering exactly what
-//! `Session.zig` touches.
+//! The world-facing half of the server adapter.
 //!
-//! The real world layer is not ported yet. Everything here is extracted from
-//! the Zig sources, but only the API surface the session uses is present and
-//! only the behaviour the session's tests exercise is implemented. Simplified
-//! internals are called out with `PORT-STUB:` comments.
+//! Block, item, chunk, chunk-payload, map, sign, note data and dimension types
+//! come from the real `rosebed-block`, `rosebed-item`, `rosebed-chunk`,
+//! `rosebed-inventory`, `rosebed-map` and `rosebed-tiles` ports.
+//!
+//! Kept locally (each marked `PORT-STUB:` with its reason): the [`World`]
+//! container that holds the server's tile-entity stores, and the world-coupled
+//! helpers (`tnt`, `block_update`, `portal`, `farming`, `jukebox`, `redstone`).
 
 use std::collections::HashMap;
 
@@ -21,23 +23,21 @@ pub fn floor_mod(value: i32, divisor: i32) -> i32 {
     value.rem_euclid(divisor)
 }
 
-#[repr(i8)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Dimension {
-    Overworld = 0,
-    Nether = -1,
+// The map crate carries the real `Dimension` enum; the server adds the two
+// helpers it used from its old shim.
+pub use rosebed_map::map::Dimension;
+
+pub trait DimensionExt {
+    fn as_i8(self) -> i8;
+    fn other(self) -> Dimension;
 }
 
-impl Dimension {
-    pub fn has_sky(self: Dimension) -> bool {
-        self == Dimension::Overworld
-    }
-
-    pub fn as_i8(self: Dimension) -> i8 {
+impl DimensionExt for Dimension {
+    fn as_i8(self) -> i8 {
         self as i8
     }
 
-    pub fn other(self: Dimension) -> Dimension {
+    fn other(self) -> Dimension {
         match self {
             Dimension::Overworld => Dimension::Nether,
             Dimension::Nether => Dimension::Overworld,
@@ -50,622 +50,97 @@ impl Dimension {
 // ---------------------------------------------------------------------------
 
 pub mod block {
-    use super::*;
-
-    /// PORT-STUB: Rust has no payload-carrying enum with explicit backing
-    /// values, so the Zig `enum(u8)` becomes a newtype with the same names as
-    /// constants.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-    pub struct Block(pub u8);
-
-    impl Block {
-        pub const AIR: Block = Block(0);
-        pub const STONE: Block = Block(1);
-        pub const GRASS: Block = Block(2);
-        pub const DIRT: Block = Block(3);
-        pub const COBBLESTONE: Block = Block(4);
-        pub const PLANKS: Block = Block(5);
-        pub const BEDROCK: Block = Block(7);
-        pub const SAND: Block = Block(12);
-        pub const GRAVEL: Block = Block(13);
-        pub const LOG: Block = Block(17);
-        pub const GLASS: Block = Block(20);
-        pub const DISPENSER: Block = Block(23);
-        pub const NOTE_BLOCK: Block = Block(25);
-        pub const BED: Block = Block(26);
-        pub const WOOL: Block = Block(35);
-        pub const TNT: Block = Block(46);
-        pub const FIRE: Block = Block(51);
-        pub const CHEST: Block = Block(54);
-        pub const WORKBENCH: Block = Block(58);
-        pub const FURNACE: Block = Block(61);
-        pub const BURNING_FURNACE: Block = Block(62);
-        pub const SIGN_POST: Block = Block(63);
-        pub const DOOR_WOOD: Block = Block(64);
-        pub const WALL_SIGN: Block = Block(68);
-        pub const LEVER: Block = Block(69);
-        pub const DOOR_IRON: Block = Block(71);
-        pub const BUTTON: Block = Block(77);
-        pub const SNOW_LAYER: Block = Block(78);
-        pub const JUKEBOX: Block = Block(84);
-        pub const PUMPKIN: Block = Block(86);
-        pub const CAKE: Block = Block(92);
-        pub const REPEATER_OFF: Block = Block(93);
-        pub const REPEATER_ON: Block = Block(94);
-        pub const TRAPDOOR: Block = Block(96);
-        pub const FLOWING_WATER: Block = Block(8);
-        pub const FLOWING_LAVA: Block = Block(10);
-        pub const LEAVES: Block = Block(18);
-        pub const WEB: Block = Block(30);
-        pub const CROPS: Block = Block(59);
-    }
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub enum Material {
-        Air,
-        Fire,
-        Portal,
-        Rock,
-        Iron,
-        Grass,
-        Ground,
-        Sand,
-        Wood,
-        Leaves,
-        Plants,
-        Sponge,
-        Cloth,
-        Glass,
-        Tnt,
-        Water,
-        Lava,
-        Snow,
-        BuiltSnow,
-        Ice,
-        Clay,
-        Pumpkin,
-        Cactus,
-        Circuits,
-        Cake,
-        Piston,
-        Web,
-    }
-
-    impl Material {
-        pub fn blocks_grass(self: Material) -> bool {
-            !matches!(
-                self,
-                Material::Air | Material::Fire | Material::Portal | Material::Plants | Material::Snow | Material::Circuits
-            )
-        }
-
-        pub fn is_liquid(self: Material) -> bool {
-            matches!(self, Material::Water | Material::Lava)
-        }
-
-        pub fn is_solid(self: Material) -> bool {
-            self.blocks_grass() && !self.is_liquid()
-        }
-
-        pub fn builds_normal_cube(self: Material) -> bool {
-            !matches!(
-                self,
-                Material::Air
-                    | Material::Fire
-                    | Material::Portal
-                    | Material::Plants
-                    | Material::Circuits
-                    | Material::Snow
-                    | Material::Water
-                    | Material::Lava
-                    | Material::Leaves
-                    | Material::Glass
-                    | Material::Tnt
-                    | Material::Ice
-                    | Material::Cactus
-            )
-        }
-
-        pub fn is_harvestable(self: Material) -> bool {
-            !matches!(
-                self,
-                Material::Rock | Material::Iron | Material::Snow | Material::BuiltSnow | Material::Web
-            )
-        }
-    }
-
-    /// Port of `block.Side`; the order is the wire order of the face byte.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub enum Side {
-        Down,
-        Up,
-        North,
-        South,
-        West,
-        East,
-    }
-
-    impl Side {
-        pub fn step(self) -> [i32; 3] {
-            match self {
-                Side::Down => [0, -1, 0],
-                Side::Up => [0, 1, 0],
-                Side::North => [0, 0, -1],
-                Side::South => [0, 0, 1],
-                Side::West => [-1, 0, 0],
-                Side::East => [1, 0, 0],
-            }
-        }
-
-        pub fn from_face(face: u8) -> Option<Side> {
-            Some(match face {
-                0 => Side::Down,
-                1 => Side::Up,
-                2 => Side::North,
-                3 => Side::South,
-                4 => Side::West,
-                5 => Side::East,
-                _ => return None,
-            })
-        }
-    }
-
-    pub type Stack = super::Stack;
-
-    /// PORT-STUB: the registered-hook surface of `block.Def` is reduced to the
-    /// two hooks `Session.zig` calls through it.
-    pub struct Def {
-        pub name: &'static str,
-        pub on_activated: Option<fn(&mut World, BlockPos, Block) -> bool>,
-        pub on_use: Option<fn(&mut World, BlockPos, Side, Item, u16) -> bool>,
-    }
-
-    static DEFAULT_DEF: Def = Def {
-        name: "",
-        on_activated: None,
-        on_use: None,
+    // The real block registry, ported in `rosebed-block`, is used directly.
+    pub use rosebed_block::block::{
+        bed_is_occupied, is_rail, sign_post_facing_from_yaw, Block, Material, Side,
     };
-
-    impl Block {
-        pub fn raw(self) -> u8 {
-            self.0
-        }
-
-        pub fn def(self) -> &'static Def {
-            &DEFAULT_DEF
-        }
-
-        pub fn material(self) -> Material {
-            match self {
-                Block::AIR => Material::Air,
-                Block::FIRE => Material::Fire,
-                Block::CHEST | Block::WORKBENCH | Block::JUKEBOX | Block::NOTE_BLOCK => Material::Wood,
-                Block::SAND => Material::Sand,
-                Block::GLASS => Material::Glass,
-                Block::TNT => Material::Tnt,
-                Block::SNOW_LAYER => Material::Snow,
-                Block::PLANKS | Block::DOOR_WOOD | Block::DOOR_IRON | Block::TRAPDOOR | Block::SIGN_POST | Block::WALL_SIGN => {
-                    Material::Wood
-                }
-                Block::BED => Material::Cloth,
-                Block::WOOL => Material::Cloth,
-                Block::FURNACE | Block::BURNING_FURNACE | Block::DISPENSER => Material::Rock,
-                Block::LEVER | Block::BUTTON | Block::REPEATER_OFF | Block::REPEATER_ON => Material::Circuits,
-                Block::CAKE => Material::Cake,
-                _ => Material::Rock,
-            }
-        }
-
-        pub fn is_replaceable(self) -> bool {
-            matches!(
-                self,
-                Block::AIR | Block::FIRE | Block::SNOW_LAYER
-            )
-        }
-
-        pub fn is_sign(self) -> bool {
-            matches!(self, Block::SIGN_POST | Block::WALL_SIGN)
-        }
-
-        pub fn is_normal_cube(self) -> bool {
-            self.material().builds_normal_cube()
-        }
-
-        pub fn is_rail(self) -> bool {
-            matches!(self.0, 27 | 28 | 66)
-        }
-
-        pub fn harvestable_with(self, held: Option<Stack>) -> bool {
-            if self.material().is_harvestable() {
-                return true;
-            }
-            let Some(stack) = held else { return false };
-            match stack.id {
-                Id::Block(_) => false,
-                Id::Item(id) => id.can_harvest_block(self),
-            }
-        }
-
-        pub fn str_vs_block(self, held: Option<Stack>) -> f32 {
-            let Some(stack) = held else { return 1.0 };
-            match stack.id {
-                Id::Block(_) => 1.0,
-                Id::Item(id) => id.str_vs_block(self),
-            }
-        }
-
-        pub fn drop(self, meta: u8, rand: &mut JavaRandom) -> Option<Stack> {
-            let _ = rand;
-            self.vanilla_drop(meta)
-        }
-
-        pub fn harvest_drop(self, meta: u8, held: Option<Stack>, rand: &mut JavaRandom) -> Option<Stack> {
-            if self == Block::SNOW_LAYER {
-                return Some(Stack {
-                    id: Id::Item(Item::SNOWBALL),
-                    count: 1,
-                    meta: 0,
-                });
-            }
-            self.sheared_drop(meta, held).or_else(|| self.drop(meta, rand))
-        }
-
-        pub fn sheared_drop(self, meta: u8, held: Option<Stack>) -> Option<Stack> {
-            let stack = held?;
-            match stack.id {
-                Id::Block(_) => return None,
-                Id::Item(id) => {
-                    if id != Item::SHEARS {
-                        return None;
-                    }
-                }
-            }
-            match self {
-                Block::LEAVES => Some(Stack {
-                    id: Id::Block(Block::LEAVES),
-                    count: 1,
-                    meta: (meta & 3) as u16,
-                }),
-                _ => None,
-            }
-        }
-
-        pub fn bonus_drops(self, meta: u8, rand: &mut JavaRandom, out: &mut [Stack; 3]) -> usize {
-            if self != Block::CROPS {
-                return 0;
-            }
-            let mut count = 0;
-            for _ in 0..3 {
-                if rand.next_int_bound(15) <= meta as i32 {
-                    out[count] = Stack {
-                        id: Id::Item(Item::SEEDS),
-                        count: 1,
-                        meta: 0,
-                    };
-                    count += 1;
-                }
-            }
-            count
-        }
-
-        fn vanilla_drop(self, meta: u8) -> Option<Stack> {
-            let _ = meta;
-            let id = match self {
-                Block::AIR => return None,
-                Block::STONE => Block::COBBLESTONE,
-                Block::GRASS => Block::DIRT,
-                Block::GRAVEL => return Some(Stack {
-                    id: Id::Item(Item::FLINT),
-                    count: 1,
-                    meta: 0,
-                }),
-                Block::LEAVES => return None,
-                Block::FIRE => return None,
-                other => other,
-            };
-            Some(Stack {
-                id: Id::Block(id),
-                count: 1,
-                meta: 0,
-            })
-        }
-    }
-
-    pub const LEAVES: Block = Block(18);
-    pub const CROPS: Block = Block(59);
-    pub const WEB: Block = Block(30);
-
-    pub fn is_rail(id: Block) -> bool {
-        id == Block(27) || id == Block(28) || id == Block(66)
-    }
-
-    pub fn sign_post_facing_from_yaw(yaw: f32) -> u8 {
-        let sixteenths: f32 = (yaw + 180.0) * 16.0 / 360.0;
-        let stepped = (sixteenths as f64 + 0.5).floor() as i64;
-        (stepped & 15) as u8
-    }
-
-    pub fn bed_is_occupied(metadata: u8) -> bool {
-        metadata & 8 != 0
-    }
 }
 
-pub use block::{Block, Material, Side};
+pub use block::{is_rail, Block, Material, Side};
+
+/// The Zig registry names blocks in upper case; the Rust port uses snake_case
+/// associated constants. This trait keeps the names `Session.zig` and its tests
+/// use without wrapping the real type.
+pub trait BlockConsts {
+    const AIR: Block = Block::air;
+    const STONE: Block = Block::stone;
+    const GRASS: Block = Block::grass;
+    const DIRT: Block = Block::dirt;
+    const COBBLESTONE: Block = Block::cobblestone;
+    const PLANKS: Block = Block::planks;
+    const BEDROCK: Block = Block::bedrock;
+    const SAND: Block = Block::sand;
+    const GRAVEL: Block = Block::gravel;
+    const LOG: Block = Block::log;
+    const GLASS: Block = Block::glass;
+    const DISPENSER: Block = Block::dispenser;
+    const NOTE_BLOCK: Block = Block::note_block;
+    const BED: Block = Block::bed;
+    const WOOL: Block = Block::wool;
+    const TNT: Block = Block::tnt;
+    const FIRE: Block = Block::fire;
+    const CHEST: Block = Block::chest;
+    const WORKBENCH: Block = Block::workbench;
+    const FURNACE: Block = Block::furnace;
+    const BURNING_FURNACE: Block = Block::burning_furnace;
+    const SIGN_POST: Block = Block::sign_post;
+    const DOOR_WOOD: Block = Block::door_wood;
+    const WALL_SIGN: Block = Block::wall_sign;
+    const LEVER: Block = Block::lever;
+    const DOOR_IRON: Block = Block::door_iron;
+    const BUTTON: Block = Block::button;
+    const SNOW_LAYER: Block = Block::snow_layer;
+    const JUKEBOX: Block = Block::jukebox;
+    const PUMPKIN: Block = Block::pumpkin;
+    const CAKE: Block = Block::cake;
+    const REPEATER_OFF: Block = Block::repeater_off;
+    const REPEATER_ON: Block = Block::repeater_on;
+    const TRAPDOOR: Block = Block::trapdoor;
+    const FLOWING_WATER: Block = Block::flowing_water;
+    const FLOWING_LAVA: Block = Block::flowing_lava;
+    const LEAVES: Block = Block::leaves;
+    const WEB: Block = Block::web;
+    const CROPS: Block = Block::crops;
+}
+
+impl BlockConsts for Block {}
+
+/// `Side.fromFace` from `block.zig`; the real registry keeps the wire order in
+/// `Side` itself but has no reverse mapping.
+pub fn side_from_face(face: u8) -> Option<Side> {
+    Side::ALL.get(face as usize).copied()
+}
+
 
 pub mod item {
-    use super::*;
-
-    /// PORT-STUB: the Zig `enum(u16)` becomes a newtype; only the items the
-    /// session can touch have constants.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-    pub struct Item(pub u16);
-
-    impl Item {
-        pub const FLINT_AND_STEEL: Item = Item(259);
-        pub const APPLE: Item = Item(260);
-        pub const BOW: Item = Item(261);
-        pub const ARROW: Item = Item(262);
-        pub const COAL: Item = Item(263);
-        pub const STICK: Item = Item(280);
-        pub const BOWL: Item = Item(281);
-        pub const MUSHROOM_STEW: Item = Item(282);
-        pub const SEEDS: Item = Item(295);
-        pub const PAINTING: Item = Item(321);
-        pub const SIGN: Item = Item(323);
-        pub const DOOR_WOOD: Item = Item(324);
-        pub const BUCKET: Item = Item(325);
-        pub const BUCKET_WATER: Item = Item(326);
-        pub const BUCKET_LAVA: Item = Item(327);
-        pub const MINECART: Item = Item(328);
-        pub const SADDLE: Item = Item(329);
-        pub const DOOR_IRON: Item = Item(330);
-        pub const SNOWBALL: Item = Item(332);
-        pub const BOAT: Item = Item(333);
-        pub const BUCKET_MILK: Item = Item(335);
-        pub const MINECART_CHEST: Item = Item(342);
-        pub const MINECART_FURNACE: Item = Item(343);
-        pub const EGG: Item = Item(344);
-        pub const FISHING_ROD: Item = Item(346);
-        pub const DYE: Item = Item(351);
-        pub const BED: Item = Item(355);
-        pub const MAP: Item = Item(358);
-        pub const SHEARS: Item = Item(359);
-        pub const FLINT: Item = Item(318);
-        pub const RECORD_13: Item = Item(2256);
-
-        pub const fn raw(self) -> u16 {
-            self.0
-        }
-
-        pub fn max_stack_size(self) -> u8 {
-            match self {
-                Item::DOOR_WOOD
-                | Item::DOOR_IRON
-                | Item::BOW
-                | Item::SIGN
-                | Item::MAP
-                | Item::BOAT
-                | Item::SADDLE
-                | Item::MINECART
-                | Item::MINECART_CHEST
-                | Item::MINECART_FURNACE
-                | Item::BUCKET
-                | Item::BUCKET_WATER
-                | Item::BUCKET_LAVA
-                | Item::BUCKET_MILK
-                | Item::RECORD_13
-                | Item::MUSHROOM_STEW
-                | Item::FLINT_AND_STEEL
-                | Item::SHEARS
-                | Item::FISHING_ROD => 1,
-                Item::EGG | Item::SNOWBALL => 16,
-                _ => 64,
-            }
-        }
-
-        pub fn damage_vs_entity(self) -> i32 {
-            match self {
-                Item::SHEARS => 1,
-                _ => 1,
-            }
-        }
-
-        pub fn placed_block(self) -> Option<Block> {
-            match self {
-                Item::SIGN => Some(Block::SIGN_POST),
-                _ => None,
-            }
-        }
-
-        pub fn bucket_fill(self) -> Option<Fill> {
-            match self {
-                Item::BUCKET => Some(Fill::Empty),
-                Item::BUCKET_WATER => Some(Fill::Water),
-                Item::BUCKET_LAVA => Some(Fill::Lava),
-                Item::BUCKET_MILK => Some(Fill::Milk),
-                _ => None,
-            }
-        }
-
-        pub fn minecart_kind(self) -> Option<MinecartKind> {
-            match self {
-                Item::MINECART => Some(MinecartKind::Empty),
-                Item::MINECART_CHEST => Some(MinecartKind::Chest),
-                Item::MINECART_FURNACE => Some(MinecartKind::Furnace),
-                _ => None,
-            }
-        }
-
-        pub fn record_name(self) -> Option<&'static str> {
-            match self {
-                Item::RECORD_13 => Some("13"),
-                _ => None,
-            }
-        }
-
-        pub fn heal_amount(self) -> Option<u8> {
-            match self {
-                Item::APPLE => Some(4),
-                Item::MUSHROOM_STEW => Some(10),
-                _ => None,
-            }
-        }
-
-        pub fn can_harvest_block(self, target: Block) -> bool {
-            match self {
-                Item::SHEARS => target == Block::WEB,
-                _ => false,
-            }
-        }
-
-        pub fn str_vs_block(self, target: Block) -> f32 {
-            match self {
-                Item::SHEARS => match target {
-                    Block::LEAVES | Block::WEB => 15.0,
-                    Block::WOOL => 5.0,
-                    _ => 1.0,
-                },
-                _ => 1.0,
-            }
-        }
-
-        pub fn def(self) -> &'static Def {
-            &DEFAULT_DEF
-        }
-    }
-
-    pub struct Def {
-        pub on_use: Option<fn(&mut World, BlockPos, Side, Item, u16) -> bool>,
-        pub max_stack_size: u8,
-    }
-
-    static DEFAULT_DEF: Def = Def {
-        on_use: None,
-        max_stack_size: 64,
-    };
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub enum Fill {
-        Empty,
-        Water,
-        Lava,
-        Milk,
-    }
-
-    impl Fill {
-        pub fn poured(self) -> Option<Block> {
-            match self {
-                Fill::Water => Some(Block::FLOWING_WATER),
-                Fill::Lava => Some(Block::FLOWING_LAVA),
-                _ => None,
-            }
-        }
-
-        pub fn bucket_item(self) -> Item {
-            match self {
-                Fill::Empty => Item::BUCKET,
-                Fill::Water => Item::BUCKET_WATER,
-                Fill::Lava => Item::BUCKET_LAVA,
-                Fill::Milk => Item::BUCKET_MILK,
-            }
-        }
-    }
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub enum MinecartKind {
-        Empty,
-        Chest,
-        Furnace,
-    }
+    // The real item registry, ported in `rosebed-item`, is used directly.
+    pub use rosebed_item::item::{Fill, Item, MinecartKind};
 
     #[allow(non_upper_case_globals)]
-    pub const dye_meta_bone: u16 = 15;
+    pub const dye_meta_bone: u16 = rosebed_item::item::DYE_META_BONE;
 }
 
 pub use item::{Item, MinecartKind};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Id {
-    Block(Block),
-    Item(Item),
+// The real inventory bridge types, shared by the inventory and the world.
+pub use rosebed_inventory::inventory::{Id, Stack};
+
+/// Converts the server's bridge stack to the block registry's own stack type.
+pub fn to_registry_stack(stack: Option<Stack>) -> Option<rosebed_block::block::Stack> {
+    let stack = stack?;
+    Some(rosebed_block::block::Stack {
+        id: rosebed_block::block::Id::from_numeric(stack.id.numeric()),
+        count: stack.count,
+        meta: stack.meta,
+    })
 }
 
-impl Id {
-    pub fn eql(self, other: Id) -> bool {
-        self == other
-    }
-
-    pub fn numeric(self) -> i16 {
-        match self {
-            Id::Block(b) => b.0 as i16,
-            Id::Item(i) => i.0 as i16,
-        }
-    }
-
-    pub fn from_numeric(value: i16) -> Id {
-        let raw = value as u16;
-        if raw < 256 {
-            Id::Block(Block(raw as u8))
-        } else {
-            Id::Item(Item(raw))
-        }
-    }
-
-    pub fn max_stack_size(self) -> u8 {
-        match self {
-            Id::Block(_) => 64,
-            Id::Item(id) => id.max_stack_size(),
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Stack {
-    pub id: Id,
-    pub count: u8,
-    pub meta: u16,
-}
-
-impl Stack {
-    pub fn new(id: Id, count: u8, meta: u16) -> Stack {
-        Stack { id, count, meta }
-    }
-
-    pub fn block_meta(self) -> u8 {
-        self.meta as u8 & 15
-    }
-
-    pub fn max_damage(self) -> u16 {
-        match self.id {
-            Id::Block(_) => 0,
-            Id::Item(id) => match id {
-                Item::SHEARS => 238,
-                Item::FLINT_AND_STEEL | Item::FISHING_ROD => 64,
-                _ => 0,
-            },
-        }
-    }
-
-    pub fn damage(&mut self, amount: u16) {
-        if self.max_damage() == 0 {
-            return;
-        }
-        self.meta = self.meta.wrapping_add(amount);
-        if self.meta <= self.max_damage() {
-            return;
-        }
-        self.count = self.count.saturating_sub(1);
-        self.meta = 0;
-    }
-}
-
-impl Default for Stack {
-    fn default() -> Stack {
-        Stack {
-            id: Id::Block(Block::AIR),
-            count: 0,
-            meta: 0,
-        }
+/// Converts a stack produced by the block registry back to the server's.
+pub fn from_registry_stack(stack: rosebed_block::block::Stack) -> Stack {
+    Stack {
+        id: Id::from_numeric(stack.id.numeric()),
+        count: stack.count,
+        meta: stack.meta,
     }
 }
 
@@ -673,121 +148,17 @@ impl Default for Stack {
 // Chunks
 // ---------------------------------------------------------------------------
 
-/// PORT-STUB: a compact nibble array matching `NibbleArray.zig`.
-#[derive(Clone)]
-pub struct NibbleArray {
-    pub data: Vec<u8>,
+pub use rosebed_chunk::chunk::Chunk;
+
+/// The Zig chunk names its size as associated constants; the Rust port keeps
+/// them as module constants. This trait preserves `Chunk.WIDTH`/`Chunk.HEIGHT`
+/// at their old integer type.
+pub trait ChunkDims {
+    const WIDTH: i32 = rosebed_chunk::chunk::WIDTH as i32;
+    const HEIGHT: i32 = rosebed_chunk::chunk::HEIGHT as i32;
 }
 
-impl NibbleArray {
-    fn index(x: u32, y: u32, z: u32) -> usize {
-        ((x << 11) | (z << 7) | y) as usize
-    }
-
-    pub fn get(&self, x: u32, y: u32, z: u32) -> u8 {
-        let i = Self::index(x, y, z);
-        let byte = self.data[i >> 1];
-        if i & 1 == 0 { byte & 15 } else { byte >> 4 }
-    }
-
-    pub fn set(&mut self, x: u32, y: u32, z: u32, value: u8) {
-        let i = Self::index(x, y, z);
-        let b = i >> 1;
-        let value = value & 15;
-        if i & 1 == 0 {
-            self.data[b] = (self.data[b] & 0xF0) | value;
-        } else {
-            self.data[b] = (self.data[b] & 0x0F) | (value << 4);
-        }
-    }
-}
-
-#[derive(Clone)]
-pub struct Chunk {
-    pub x: i32,
-    pub z: i32,
-    pub blocks: Vec<Block>,
-    pub metadata: NibbleArray,
-    pub sky_light: NibbleArray,
-    pub block_light: NibbleArray,
-    pub height_map: Vec<u8>,
-    pub modified: bool,
-}
-
-impl Chunk {
-    pub const WIDTH: i32 = 16;
-    pub const HEIGHT: i32 = 128;
-    pub const VOLUME: usize = (Self::WIDTH as usize) * (Self::HEIGHT as usize) * (Self::WIDTH as usize);
-
-    pub fn init(x: i32, z: i32) -> Chunk {
-        Chunk {
-            x,
-            z,
-            blocks: vec![Block::AIR; Self::VOLUME],
-            metadata: NibbleArray {
-                data: vec![0; Self::VOLUME / 2],
-            },
-            sky_light: NibbleArray {
-                data: vec![0; Self::VOLUME / 2],
-            },
-            block_light: NibbleArray {
-                data: vec![0; Self::VOLUME / 2],
-            },
-            height_map: vec![0; (Self::WIDTH * Self::WIDTH) as usize],
-            modified: false,
-        }
-    }
-
-    fn block_index(x: u32, y: u32, z: u32) -> usize {
-        ((x << 11) | (z << 7) | y) as usize
-    }
-
-    pub fn get_block(&self, x: u32, y: u32, z: u32) -> Block {
-        self.blocks[Self::block_index(x, y, z)]
-    }
-
-    pub fn set_block(&mut self, x: u32, y: u32, z: u32, id: Block) {
-        let index = Self::block_index(x, y, z);
-        self.blocks[index] = id;
-        self.modified = true;
-    }
-
-    pub fn get_block_metadata(&self, x: u32, y: u32, z: u32) -> u8 {
-        self.metadata.get(x, y, z)
-    }
-
-    pub fn set_block_metadata(&mut self, x: u32, y: u32, z: u32, value: u8) {
-        self.metadata.set(x, y, z, value);
-        self.modified = true;
-    }
-
-    pub fn get_height_value(&self, x: u32, z: u32) -> u8 {
-        self.height_map[((z << 4) | x) as usize]
-    }
-
-    pub fn set_height_value(&mut self, x: u32, z: u32, value: u8) {
-        self.height_map[((z << 4) | x) as usize] = value;
-        self.modified = true;
-    }
-
-    pub fn get_sky_light(&self, x: u32, y: u32, z: u32) -> u8 {
-        self.sky_light.get(x, y, z)
-    }
-
-    pub fn set_sky_light(&mut self, x: u32, y: u32, z: u32, value: u8) {
-        self.sky_light.set(x, y, z, value);
-        self.modified = true;
-    }
-
-    pub fn get_block_light(&self, x: u32, y: u32, z: u32) -> u8 {
-        self.block_light.get(x, y, z)
-    }
-
-    pub fn set_block_light(&mut self, x: u32, y: u32, z: u32, value: u8) {
-        self.block_light.set(x, y, z, value);
-        self.modified = true;
-    }
-}
+impl ChunkDims for Chunk {}
 
 // ---------------------------------------------------------------------------
 // World
@@ -880,6 +251,14 @@ impl Default for World {
             dropped: Vec::new(),
             changed: Vec::new(),
         }
+    }
+}
+
+// The real block registry's activation hooks receive a `WorldAccess`; the
+// server world provides its `setBlockWithNotify` equivalent.
+impl rosebed_block::world::WorldAccess for World {
+    fn set_block_with_notify(&mut self, pos: BlockPos, block: Block) {
+        World::set_block_with_notify(self, pos, block);
     }
 }
 
@@ -1209,140 +588,21 @@ impl Generator {
 // Submodules
 // ---------------------------------------------------------------------------
 
-pub mod sign {
-    pub const LINE_COUNT: usize = 4;
-    pub const MAX_LINE_LENGTH: usize = 15;
-
-    #[derive(Clone)]
-    pub struct Sign {
-        pub lines: [[u8; MAX_LINE_LENGTH]; LINE_COUNT],
-        pub lengths: [u8; LINE_COUNT],
-    }
-
-    impl Default for Sign {
-        fn default() -> Sign {
-            Sign {
-                lines: [[0; MAX_LINE_LENGTH]; LINE_COUNT],
-                lengths: [0; LINE_COUNT],
-            }
-        }
-    }
-
-    impl Sign {
-        pub fn line(&self, index: usize) -> &[u8] {
-            &self.lines[index][..self.lengths[index] as usize]
-        }
-
-        pub fn set_line(&mut self, index: usize, text: &[u8]) {
-            let kept = text.len().min(MAX_LINE_LENGTH);
-            self.lines[index][..kept].copy_from_slice(&text[..kept]);
-            self.lengths[index] = kept as u8;
-        }
-
-        pub fn append(&mut self, index: usize, char: u8) {
-            if self.lengths[index] as usize >= MAX_LINE_LENGTH {
-                return;
-            }
-            self.lines[index][self.lengths[index] as usize] = char;
-            self.lengths[index] += 1;
-        }
-
-        pub fn backspace(&mut self, index: usize) {
-            if self.lengths[index] == 0 {
-                return;
-            }
-            self.lengths[index] -= 1;
-        }
-    }
-}
-
-pub mod map {
-    use super::*;
-
-    pub const WIDTH: i32 = 128;
-    pub const HEIGHT: i32 = 128;
-    pub const AREA: usize = (WIDTH * HEIGHT) as usize;
-    pub const DEFAULT_SCALE: u8 = 3;
-    pub const MAX_SCALE: u8 = 4;
-    pub const MARKER_REACH: f32 = 64.0;
-
-    #[derive(Clone)]
-    pub struct ViewerState {
-        pub id: u32,
-        pub x: f64,
-        pub z: f64,
-        pub dimension: Dimension,
-        pub alive: bool,
-        pub holding: bool,
-    }
-
-    pub struct MapData {
-        pub id: i16,
-        pub center_x: i32,
-        pub center_z: i32,
-        pub dimension: Dimension,
-        pub scale: u8,
-        pub colors: Vec<u8>,
-        pub stripe: i32,
-        pub dirty: bool,
-    }
-
-    impl MapData {
-        pub fn new(id: i16) -> MapData {
-            MapData {
-                id,
-                center_x: 0,
-                center_z: 0,
-                dimension: Dimension::Overworld,
-                scale: DEFAULT_SCALE,
-                colors: vec![0; AREA],
-                stripe: 0,
-                dirty: false,
-            }
-        }
-
-        pub fn mark_dirty(&mut self) {
-            self.dirty = true;
-        }
-
-        /// PORT-STUB: map colour sampling is part of the unported world layer.
-        pub fn update_colors(&mut self, world: &mut World, dimension: Dimension, x: f64, z: f64) {
-            let _ = (world, dimension, x, z);
-        }
-
-        /// PORT-STUB: only the marker bookkeeping the session feeds is kept.
-        pub fn update_markers(&mut self, yaw: f32, states: &[ViewerState]) {
-            let _ = (yaw, states);
-        }
-
-        /// PORT-STUB: payload generation is part of the unported map layer.
-        pub fn build_payload(&mut self, id: u32, out: &mut Vec<u8>) -> bool {
-            let _ = (id, out);
-            false
-        }
-    }
-}
+// The real tile-entity sign and the real world map data are used directly.
+pub use rosebed_map::map;
+pub use rosebed_tiles::sign;
 
 pub mod note {
     use super::*;
 
-    pub const PITCH_COUNT: u8 = 25;
+    // The real note data and its pure helpers, ported in `rosebed-tiles`.
+    pub use rosebed_tiles::note::{pitch_of, Instrument, Note};
 
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub enum Instrument {
-        Harp = 0,
-        BassDrum = 1,
-        Snare = 2,
-        Click = 3,
-        Bass = 4,
-    }
+    pub const PITCH_COUNT: u8 = rosebed_tiles::note::pitch_count;
 
-    #[derive(Clone, Copy, Default)]
-    pub struct Note {
-        pub note: u8,
-        pub powered: bool,
-    }
-
+    /// PORT-STUB: `rosebed-tiles`' note triggers take its own `World` shim;
+    /// the server world is a different type, so the block-level bookkeeping is
+    /// kept here. Playback still goes through the unported sound sinks.
     pub fn instrument_under(world_map: &World, pos: BlockPos) -> Instrument {
         match world_map.get_block(pos.offset(0, -1, 0)).material() {
             Material::Rock => Instrument::BassDrum,
@@ -1351,11 +611,6 @@ pub mod note {
             Material::Wood => Instrument::Bass,
             _ => Instrument::Harp,
         }
-    }
-
-    pub fn pitch_of(note: u8) -> f32 {
-        let step = (note as f64 - 12.0) / 12.0;
-        2.0f64.powf(step) as f32
     }
 
     pub fn change_pitch(world_map: &mut World, pos: BlockPos) {
@@ -1375,7 +630,7 @@ pub mod note {
     }
 
     pub fn on_activated(world_map: &mut World, pos: BlockPos, id: Block) -> bool {
-        if id != Block::NOTE_BLOCK {
+        if id != Block::note_block {
             return false;
         }
         change_pitch(world_map, pos);
@@ -1384,7 +639,7 @@ pub mod note {
     }
 
     pub fn on_punched(world_map: &mut World, pos: BlockPos) {
-        if world_map.get_block(pos) != Block::NOTE_BLOCK {
+        if world_map.get_block(pos) != Block::note_block {
             return;
         }
         trigger(world_map, pos);
@@ -1392,6 +647,9 @@ pub mod note {
 }
 
 pub mod tnt {
+    // PORT-STUB: the real `rosebed-bed-tnt` TNT module takes its own `World`
+    // shim (with its own `PrimedTnt` list); the server world is a different
+    // type, so the fuse bookkeeping stays here. `is_lit` is the same test.
     use super::*;
 
     pub const FUSE_TICKS: i32 = 80;
@@ -1453,7 +711,7 @@ pub mod block_update {
     pub fn can_place_on_side(world_map: &World, _pos: BlockPos, id: Block, face: Side) -> bool {
         let _ = (world_map, face);
         // PORT-STUB: full placement rules live in the unported world layer.
-        !id.is_rail() || true
+        !is_rail(id) || true
     }
 
     pub fn placement_metadata(world_map: &World, pos: BlockPos, id: Block, face: Side, metadata: u8) -> u8 {
@@ -1527,7 +785,7 @@ pub mod block_update {
         if target != Block::AIR && target.material().is_solid() {
             return false;
         }
-        world_map.set_block_with_notify(pos, poured);
+        world_map.set_block_with_notify(pos, Block::from_id(poured.raw()));
         true
     }
 }
@@ -1571,32 +829,5 @@ pub mod jukebox {
     }
 }
 
-pub mod chunk_payload {
-    use super::*;
 
-    pub const BLOCKS_LEN: usize = Chunk::VOLUME;
-    pub const SIZE_X: u8 = Chunk::WIDTH as u8;
-    pub const SIZE_Y: u8 = Chunk::HEIGHT as u8;
-    pub const SIZE_Z: u8 = Chunk::WIDTH as u8;
-    pub const NIBBLES_LEN: usize = Chunk::VOLUME / 2;
-    pub const FULL_LEN: usize = BLOCKS_LEN + NIBBLES_LEN * 3;
-
-    pub fn write_full(chunk: &Chunk, out: &mut [u8; FULL_LEN]) {
-        for (block, byte) in chunk.blocks.iter().zip(out[..BLOCKS_LEN].iter_mut()) {
-            *byte = block.0;
-        }
-        out[BLOCKS_LEN..][..NIBBLES_LEN].copy_from_slice(&chunk.metadata.data);
-        out[BLOCKS_LEN + NIBBLES_LEN..][..NIBBLES_LEN].copy_from_slice(&chunk.block_light.data);
-        out[BLOCKS_LEN + NIBBLES_LEN * 2..][..NIBBLES_LEN].copy_from_slice(&chunk.sky_light.data);
-    }
-
-    pub fn compress_full(chunk: &Chunk) -> Vec<u8> {
-        let mut raw = [0u8; FULL_LEN];
-        write_full(chunk, &mut raw);
-        rosebed_core::world::deflate::compress(
-            rosebed_core::world::deflate::Container::Zlib,
-            &raw,
-        )
-        .expect("in-memory zlib compression cannot fail")
-    }
-}
+pub use rosebed_chunk::chunk_payload;

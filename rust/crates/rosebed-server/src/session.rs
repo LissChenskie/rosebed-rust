@@ -1,8 +1,10 @@
 //! Rust port of `src/server/Session.zig`.
 //!
 //! The session state machine, player management, entity tracking and packet
-//! handling are ported operation for operation. The game and world layers it
-//! calls into live in [`crate::shims`] because they are not ported yet.
+//! handling are ported operation for operation. The workspace crates supply
+//! the block, item, chunk, inventory, map, tile, statistic and command types;
+//! [`crate::shims`] adapts the few integration layers that no single crate
+//! owns.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -13,7 +15,7 @@ use rosebed_core::math::{self, Vec3};
 use rosebed_net::packet::{self, Packet};
 
 use crate::shims::game::{self, PlayerRef, Window};
-use crate::shims::world::{self, BlockPos};
+use crate::shims::world::{self, BlockConsts, BlockPos, ChunkDims, DimensionExt};
 
 pub const VIEW_RADIUS: i32 = 8;
 pub const CHUNKS_PER_TICK: usize = 8;
@@ -58,7 +60,7 @@ pub const PLAYER_WINDOW_SLOTS: usize = 45;
 pub const LAST_WINDOW_ID: i8 = 100;
 pub const MAX_WATCHED_BYTES: usize = 256;
 pub const VELOCITY_EPSILON: f64 = 0.02;
-pub const MAP_ITEM_ID: i16 = world::Item::MAP.raw() as i16;
+pub const MAP_ITEM_ID: i16 = world::Item::map.raw() as i16;
 pub const WEATHER_RANGE: f64 = 512.0;
 pub const BED_REACH_X: f64 = 3.0;
 pub const BED_REACH_Y: f64 = 2.0;
@@ -180,7 +182,7 @@ impl Peer {
             | PeerBody::FallingBlock(_)
             | PeerBody::PrimedTnt(_)
             | PeerBody::Painting(_) => 0.0,
-            _ => self.base_entity().map(|base| base.yaw).unwrap_or(0.0),
+            _ => 0.0,
         }
     }
 
@@ -192,7 +194,7 @@ impl Peer {
             | PeerBody::FallingBlock(_)
             | PeerBody::PrimedTnt(_)
             | PeerBody::Painting(_) => 0.0,
-            _ => self.base_entity().map(|base| base.pitch).unwrap_or(0.0),
+            _ => 0.0,
         }
     }
 
@@ -1100,7 +1102,7 @@ fn tick_carried_maps(&mut self, level: &mut game::Level) -> SessionResult {
             .enumerate()
             .filter_map(|(slot, carried)| {
                 let stack = (*carried)?;
-                if stack.id != world::Id::Item(world::Item::MAP) {
+                if stack.id != world::Id::Item(world::Item::map) {
                     return None;
                 }
                 Some((slot, stack))
@@ -1508,7 +1510,7 @@ fn handle_playing(&mut self, level: &mut game::Level, message: Packet) -> Sessio
             }
         }
         Packet::BlockItemSwitch { slot } => {
-            if slot >= 0 && slot < game::Inventory::HOTBAR_SIZE as i16 {
+            if slot >= 0 && slot < rosebed_inventory::inventory::hotbar_size as i16 {
                 player.borrow_mut().inventory.selected = slot as u8;
             }
         }
@@ -1671,7 +1673,7 @@ fn interact_minecart(&mut self, level: &mut game::Level, cart_id: game::EntityId
                 borrowed
                     .inventory
                     .selected_stack()
-                    .is_some_and(|stack| stack.id == world::Id::Item(world::Item::COAL))
+                    .is_some_and(|stack| stack.id == world::Id::Item(world::Item::coal))
             };
             if holds_coal {
                 self.consume_held();
@@ -1730,7 +1732,7 @@ fn interact_entity(&mut self, level: &mut game::Level, id: game::EntityId) -> Se
             return Ok(());
         }
         let Some(held) = held else { return Ok(()) };
-        if held != world::Item::SADDLE {
+        if held != world::Item::saddle {
             return Ok(());
         }
         level.entities.mob_by_id_mut(id).unwrap().animal.pig.saddled = true;
@@ -1739,7 +1741,7 @@ fn interact_entity(&mut self, level: &mut game::Level, id: game::EntityId) -> Se
     }
 
     if mob_type == game::mob::SHEEP {
-        if held != Some(world::Item::SHEARS) {
+        if held != Some(world::Item::shears) {
             return Ok(());
         }
         let drops = level
@@ -1988,7 +1990,7 @@ fn run_command(&mut self, level: &mut game::Level, line: &str) -> SessionResult 
 
             game::commands::apply_weather(&mut level.world_map.weather, asked);
 
-            let said = format!("Set the weather to {}", asked.sky.tag_name());
+            let said = format!("Set the weather to {}", game::commands::tag_name(asked.sky));
             self.send_chat(&said)
         }
         _ => Ok(()),
@@ -2012,11 +2014,11 @@ pub fn current_window(&mut self, level: &mut game::Level) -> Window {
     match self.open {
         Open::Player => {
             window.add_grid(&mut self.crafting, game::CRAFTING_SIDE);
-            for piece in 0..game::Inventory::ARMOR_SIZE {
+            for piece in 0..rosebed_inventory::inventory::armor_size {
                 window.add(game::Slot {
                     stack: Some(unsafe { &mut (*player_ptr).inventory.armor[piece] as *mut _ }),
                     kind: game::WindowKind::Armor,
-                    armor: Some(game::ArmorSlot::from_index(piece)),
+                    armor: Some(game::armor_slot_from_index(piece)),
                 });
             }
         }
@@ -2204,7 +2206,7 @@ fn mint_crafted_map(&mut self, level: &mut game::Level, window: &mut Window) {
     let Some(result) = game::crafting::find_match(window.grid_slice_public(), window.grid_side) else {
         return;
     };
-    if result.id != world::Id::Item(world::Item::MAP) {
+    if result.id != world::Id::Item(world::Item::map) {
         return;
     }
 
@@ -2221,7 +2223,7 @@ fn mint_crafted_map(&mut self, level: &mut game::Level, window: &mut Window) {
     let data = level.world_map.map_data(id);
     data.center_x = center_x;
     data.center_z = center_z;
-    data.scale = world::map::DEFAULT_SCALE;
+    data.scale = world::map::default_scale;
     data.dimension = self.dimension;
     data.mark_dirty();
 }
@@ -2613,7 +2615,7 @@ fn dig_block(
         if face <= 5 {
             level
                 .world_map
-                .on_block_hit(pos, world::Side::from_face(face).unwrap());
+                .on_block_hit(pos, world::side_from_face(face).unwrap());
         }
 
         let punched = level.world_map.get_block(pos);
@@ -2636,7 +2638,7 @@ fn dig_block(
     let meta = level.world_map.get_block_metadata(pos);
     self.broke = Some(Break {
         pos,
-        data: (broken.0 as u32 | (meta as u32) << 8) as i32,
+        data: (broken.id() as u32 | (meta as u32) << 8) as i32,
     });
     let lit_tnt = broken == world::Block::TNT && world::tnt::is_lit(meta);
     level.world_map.set_block_with_notify(pos, world::Block::AIR);
@@ -2646,7 +2648,8 @@ fn dig_block(
     level.world_map.remove_sign(pos);
     level.world_map.remove_note(pos);
     let held = player.borrow().inventory.selected_stack();
-    let harvested = broken.harvestable_with(held);
+    let held_registry = world::to_registry_stack(held);
+    let harvested = broken.harvestable_with(held_registry);
     if harvested {
         self.award(game::stats::Key::Mined(world::Id::Block(broken)), 1)?;
     }
@@ -2655,25 +2658,20 @@ fn dig_block(
     }
 
     let drop = if harvested {
-        broken.harvest_drop(meta, held, &mut level.world_map.rand)
+        broken.harvest_drop(meta, held_registry, &mut level.world_map.rand)
     } else {
         broken.drop(meta, &mut level.world_map.rand)
     };
     if let Some(dropped) = drop {
-        level.drop_stack_at(
-            pos,
-            world::Stack {
-                id: dropped.id,
-                count: dropped.count,
-                meta: dropped.meta,
-            },
-        );
+        level.drop_stack_at(pos, world::from_registry_stack(dropped));
     }
     if harvested {
-        let mut extra: [world::Stack; 3] = [world::Stack::default(); 3];
-        let count = broken.bonus_drops(meta, &mut level.world_map.rand, &mut extra);
-        for dropped in &extra[..count] {
-            level.drop_stack_at(pos, *dropped);
+        let mut extra: [rosebed_block::block::Stack; 3] = std::array::from_fn(|_| {
+            rosebed_block::block::Stack::new(rosebed_block::block::Id::from_numeric(0), 0)
+        });
+        let drops = broken.bonus_drops(meta, &mut level.world_map.rand, &mut extra);
+        for dropped in drops {
+            level.drop_stack_at(pos, world::from_registry_stack(*dropped));
         }
     }
     Ok(())
@@ -2685,7 +2683,7 @@ fn holding_flint_and_steel(player: &game::Player) -> bool {
     let Some(stack) = player.inventory.selected_stack() else {
         return false;
     };
-    stack.id == world::Id::Item(world::Item::FLINT_AND_STEEL)
+    stack.id == world::Id::Item(world::Item::flint_and_steel)
 }
 
 impl Session {
@@ -2784,14 +2782,14 @@ fn use_bucket(
             };
             self.hold_stack(scooped.bucket_item());
         }
-        world::item::Fill::Milk => self.hold_stack(world::Item::BUCKET),
+        world::item::Fill::Milk => self.hold_stack(world::Item::bucket),
         world::item::Fill::Water | world::item::Fill::Lava => {
             let step = face.step();
             let target = pos.offset(step[0], step[1], step[2]);
             if !world::block_update::pour_liquid(&mut level.world_map, target, fill) {
                 return Ok(());
             }
-            self.hold_stack(world::Item::BUCKET);
+            self.hold_stack(world::Item::bucket);
         }
     }
     Ok(())
@@ -2813,18 +2811,16 @@ fn use_item_on(
         return self.use_bucket(level, fill, pos, face);
     }
 
-    if let Some(hook) = held.def().on_use {
-        if hook(&mut level.world_map, pos, face, held, stack.meta) {
-            self.consume_held();
-            return Ok(());
-        }
-    }
+    // PORT-STUB: the real `rosebed-item` `Def.on_use` hook takes rosebed-item's
+    // own `World`/`Side` shim types, which the server's `World` is not. The
+    // previous local shim registered no `on_use` hook for any item either, so
+    // no behaviour is lost while the two world types stay apart.
 
-    if held == world::Item::DOOR_WOOD || held == world::Item::DOOR_IRON {
+    if held == world::Item::door_wood || held == world::Item::door_iron {
         if face != world::Side::Up {
             return Ok(());
         }
-        let leaf = if held == world::Item::DOOR_WOOD {
+        let leaf = if held == world::Item::door_wood {
             world::Block::DOOR_WOOD
         } else {
             world::Block::DOOR_IRON
@@ -2833,9 +2829,9 @@ fn use_item_on(
             return Ok(());
         }
         self.consume_held();
-    } else if held == world::Item::SIGN {
+    } else if held == world::Item::sign {
         self.place_sign(level, pos, face)?;
-    } else if held == world::Item::DYE {
+    } else if held == world::Item::dye {
         if stack.meta != world::item::dye_meta_bone {
             return Ok(());
         }
@@ -2843,7 +2839,7 @@ fn use_item_on(
             return Ok(());
         }
         self.consume_held();
-    } else if held == world::Item::BED {
+    } else if held == world::Item::bed {
         if face != world::Side::Up {
             return Ok(());
         }
@@ -2851,7 +2847,7 @@ fn use_item_on(
             return Ok(());
         }
         self.consume_held();
-    } else if held == world::Item::FLINT_AND_STEEL {
+    } else if held == world::Item::flint_and_steel {
         let target = world::block_update::placement_target(&level.world_map, pos, face);
         if target.pos.y < 0 || target.pos.y >= world::Chunk::HEIGHT {
             return Ok(());
@@ -2862,7 +2858,7 @@ fn use_item_on(
                 .set_block_with_notify(target.pos, world::Block::FIRE);
         }
         self.damage_held(1);
-    } else if held == world::Item::PAINTING {
+    } else if held == world::Item::painting {
         let Some(facing) = game::Painting::direction_from_face(face) else {
             return Ok(());
         };
@@ -2878,7 +2874,7 @@ fn use_item_on(
         let Some(hung) = hung else { return Ok(()) };
         level.entities.spawn_painting(hung);
         self.consume_held();
-    } else if held == world::Item::BOAT {
+    } else if held == world::Item::boat {
         let on_snow = level.world_map.get_block(pos) == world::Block::SNOW_LAYER;
         let floor = if on_snow { pos.y - 1 } else { pos.y };
         level.entities.spawn_boat(Vec3::new(
@@ -2887,11 +2883,11 @@ fn use_item_on(
             pos.z as f64 + 0.5,
         ));
         self.consume_held();
-    } else if held == world::Item::FISHING_ROD {
+    } else if held == world::Item::fishing_rod {
         self.use_fishing_rod(level)?;
     } else {
         if let Some(kind) = held.minecart_kind() {
-            if !level.world_map.get_block(pos).is_rail() {
+            if !world::is_rail(level.world_map.get_block(pos)) {
                 return Ok(());
             }
             level.entities.spawn_minecart(
@@ -2948,12 +2944,12 @@ fn use_item_in_air(&mut self, level: &mut game::Level) -> SessionResult {
     if let Some(amount) = held.heal_amount() {
         player.borrow_mut().heal(amount as i32);
         self.consume_held();
-        if held == world::Item::MUSHROOM_STEW {
-            self.hold_stack(world::Item::BOWL);
+        if held == world::Item::mushroom_stew {
+            self.hold_stack(world::Item::bowl);
         }
         return Ok(());
     }
-    if held == world::Item::FISHING_ROD {
+    if held == world::Item::fishing_rod {
         return self.use_fishing_rod(level);
     }
     if let Some(kind) = game::thrown_kind(Some(held)) {
@@ -2963,13 +2959,13 @@ fn use_item_in_air(&mut self, level: &mut game::Level) -> SessionResult {
         level.world_map.rand = rand;
         return Ok(());
     }
-    if held != world::Item::BOW {
+    if held != world::Item::bow {
         return Ok(());
     }
     if !player
         .borrow_mut()
         .inventory
-        .consume_item(world::Id::Item(world::Item::ARROW))
+        .consume_item(world::Id::Item(world::Item::arrow))
     {
         return Ok(());
     }
@@ -3203,9 +3199,11 @@ fn place_block(
     let placed = match stack.id {
         world::Id::Block(id) => id,
         world::Id::Item(id) => match id.placed_block() {
-            Some(block) => block,
+            // The item registry has its own `Block` shim; the server names
+            // blocks with the world shim's type.
+            Some(block) => world::Block::from_id(block.raw()),
             None => {
-                let side = world::Side::from_face(face).unwrap();
+                let side = world::side_from_face(face).unwrap();
                 return self.use_item_on(level, id, stack, hit, side);
             }
         },
@@ -3214,7 +3212,7 @@ fn place_block(
         return Ok(());
     }
 
-    let side = world::Side::from_face(face).unwrap();
+    let side = world::side_from_face(face).unwrap();
     let target = world::block_update::placement_target(&level.world_map, hit, side);
     if target.pos.y < 0 || target.pos.y >= world::Chunk::HEIGHT {
         return Ok(());
@@ -3237,7 +3235,7 @@ fn place_block(
         target.pos,
         placed,
         target.face,
-        stack.block_meta(),
+        (stack.meta & 15) as u8,
     );
     level
         .world_map
@@ -3286,7 +3284,7 @@ pub fn send_block_change(
         x: pos.x,
         y: pos.y as u8,
         z: pos.z,
-        block: block.0,
+        block: block.id(),
         metadata,
     })
 }
@@ -3371,7 +3369,8 @@ fn send_chunk(&mut self, level: &mut game::Level, coord: world::ChunkCoord) -> S
         load: true,
     })?;
 
-    let compressed = world::chunk_payload::compress_full(chunk);
+    let compressed = world::chunk_payload::compress_full(chunk)
+        .expect("in-memory zlib compression cannot fail");
 
     self.send(Packet::MapChunk {
         x: coord.x * world::Chunk::WIDTH,
@@ -3462,6 +3461,7 @@ pub fn leave(&mut self, level: &mut game::Level) {
 mod tests {
     use super::*;
     use crate::shims::game::Level;
+    use crate::shims::world::{BlockConsts, ChunkDims};
 
     fn test_level() -> Level {
         let mut level = Level::init(world::Generator::init(world::Dimension::Overworld, 99));
@@ -3831,7 +3831,7 @@ mod tests {
             borrowed.base.position = Vec3::new(8.5, 64.0, 8.5);
             let selected = borrowed.inventory.selected as usize;
             borrowed.inventory.slots[selected] = Some(world::Stack {
-                id: world::Id::Item(world::Item::FLINT_AND_STEEL),
+                id: world::Id::Item(world::Item::flint_and_steel),
                 count: 1,
                 meta: 0,
             });
@@ -4063,7 +4063,7 @@ mod tests {
                     z: 8,
                     face: 1,
                     held: Some(packet::Stack {
-                        id: world::Block::PLANKS.0 as i16,
+                        id: world::Block::PLANKS.id() as i16,
                         count: 1,
                         damage: 0,
                     }),
@@ -4248,7 +4248,7 @@ mod tests {
             } => {
                 assert_eq!(8, *x);
                 assert_eq!(63, *y);
-                assert_eq!(world::Block::STONE.0, *block);
+                assert_eq!(world::Block::STONE.id(), *block);
                 assert_eq!(5, *metadata);
             }
             other => panic!("unexpected packet {other:?}"),

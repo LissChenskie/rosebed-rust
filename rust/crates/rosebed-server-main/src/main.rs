@@ -500,11 +500,11 @@ pub fn aux_sfx_sink(dimension: world::Dimension) -> AuxSfxSink {
 /// The Zig signature is `!void` because of the allocator; a Rust `HashMap`
 /// allocation cannot fail.
 pub fn mark_block_needs_update(dim: &mut Dim, pos: BlockPos) {
-    if pos.y < 0 || pos.y >= world::Chunk::HEIGHT {
+    if pos.y < 0 || pos.y >= rosebed_chunk::chunk::HEIGHT as i32 {
         return;
     }
 
-    let width = world::Chunk::WIDTH;
+    let width = rosebed_chunk::chunk::WIDTH as i32;
     let coord = world::ChunkCoord {
         x: pos.x.div_euclid(width),
         z: pos.z.div_euclid(width),
@@ -524,7 +524,7 @@ fn flush_block_changes(
     connections: &mut [Connection],
     index: usize,
 ) -> Result<()> {
-    let width = world::Chunk::WIDTH;
+    let width = rosebed_chunk::chunk::WIDTH as i32;
 
     let pending = std::mem::take(&mut dims[index].pending);
     for (coord, updates) in &pending {
@@ -549,7 +549,7 @@ fn flush_block_changes(
                     x: pos.x,
                     y: pos.y as u8,
                     z: pos.z,
-                    block: block.0,
+                    block: block.id(),
                     metadata,
                 },
             );
@@ -570,7 +570,7 @@ fn flush_block_changes(
                 (raw & 255) as i32,
                 coord.z * width + ((raw >> 8) & 15) as i32,
             );
-            types[slot] = dims[index].level.world_map.get_block(pos).0;
+            types[slot] = dims[index].level.world_map.get_block(pos).id();
             metadata[slot] = dims[index].level.world_map.get_block_metadata(pos);
         }
 
@@ -600,7 +600,7 @@ fn send_chunk_box(
     coord: world::ChunkCoord,
     updates: ChunkUpdates,
 ) -> Result<()> {
-    let width = world::Chunk::WIDTH;
+    let width = rosebed_chunk::chunk::WIDTH as i32;
     let dimension = dims[index].dimension;
 
     let min_y = updates.min_y / 2 * 2;
@@ -612,7 +612,7 @@ fn send_chunk_box(
         size_x: updates.max_x - updates.min_x + 1,
         size_y: std::cmp::min(
             max_y - min_y + 2,
-            world::Chunk::HEIGHT as u32 - min_y,
+            rosebed_chunk::chunk::HEIGHT as u32 - min_y,
         ),
         size_z: updates.max_z - updates.min_z + 1,
     };
@@ -961,7 +961,7 @@ fn find_spawn(level: &mut game::Level) -> Result<[i32; 3]> {
         .world_map
         .ensure_decorated(&mut level.generator, 0, 0);
 
-    let mut y: i32 = world::Chunk::HEIGHT - 2;
+    let mut y: i32 = rosebed_chunk::chunk::HEIGHT as i32 - 2;
     while y > 0 {
         if block_is_solid(level.world_map.get_block(BlockPos::new(8, y, 8))) {
             return Ok([8, y + 1, 8]);
@@ -1158,7 +1158,10 @@ fn two_dim_levels(
 
 fn send_through_portal(dims: &mut [Dim; 2], connection: &mut Connection) -> Result<()> {
     let from = connection.session.dimension;
-    let target = from.other();
+    let target = match from {
+        world::Dimension::Overworld => world::Dimension::Nether,
+        world::Dimension::Nether => world::Dimension::Overworld,
+    };
     let scale = coordinate_scale(world::Dimension::Nether);
 
     let Some(player) = connection.session.player.clone() else {

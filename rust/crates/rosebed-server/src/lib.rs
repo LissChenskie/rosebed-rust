@@ -1,9 +1,9 @@
 //! Rust port of rosebed's dedicated server session layer.
 //!
 //! Mirrors `src/server/Session.zig`: the per-connection state machine, player
-//! management, entity tracking and packet handling. The game and world layers
-//! it talks to are not ported yet, so `shims` provides the smallest faithful
-//! local stand-ins for exactly the API surface the session uses.
+//! management, entity tracking and packet handling. It is built on the ported
+//! workspace crates, with `shims` adapting the integration points that no
+//! single crate owns.
 
 pub mod session;
 pub mod shims;
