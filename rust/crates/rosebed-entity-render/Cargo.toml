@@ -1,0 +1,12 @@
+﻿[package]
+name = "rosebed-entity-render"
+description = "Rust port of rosebed's entity renderer (src/render/entity_render.zig)."
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+repository = "https://github.com/LissChenskie/rosebed-rust"
+
+[dependencies]
+rosebed-core = { path = "../rosebed-core" }
+rosebed-render-core = { path = "../rosebed-render-core" }
+

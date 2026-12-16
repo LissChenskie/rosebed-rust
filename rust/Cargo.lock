@@ -366,6 +366,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rosebed-entity-render"
+version = "0.1.0"
+dependencies = [
+ "rosebed-core",
+ "rosebed-render-core",
+]
+
+[[package]]
 name = "rosebed-fluid"
 version = "0.1.0"
 dependencies = [

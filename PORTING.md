@@ -98,7 +98,7 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/render/Colorizer.zig` | 2,9 | done |
 | `src/render/debug_graph.zig` | 3,6 | done |
 | `src/render/debug_overlay.zig` | 4 | done |
-| `src/render/entity_render.zig` | 145,8 | not started |
+| `src/render/entity_render.zig` | 145,8 | done |
 | `src/render/Font.zig` | 3 | done |
 | `src/render/GpuMesh.zig` | 2,2 | done |
 | `src/render/gui.zig` | 21,3 | done |
