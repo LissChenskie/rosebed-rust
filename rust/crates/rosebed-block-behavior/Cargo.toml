@@ -1,0 +1,8 @@
+[package]
+name = "rosebed-block-behavior"
+version = "0.1.0"
+edition = "2024"
+description = "Rust port of rosebed's block random-tick behavior (random_tick.zig, farming.zig)."
+
+[dependencies]
+rosebed-core = { path = "../rosebed-core" }

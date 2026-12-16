@@ -168,7 +168,7 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/world/deflate.zig` | 2,1 | done |
 | `src/world/dispenser.zig` | 4,9 | not started |
 | `src/world/entity_nbt.zig` | 37,2 | done |
-| `src/world/farming.zig` | 14,6 | not started |
+| `src/world/farming.zig` | 14,6 | done |
 | `src/world/fluid.zig` | 23,2 | done |
 | `src/world/furnace.zig` | 10,3 | not started |
 | `src/world/gen/biome.zig` | 1,8 | done |
@@ -200,7 +200,7 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/world/piston.zig` | 24,9 | not started |
 | `src/world/portal.zig` | 19,6 | not started |
 | `src/world/rail.zig` | 13,4 | not started |
-| `src/world/random_tick.zig` | 17,1 | not started |
+| `src/world/random_tick.zig` | 17,1 | done |
 | `src/world/redstone.zig` | 51,8 | not started |
 | `src/world/RegionFile.zig` | 11,2 | done |
 | `src/world/root.zig` | 3,7 | not started |
