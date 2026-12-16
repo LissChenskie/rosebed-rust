@@ -1,6 +1,12 @@
 //! PORT-STUB: stands in for the generated `assets` module (`src/assets/root.zig`)
 //! that `World.zig` imports for `assets.Sound` and the `assets.sounds...` tables.
 //!
+//! There is no real assets crate to consolidate onto: the asset pipeline
+//! (`tools/fetch_assets.zig`) is not ported. `rosebed-audio` has an `assets`
+//! module, but it is itself a reduced PORT-STUB declaring only three sound
+//! groups (step/grass, ambient/cave/cave, note/bd) - it is missing the fire,
+//! random, note and other sounds `World.zig` names.
+//!
 //! `Sound` keeps the same `key` field the Zig tests read
 //! (`heard.key = sound.key`); only the sounds `World.zig` names are declared.
 //! The real `Sound` also carries the decoded audio handle, which nothing in

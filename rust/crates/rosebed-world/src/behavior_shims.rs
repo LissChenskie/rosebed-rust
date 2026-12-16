@@ -2,13 +2,20 @@
 //! `block_update.zig`, `redstone.zig`, `fluid.zig`, `leaf_decay.zig`,
 //! `portal.zig`, `rail.zig` and `tnt.zig`.
 //!
-//! `block_update.onNeighborChange` is kept faithful for the part World tests
-//! rely on (the registered `on_neighbor_change` hook, the early return when the
-//! hook replaces its own block, and the unsupported-block pop). Every other
-//! module here is a no-op: their logic lives in separate, much larger files
-//! that are being ported elsewhere.
+//! The real ports (`rosebed-block-update`, `rosebed-redstone`,
+//! `rosebed-block-behavior`, `rosebed-nether`, `rosebed-mobs`) each drive their
+//! own concrete `World` shim, not a shared trait this `World` could implement,
+//! so wiring them in would mean copying the whole world state in and out of
+//! each crate per call. `fluid` additionally cannot be used at all: the real
+//! `rosebed-fluid` crate depends on `rosebed-world`, so linking it back here
+//! would be a dependency cycle. `block_update.onNeighborChange` is kept
+//! faithful for the part World tests rely on (the registered
+//! `on_neighbor_change` hook, the early return when the hook replaces its own
+//! block, and the unsupported-block pop). Every other module here is a no-op:
+//! their logic lives in separate, much larger files that are being ported
+//! elsewhere.
 
-use crate::block_shim::Block;
+use rosebed_block::block::Block;
 use crate::world::World;
 use rosebed_core::world::block_pos::BlockPos;
 

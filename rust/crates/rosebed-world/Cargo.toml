@@ -5,4 +5,11 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+rosebed-block = { path = "../rosebed-block" }
+rosebed-chunk = { path = "../rosebed-chunk" }
 rosebed-core = { path = "../rosebed-core" }
+rosebed-item = { path = "../rosebed-item" }
+rosebed-light = { path = "../rosebed-light" }
+rosebed-map = { path = "../rosebed-map" }
+rosebed-save = { path = "../rosebed-save" }
+rosebed-worldgen = { path = "../rosebed-worldgen" }

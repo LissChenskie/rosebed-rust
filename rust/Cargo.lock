@@ -619,7 +619,14 @@ dependencies = [
 name = "rosebed-player"
 version = "0.1.0"
 dependencies = [
+ "rosebed-achievements",
+ "rosebed-block",
+ "rosebed-chunk",
  "rosebed-core",
+ "rosebed-entity",
+ "rosebed-inventory",
+ "rosebed-item",
+ "rosebed-world",
 ]
 
 [[package]]
@@ -815,7 +822,14 @@ dependencies = [
 name = "rosebed-world"
 version = "0.1.0"
 dependencies = [
+ "rosebed-block",
+ "rosebed-chunk",
  "rosebed-core",
+ "rosebed-item",
+ "rosebed-light",
+ "rosebed-map",
+ "rosebed-save",
+ "rosebed-worldgen",
 ]
 
 [[package]]

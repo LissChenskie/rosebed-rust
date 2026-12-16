@@ -19,13 +19,15 @@ use rosebed_core::world::weather::{FLASH_TICKS, Weather};
 
 use crate::assets_shim as assets;
 use crate::behavior_shims::{block_update, fluid, leaf_decay, portal, rail, redstone, tnt};
-use crate::biome_shim::{self as biome, Biome};
-use crate::block_shim::{self as block, Block, Side, Stack};
-use crate::chunk_shim::{Chunk, HEIGHT, WIDTH};
+use rosebed_block::block::{self, Block, Side};
+use rosebed_chunk::chunk::{Chunk, HEIGHT, WIDTH};
+use rosebed_worldgen::biome::{self, Biome};
+
+use crate::stack_shim::{Id, Stack};
 use crate::generator_shim::Generator;
-use crate::light_shim as light;
-use crate::map_shim as map;
-use crate::save_shim::Save;
+use crate::light_bridge as light;
+use rosebed_map::map;
+use crate::save_adapter::Save;
 use crate::tile_shims::{chest, dispenser, furnace, jukebox, mob_spawner, note, piston, sign};
 
 const LOAD_RADIUS: i32 = 8;
@@ -372,6 +374,12 @@ impl Default for World {
     }
 }
 
+impl rosebed_block::world::WorldAccess for World {
+    fn set_block_with_notify(&mut self, pos: BlockPos, block: Block) {
+        World::set_block_with_notify(self, pos, block);
+    }
+}
+
 impl World {
     pub const TICKS_PER_DAY: i64 = 24000;
     pub const MAX_TICKS_PER_UPDATE: usize = 1000;
@@ -526,7 +534,7 @@ impl World {
     pub fn create_chunk(&mut self, chunk_x: i32, chunk_z: i32) -> &mut Chunk {
         self.chunks
             .entry(ChunkCoord::new(chunk_x, chunk_z))
-            .or_insert_with(|| Chunk::new(chunk_x, chunk_z))
+            .or_insert_with(|| Chunk::init(chunk_x, chunk_z))
     }
 
     pub fn get_or_generate_chunk<G: Generator>(
@@ -567,7 +575,7 @@ impl World {
         else {
             return false;
         };
-        let crate::save_shim::Loaded {
+        let crate::save_adapter::Loaded {
             chunk: stored,
             entities,
             tile_entities,
@@ -1056,12 +1064,12 @@ impl World {
 
     pub fn launched_by_dispenser(stack: Stack) -> bool {
         match stack.id {
-            block::Id::Item(id) => {
-                id == crate::item_shim::Item::arrow
-                    || id == crate::item_shim::Item::egg
-                    || id == crate::item_shim::Item::snowball
+            Id::Item(id) => {
+                id == rosebed_item::item::Item::arrow
+                    || id == rosebed_item::item::Item::egg
+                    || id == rosebed_item::item::Item::snowball
             }
-            block::Id::Block(_) => false,
+            Id::Block(_) => false,
         }
     }
 
@@ -1548,7 +1556,7 @@ impl World {
             if let Some(record) = self.jukeboxes.get(&pos).unwrap().record {
                 self.dropped.push(DroppedBlock {
                     pos,
-                    stack: Stack::new(block::Id::Item(record), 1),
+                    stack: Stack::new(Id::Item(record), 1),
                 });
             }
             self.jukebox_updates.push(pos);
@@ -2100,10 +2108,10 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Mutex, MutexGuard};
 
-    use crate::block_shim::Def;
+    use rosebed_block::block::Def;
     use crate::generator_shim::FlatGenerator;
-    use crate::item_shim::Item;
-    use crate::save_shim::TempDir;
+    use rosebed_item::item::Item;
+    use crate::save_adapter::TempDir;
 
     static REGISTRY_LOCK: Mutex<()> = Mutex::new(());
     static HOOK_HITS: AtomicUsize = AtomicUsize::new(0);
@@ -2150,11 +2158,11 @@ mod tests {
         }
     }
 
-    fn count_hook(_: &mut World, _: BlockPos, _: Block) {
+    fn count_hook(_: &mut dyn rosebed_block::world::WorldAccess, _: BlockPos, _: Block) {
         HOOK_HITS.fetch_add(1, Ordering::SeqCst);
     }
 
-    fn clear_hook(world: &mut World, pos: BlockPos, _: Block) {
+    fn clear_hook(world: &mut dyn rosebed_block::world::WorldAccess, pos: BlockPos, _: Block) {
         HOOK_HITS.fetch_add(1, Ordering::SeqCst);
         world.set_block_with_notify(pos, Block::air);
     }
@@ -2214,8 +2222,8 @@ mod tests {
         w.set_block_and_metadata_with_notify(pos(3, 10, 4), Block::furnace, facing);
         {
             let state = w.add_furnace(pos(3, 10, 4));
-            state.input = Some(Stack::new(block::Id::Block(Block::sand), 1));
-            state.fuel = Some(Stack::new(block::Id::Item(Item::coal), 1));
+            state.input = Some(Stack::new(Id::Block(Block::sand), 1));
+            state.fuel = Some(Stack::new(Id::Item(Item::coal), 1));
         }
 
         w.tick_furnaces();
@@ -2249,7 +2257,7 @@ mod tests {
         w.create_chunk(0, 0);
 
         let state = w.add_furnace(pos(2, 6, 2));
-        state.output = Some(Stack::new(block::Id::Item(Item::ingot_iron), 3));
+        state.output = Some(Stack::new(Id::Item(Item::ingot_iron), 3));
 
         let removed = w.remove_furnace(pos(2, 6, 2)).unwrap();
         assert_eq!(3, removed.output.unwrap().count);
@@ -2267,8 +2275,8 @@ mod tests {
         w.set_block_with_notify(pos(4, 7, 5), Block::chest);
         {
             let state = w.add_chest(pos(4, 7, 5));
-            *state.slot(2) = Some(Stack::new(block::Id::Item(Item::diamond), 3));
-            *state.slot(9) = Some(Stack::new(block::Id::Block(Block::planks), 64));
+            *state.slot(2) = Some(Stack::new(Id::Item(Item::diamond), 3));
+            *state.slot(9) = Some(Stack::new(Id::Block(Block::planks), 64));
         }
 
         w.spill_orphan_chests();
@@ -2280,7 +2288,7 @@ mod tests {
         assert!(w.chest_at(pos(4, 7, 5)).is_none());
         assert_eq!(2, w.dropped.len());
         match w.dropped[1].stack.id {
-            block::Id::Block(id) => assert_eq!(Block::planks, id),
+            Id::Block(id) => assert_eq!(Block::planks, id),
             other => panic!("expected planks, got {other:?}"),
         }
     }
@@ -2290,7 +2298,7 @@ mod tests {
         let mut w = World::new();
 
         let state = w.add_chest(pos(100, 40, 100));
-        *state.slot(0) = Some(Stack::new(block::Id::Item(Item::diamond), 1));
+        *state.slot(0) = Some(Stack::new(Id::Item(Item::diamond), 1));
 
         w.spill_orphan_chests();
         assert!(w.chest_at(pos(100, 40, 100)).is_some());
@@ -2695,7 +2703,7 @@ mod tests {
         Block::reset_registry();
         HOOK_HITS.store(0, Ordering::SeqCst);
 
-        let custom = Block::from_u8(200);
+        let custom = Block::from_id(200);
         custom.register(Def {
             key: "rosebed:ticker",
             on_tick: Some(count_hook),
@@ -2734,7 +2742,7 @@ mod tests {
         Block::reset_registry();
         HOOK_HITS.store(0, Ordering::SeqCst);
 
-        let custom = Block::from_u8(201);
+        let custom = Block::from_id(201);
         custom.register(Def {
             key: "rosebed:listener",
             on_neighbor_change: Some(count_hook),
@@ -2755,7 +2763,7 @@ mod tests {
         Block::reset_registry();
         HOOK_HITS.store(0, Ordering::SeqCst);
 
-        let custom = Block::from_u8(202);
+        let custom = Block::from_id(202);
         custom.register(Def {
             key: "rosebed:crumbler",
             on_neighbor_change: Some(clear_hook),
@@ -2796,7 +2804,7 @@ mod tests {
         Block::reset_registry();
         HOOK_HITS.store(0, Ordering::SeqCst);
 
-        let custom = Block::from_u8(203);
+        let custom = Block::from_id(203);
         custom.register(Def {
             key: "rosebed:grower",
             on_random_tick: Some(count_hook),

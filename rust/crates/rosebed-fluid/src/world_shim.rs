@@ -13,7 +13,7 @@ use std::ops::{Deref, DerefMut};
 
 use rosebed_block::block::{Block, Id, Stack};
 use rosebed_core::world::block_pos::BlockPos;
-use rosebed_world::block_shim as world_block;
+use rosebed_world::stack_shim as world_stack;
 use rosebed_world::world::{DroppedBlock, ScheduledTickKey, World as RealWorld};
 
 /// From `World.load_radius` (`LOAD_RADIUS` is private in `rosebed-world`).
@@ -47,13 +47,13 @@ impl DerefMut for World {
 }
 
 /// Converts a `rosebed-block` id into the world crate's block id.
-pub fn to_world_block(id: Block) -> world_block::Block {
-    world_block::Block::from_u8(id.id())
+pub fn to_world_block(id: Block) -> Block {
+    id
 }
 
 /// Converts the world crate's block id into a `rosebed-block` id.
-pub fn from_world_block(id: world_block::Block) -> Block {
-    Block::from_id(id.numeric())
+pub fn from_world_block(id: Block) -> Block {
+    id
 }
 
 impl World {
@@ -140,8 +140,8 @@ impl World {
     pub fn drop_block(&mut self, pos: BlockPos, stack: Stack) {
         self.0.dropped.push(DroppedBlock {
             pos,
-            stack: world_block::Stack {
-                id: world_block::Id::from_numeric(stack.id.numeric()),
+            stack: world_stack::Stack {
+                id: world_stack::Id::from_numeric(stack.id.numeric()),
                 count: stack.count,
                 meta: stack.meta,
             },

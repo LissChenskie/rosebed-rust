@@ -2,39 +2,26 @@
 //! `src/world/gen/Climate.zig` for the sample it returns).
 //!
 //! `World.zig` only ever calls `generateShape`, `decorateChunk` and
-//! `sampleClimate` on its generator. The real generator pulls in caves,
-//! decorators, lakes, dungeons and the whole noise stack, so this shim
-//! declares the interface and provides a deterministic flat generator for the
-//! World tests. Replace it with the real crate once the world generator is
-//! ported.
+//! `sampleClimate` on its generator. `sample_climate` now returns the real
+//! `rosebed_worldgen::climate::Sample`. The shape/decorate entry points stay
+//! behind this trait because `rosebed-terrain`'s `Generator` is written
+//! against its own concrete `shim::chunk::Chunk`/`shim::world::World` types
+//! (not traits), and the test generator still needs to inject a deterministic
+//! flat shape without dragging the whole terrain stack into every world test.
+//! Replace the trait with `rosebed_terrain::generator::Generator` once that
+//! crate accepts `rosebed-chunk`/`rosebed-world` types directly.
 
-use crate::block_shim::Block;
-use crate::chunk_shim::{Chunk, WIDTH};
+use rosebed_block::block::Block;
+use rosebed_chunk::chunk::{Chunk, WIDTH};
+use rosebed_worldgen::climate::{Sample, GRID_SIZE};
 use crate::world::World;
-
-pub const CLIMATE_GRID: usize = 16;
-
-/// `Climate.Sample`: a 16x16 grid of temperature/humidity values.
-pub struct ClimateSample {
-    pub temperature: [f64; CLIMATE_GRID * CLIMATE_GRID],
-    pub humidity: [f64; CLIMATE_GRID * CLIMATE_GRID],
-}
-
-impl ClimateSample {
-    pub fn uniform(temperature: f64, humidity: f64) -> ClimateSample {
-        ClimateSample {
-            temperature: [temperature; CLIMATE_GRID * CLIMATE_GRID],
-            humidity: [humidity; CLIMATE_GRID * CLIMATE_GRID],
-        }
-    }
-}
 
 /// The `anytype` generator parameter of `World.getOrGenerateChunk`,
 /// `stepDecorate` and `ensureDecorated`, spelled as a trait.
 pub trait Generator {
     fn generate_shape(&mut self, chunk: &mut Chunk);
     fn decorate_chunk(&mut self, world: &mut World, chunk_x: i32, chunk_z: i32);
-    fn sample_climate(&mut self, x: i32, z: i32) -> ClimateSample;
+    fn sample_climate(&mut self, x: i32, z: i32) -> Sample;
 }
 
 /// Deterministic stand-in for `TerrainGenerator`: bedrock at y=0, stone up to
@@ -70,7 +57,10 @@ impl Generator for FlatGenerator {
 
     fn decorate_chunk(&mut self, _world: &mut World, _chunk_x: i32, _chunk_z: i32) {}
 
-    fn sample_climate(&mut self, _x: i32, _z: i32) -> ClimateSample {
-        ClimateSample::uniform(0.5, 0.5)
+    fn sample_climate(&mut self, _x: i32, _z: i32) -> Sample {
+        Sample {
+            temperature: [0.5; GRID_SIZE * GRID_SIZE],
+            humidity: [0.5; GRID_SIZE * GRID_SIZE],
+        }
     }
 }

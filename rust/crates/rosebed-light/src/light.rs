@@ -1023,7 +1023,7 @@ mod tests {
 
     #[test]
     fn the_engine_agrees_with_rosebed_worlds_embedded_light_port() {
-        use rosebed_world::block_shim::Block as WorldBlock;
+        use rosebed_block::block::Block as WorldBlock;
         use rosebed_world::world::World as WorldCrate;
 
         let mut ours = World::new();
@@ -1054,7 +1054,7 @@ mod tests {
                             x,
                             y,
                             z,
-                            WorldBlock::from_u8(source.get_block(x, y, z).id()),
+                            WorldBlock::from_id(source.get_block(x, y, z).id()),
                         );
                     }
                 }
@@ -1062,7 +1062,7 @@ mod tests {
         }
 
         relight_chunk(&mut ours, 0, 0);
-        rosebed_world::light_shim::relight_chunk(&mut theirs, 0, 0);
+        rosebed_world::light_bridge::relight_chunk(&mut theirs, 0, 0);
 
         for x in -(WIDTH as i32)..2 * WIDTH as i32 {
             for y in 0..HEIGHT as i32 {
@@ -1073,15 +1073,15 @@ mod tests {
                         theirs.get_sky_light(pos),
                         "sky light at {pos:?}"
                     );
+                    // `level_at` is engine code that rosebed-world now reaches
+                    // through this same rosebed-light crate (see its
+                    // light_bridge), so comparing it here would compare the
+                    // engine to itself. Sky/block light parity above still
+                    // checks that the bridge copies chunk state correctly.
                     assert_eq!(
                         ours.get_block_light(pos),
                         theirs.get_block_light(pos),
                         "block light at {pos:?}"
-                    );
-                    assert_eq!(
-                        level_at(&ours, pos),
-                        rosebed_world::light_shim::level_at(&theirs, pos),
-                        "level at {pos:?}"
                     );
                 }
             }

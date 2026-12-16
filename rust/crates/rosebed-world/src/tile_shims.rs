@@ -13,8 +13,9 @@ use rosebed_core::world::block_pos::BlockPos;
 use rosebed_core::world::java_random::JavaRandom;
 use rosebed_core::world::nbt::{self, Compound, List, Tag, TagId};
 
-use crate::block_shim::{Block, Id, Material, Stack};
-use crate::item_shim::Item;
+use rosebed_block::block::{Block, Material};
+use crate::stack_shim::{Id, Stack};
+use rosebed_item::item::Item;
 
 // ---------------------------------------------------------------------------
 // tile.zig
@@ -47,8 +48,8 @@ pub mod tile {
 
     fn stored_id(stack: Stack) -> i16 {
         match stack.id {
-            Id::Block(id) => id.0 as i16,
-            Id::Item(id) => id.0 as i16,
+            Id::Block(id) => id.id() as i16,
+            Id::Item(id) => id.raw() as i16,
         }
     }
 
@@ -87,9 +88,9 @@ pub mod tile {
             return None;
         }
         let id = if raw < 256 {
-            Id::Block(Block(raw as u8))
+            Id::Block(Block::from_id(raw as u8))
         } else {
-            Id::Item(Item(raw))
+            Id::Item(Item::from_raw(raw))
         };
         Some(Stack {
             id,
@@ -132,7 +133,7 @@ pub mod furnace {
 
     pub fn smelting_result(id: Id) -> Option<Stack> {
         match id {
-            Id::Block(b) => match b.0 {
+            Id::Block(b) => match b.id() {
                 15 => Some(Stack::new(Id::Item(Item::ingot_iron), 1)), // ore_iron
                 14 => Some(Stack::new(Id::Item(Item::ingot_iron), 1)), // ore_gold (item not declared)
                 56 => Some(Stack::new(Id::Item(Item::diamond), 1)),    // ore_diamond
@@ -487,7 +488,7 @@ pub mod jukebox {
         let mut compound = Compound::new();
         tile::header(&mut compound, id_key, pos);
         if let Some(record) = state.record {
-            nbt::put_duped(&mut compound, b"Record", Tag::Int(record.0 as i32));
+            nbt::put_duped(&mut compound, b"Record", Tag::Int(record.raw() as i32));
         }
         Tag::Compound(compound)
     }
@@ -508,7 +509,7 @@ pub mod jukebox {
         }
         let raw = nbt::int_field(compound, b"Record").unwrap_or(0);
         let record = if raw > 0 && raw <= u16::MAX as i32 {
-            Some(Item(raw as u16))
+            Some(Item::from_raw(raw as u16))
         } else {
             None
         };
@@ -803,7 +804,7 @@ pub mod mob_spawner {
 
 pub mod piston {
     use super::*;
-    use crate::block_shim::Side;
+    use rosebed_block::block::Side;
 
     pub const id_key: &[u8] = b"Piston";
     pub const push_limit: u32 = 12;
@@ -867,7 +868,7 @@ pub mod piston {
     pub fn store(pos: BlockPos, state: &Moving) -> Tag {
         let mut compound = Compound::new();
         tile::header(&mut compound, id_key, pos);
-        nbt::put_duped(&mut compound, b"blockId", Tag::Int(state.stored.0 as i32));
+        nbt::put_duped(&mut compound, b"blockId", Tag::Int(state.stored.id() as i32));
         nbt::put_duped(&mut compound, b"blockData", Tag::Int(state.stored_metadata as i32));
         nbt::put_duped(&mut compound, b"facing", Tag::Int(facing_value(state.facing) as i32));
         nbt::put_duped(&mut compound, b"progress", Tag::Float(state.prev_progress));
@@ -909,7 +910,7 @@ pub mod piston {
         }
         let raw_id = nbt::int_field(compound, b"blockId").unwrap_or(0);
         let stored = if (0..=255).contains(&raw_id) {
-            Block(raw_id as u8)
+            Block::from_id(raw_id as u8)
         } else {
             Block::air
         };
@@ -917,7 +918,14 @@ pub mod piston {
         let state = Moving {
             stored,
             stored_metadata: (nbt::int_field(compound, b"blockData").unwrap_or(0) as u32 & 15) as u8,
-            facing: Side::from_u8(nbt::int_field(compound, b"facing").unwrap_or(0) as u8),
+            facing: match nbt::int_field(compound, b"facing").unwrap_or(0) as u8 {
+                0 => Side::Down,
+                1 => Side::Up,
+                2 => Side::North,
+                3 => Side::South,
+                4 => Side::West,
+                _ => Side::East,
+            },
             extending: bool_field(compound, b"extending"),
             source: false,
             progress,
