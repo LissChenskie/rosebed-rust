@@ -1,0 +1,10 @@
+[package]
+name = "rosebed-render-core"
+description = "Rust port of rosebed's render-core helpers (mesh building and item lighting)."
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+repository = "https://github.com/LissChenskie/rosebed-rust"
+
+[dependencies]
+rosebed-core = { path = "../rosebed-core" }
