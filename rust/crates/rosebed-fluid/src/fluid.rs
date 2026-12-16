@@ -2,20 +2,21 @@
 
 use std::f64::consts::PI;
 
+use rosebed_block::block::{Block, Material};
+use rosebed_chunk::chunk::Chunk;
 use rosebed_core::math::Vec3;
 use rosebed_core::world::block_pos::BlockPos;
 
-use crate::block_shim::{Block, Material};
-use crate::world_shim::{DroppedBlock, World};
+use crate::world_shim::World;
 
 /// From `max_decay`.
 const MAX_DECAY: i32 = 8;
 /// From `falling` (a `u4` in the original).
 const FALLING: u8 = 8;
 
-/// PORT-STUB: stands in for the `anytype` block access that `fluid.zig` uses in
+/// The Rust form of the `anytype` block access that `fluid.zig` uses in
 /// `Fluid.at`, `flowDecay`, `effectiveFlowDecay`, `isBlockSolid`, `flowVector`
-/// and `flowAngle` (`World` today, `ChunkView` in the original).
+/// and `flowAngle` (`World` in the port; `World`/`ChunkView` in the original).
 pub trait BlockView {
     fn get_block(&self, pos: BlockPos) -> Block;
     fn get_block_metadata(&self, pos: BlockPos) -> u8;
@@ -29,6 +30,38 @@ impl BlockView for World {
     fn get_block_metadata(&self, pos: BlockPos) -> u8 {
         World::get_block_metadata(self, pos)
     }
+}
+
+/// A single chunk acts as a block view for the `ChunkView` uses of the
+/// original (`flowVector`/`flowAngle`); positions outside it read as air.
+impl BlockView for Chunk {
+    fn get_block(&self, pos: BlockPos) -> Block {
+        match local(pos) {
+            Some((x, y, z)) => Chunk::get_block(self, x, y, z),
+            None => Block::air,
+        }
+    }
+
+    fn get_block_metadata(&self, pos: BlockPos) -> u8 {
+        match local(pos) {
+            Some((x, y, z)) => Chunk::get_block_metadata(self, x, y, z),
+            None => 0,
+        }
+    }
+}
+
+/// Chunk-local coordinates for `pos`, or `None` when it is outside the chunk.
+fn local(pos: BlockPos) -> Option<(u32, u32, u32)> {
+    if pos.y < 0
+        || pos.y >= rosebed_chunk::chunk::HEIGHT as i32
+        || pos.x < 0
+        || pos.z < 0
+        || pos.x >= rosebed_chunk::chunk::WIDTH as i32
+        || pos.z >= rosebed_chunk::chunk::WIDTH as i32
+    {
+        return None;
+    }
+    Some((pos.x as u32, pos.y as u32, pos.z as u32))
 }
 
 /// From `Direction`.
@@ -93,16 +126,16 @@ impl Fluid {
     /// From `Fluid.flowing`.
     fn flowing(self) -> Block {
         match self {
-            Fluid::Water => Block::FlowingWater,
-            Fluid::Lava => Block::FlowingLava,
+            Fluid::Water => Block::flowing_water,
+            Fluid::Lava => Block::flowing_lava,
         }
     }
 
     /// From `Fluid.stationary`.
     fn stationary(self) -> Block {
         match self {
-            Fluid::Water => Block::StationaryWater,
-            Fluid::Lava => Block::StationaryLava,
+            Fluid::Water => Block::stationary_water,
+            Fluid::Lava => Block::stationary_lava,
         }
     }
 
@@ -175,7 +208,7 @@ impl Fluid {
 /// From `blocksFlow`.
 fn blocks_flow(world_map: &World, pos: BlockPos) -> bool {
     let id = world_map.get_block(pos);
-    if id == Block::Reed {
+    if id == Block::reed {
         return true;
     }
     id.is_solid()
@@ -300,10 +333,10 @@ fn flow_into(fluid: Fluid, world_map: &mut World, pos: BlockPos, decay: u8) {
     }
 
     let washed_away = world_map.get_block(pos);
-    if washed_away != Block::Air && fluid == Fluid::Water {
+    if washed_away != Block::air && fluid == Fluid::Water {
         let meta = world_map.get_block_metadata(pos);
         if let Some(stack) = washed_away.drop(meta, &mut world_map.rand) {
-            world_map.dropped.push(DroppedBlock { pos, stack });
+            world_map.drop_block(pos, stack);
         }
     }
 
@@ -348,9 +381,9 @@ fn check_for_harden(fluid: Fluid, world_map: &mut World, pos: BlockPos) {
 
     let meta = world_map.get_block_metadata(pos);
     if meta == 0 {
-        world_map.set_block_with_notify(pos, Block::Obsidian);
+        world_map.set_block_with_notify(pos, Block::obsidian);
     } else if meta <= 4 {
-        world_map.set_block_with_notify(pos, Block::Cobblestone);
+        world_map.set_block_with_notify(pos, Block::cobblestone);
     }
 
     trigger_lava_mix_effects(world_map, pos);
@@ -448,7 +481,7 @@ pub fn tick(world_map: &mut World, pos: BlockPos) {
         if settled != decay {
             decay = settled;
             if settled < 0 {
-                world_map.set_block_with_notify(pos, Block::Air);
+                world_map.set_block_with_notify(pos, Block::air);
             } else {
                 world_map.set_block_metadata_with_notify(pos, meta4(settled));
                 world_map.schedule_block_update(
@@ -590,8 +623,8 @@ fn meta4(value: i32) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::block_shim::Id;
-    use crate::chunk_shim::WIDTH;
+    use rosebed_block::block::Id;
+    use rosebed_chunk::chunk::WIDTH;
 
     fn test_world(floor_top_y: u32) -> World {
         let mut world_map = World::new();
@@ -599,11 +632,16 @@ mod tests {
         for chunk_x in -1..=1 {
             for chunk_z in -1..=1 {
                 let chunk = world_map.create_chunk(chunk_x, chunk_z);
-                for x in 0..WIDTH {
-                    for z in 0..WIDTH {
+                for x in 0..WIDTH as u32 {
+                    for z in 0..WIDTH as u32 {
                         let mut y: u32 = 0;
                         while y < floor_top_y {
-                            chunk.set_block(x, y, z, Block::Stone);
+                            chunk.set_block(
+                                x,
+                                y,
+                                z,
+                                crate::world_shim::to_world_block(Block::stone),
+                            );
                             y += 1;
                         }
                     }
@@ -623,11 +661,11 @@ mod tests {
     }
 
     fn place_source(world_map: &mut World, pos: BlockPos) {
-        world_map.set_block_and_metadata_with_notify(pos, Block::FlowingWater, 0);
+        world_map.set_block_and_metadata_with_notify(pos, Block::flowing_water, 0);
     }
 
     fn place_lava(world_map: &mut World, pos: BlockPos, decay: u8) {
-        world_map.set_block_and_metadata_with_notify(pos, Block::FlowingLava, decay);
+        world_map.set_block_and_metadata_with_notify(pos, Block::flowing_lava, decay);
     }
 
     #[test]
@@ -638,7 +676,7 @@ mod tests {
         run_ticks(&mut world_map, 100);
 
         assert_eq!(
-            Block::StationaryWater,
+            Block::stationary_water,
             world_map.get_block(BlockPos::new(8, 64, 8))
         );
         assert_eq!(0, world_map.get_block_metadata(BlockPos::new(8, 64, 8)));
@@ -660,15 +698,15 @@ mod tests {
 
         assert!(Fluid::Water.holds(world_map.get_block(BlockPos::new(15, 64, 8))));
         assert_eq!(7, world_map.get_block_metadata(BlockPos::new(15, 64, 8)));
-        assert_eq!(Block::Air, world_map.get_block(BlockPos::new(16, 64, 8)));
+        assert_eq!(Block::air, world_map.get_block(BlockPos::new(16, 64, 8)));
     }
 
     #[test]
     fn water_falls_straight_down_and_marks_the_falling_metadata_bit() {
         let mut world_map = test_world(64);
 
-        world_map.set_block(BlockPos::new(8, 63, 8), Block::Air);
-        world_map.set_block(BlockPos::new(8, 62, 8), Block::Air);
+        world_map.set_block(BlockPos::new(8, 63, 8), Block::air);
+        world_map.set_block(BlockPos::new(8, 62, 8), Block::air);
         place_source(&mut world_map, BlockPos::new(8, 64, 8));
         run_ticks(&mut world_map, 20);
 
@@ -687,7 +725,7 @@ mod tests {
         run_ticks(&mut world_map, 20);
 
         assert_eq!(
-            Block::StationaryWater,
+            Block::stationary_water,
             world_map.get_block(BlockPos::new(8, 64, 8))
         );
         assert_eq!(0, world_map.get_block_metadata(BlockPos::new(8, 64, 8)));
@@ -701,14 +739,14 @@ mod tests {
         run_ticks(&mut world_map, 100);
         assert!(Fluid::Water.holds(world_map.get_block(BlockPos::new(12, 64, 8))));
 
-        world_map.set_block_with_notify(BlockPos::new(8, 64, 8), Block::Air);
+        world_map.set_block_with_notify(BlockPos::new(8, 64, 8), Block::air);
         run_ticks(&mut world_map, 200);
 
         let mut x: i32 = 1;
         while x <= 15 {
             let mut z: i32 = 1;
             while z <= 15 {
-                assert_eq!(Block::Air, world_map.get_block(BlockPos::new(x, 64, z)));
+                assert_eq!(Block::air, world_map.get_block(BlockPos::new(x, 64, z)));
                 z += 1;
             }
             x += 1;
@@ -719,14 +757,14 @@ mod tests {
     fn flowing_water_prefers_the_direction_with_a_hole_to_fall_into() {
         let mut world_map = test_world(64);
 
-        world_map.set_block(BlockPos::new(11, 63, 8), Block::Air);
+        world_map.set_block(BlockPos::new(11, 63, 8), Block::air);
         place_source(&mut world_map, BlockPos::new(8, 64, 8));
         run_ticks(&mut world_map, 10);
 
         assert!(Fluid::Water.holds(world_map.get_block(BlockPos::new(9, 64, 8))));
-        assert_eq!(Block::Air, world_map.get_block(BlockPos::new(7, 64, 8)));
-        assert_eq!(Block::Air, world_map.get_block(BlockPos::new(8, 64, 7)));
-        assert_eq!(Block::Air, world_map.get_block(BlockPos::new(8, 64, 9)));
+        assert_eq!(Block::air, world_map.get_block(BlockPos::new(7, 64, 8)));
+        assert_eq!(Block::air, world_map.get_block(BlockPos::new(8, 64, 7)));
+        assert_eq!(Block::air, world_map.get_block(BlockPos::new(8, 64, 9)));
     }
 
     #[test]
@@ -735,7 +773,7 @@ mod tests {
 
         let mut z: i32 = 0;
         while z < 16 {
-            world_map.set_block(BlockPos::new(10, 64, z), Block::Stone);
+            world_map.set_block(BlockPos::new(10, 64, z), Block::stone);
             z += 1;
         }
 
@@ -743,15 +781,15 @@ mod tests {
         run_ticks(&mut world_map, 100);
 
         assert!(Fluid::Water.holds(world_map.get_block(BlockPos::new(9, 64, 8))));
-        assert_eq!(Block::Stone, world_map.get_block(BlockPos::new(10, 64, 8)));
-        assert_eq!(Block::Air, world_map.get_block(BlockPos::new(11, 64, 8)));
+        assert_eq!(Block::stone, world_map.get_block(BlockPos::new(10, 64, 8)));
+        assert_eq!(Block::air, world_map.get_block(BlockPos::new(11, 64, 8)));
     }
 
     #[test]
     fn water_washes_a_flower_away_and_leaves_its_drop_behind() {
         let mut world_map = test_world(64);
 
-        world_map.set_block(BlockPos::new(9, 64, 8), Block::Rose);
+        world_map.set_block(BlockPos::new(9, 64, 8), Block::rose);
         place_source(&mut world_map, BlockPos::new(8, 64, 8));
 
         for _ in 0..6 {
@@ -762,8 +800,8 @@ mod tests {
         assert!(Fluid::Water.holds(world_map.get_block(BlockPos::new(9, 64, 8))));
 
         let mut found_rose = false;
-        for drop in &world_map.dropped {
-            if drop.stack.id.eql(Id::Block(Block::Rose)) {
+        for drop in world_map.dropped_stacks() {
+            if drop.id.eql(Id::Block(Block::rose)) {
                 found_rose = true;
             }
         }
@@ -774,15 +812,15 @@ mod tests {
     fn breaking_a_block_beside_settled_water_lets_it_flow_back_in() {
         let mut world_map = test_world(64);
 
-        world_map.set_block(BlockPos::new(8, 64, 8), Block::StationaryWater);
-        world_map.set_block(BlockPos::new(9, 64, 8), Block::Stone);
+        world_map.set_block(BlockPos::new(8, 64, 8), Block::stationary_water);
+        world_map.set_block(BlockPos::new(9, 64, 8), Block::stone);
         run_ticks(&mut world_map, 5);
         assert_eq!(
-            Block::StationaryWater,
+            Block::stationary_water,
             world_map.get_block(BlockPos::new(8, 64, 8))
         );
 
-        world_map.set_block_with_notify(BlockPos::new(9, 64, 8), Block::Air);
+        world_map.set_block_with_notify(BlockPos::new(9, 64, 8), Block::air);
         run_ticks(&mut world_map, 10);
 
         assert!(Fluid::Water.holds(world_map.get_block(BlockPos::new(9, 64, 8))));
@@ -801,6 +839,22 @@ mod tests {
     }
 
     #[test]
+    fn a_real_chunk_works_as_the_block_view_for_the_flow_vector() {
+        let mut chunk = Chunk::init(0, 0);
+
+        // A source at (8, 64, 8) and one flowing level at (9, 64, 8): at the
+        // flowing block the gradient must point away from the source.
+        chunk.set_block(8, 64, 8, Block::stationary_water);
+        chunk.set_block(9, 64, 8, Block::flowing_water);
+        chunk.set_block_metadata(9, 64, 8, 1);
+
+        let flow = flow_vector(&chunk, BlockPos::new(9, 64, 8));
+        assert!(flow.x > 0.0);
+        assert!((0.0 - flow.z).abs() < 1.0e-9);
+        assert!(flow_angle(&chunk, BlockPos::new(9, 64, 8)).is_some());
+    }
+
+    #[test]
     fn a_lava_source_spreads_exactly_three_blocks_and_settles_into_stationary_lava() {
         let mut world_map = test_world(64);
 
@@ -808,7 +862,7 @@ mod tests {
         run_ticks(&mut world_map, 200);
 
         assert_eq!(
-            Block::StationaryLava,
+            Block::stationary_lava,
             world_map.get_block(BlockPos::new(8, 64, 8))
         );
         assert_eq!(0, world_map.get_block_metadata(BlockPos::new(8, 64, 8)));
@@ -818,7 +872,7 @@ mod tests {
             assert!(Fluid::Lava.holds(world_map.get_block(BlockPos::new(x, 64, 8))));
             assert_eq!(expected, world_map.get_block_metadata(BlockPos::new(x, 64, 8)));
         }
-        assert_eq!(Block::Air, world_map.get_block(BlockPos::new(12, 64, 8)));
+        assert_eq!(Block::air, world_map.get_block(BlockPos::new(12, 64, 8)));
     }
 
     #[test]
@@ -834,15 +888,15 @@ mod tests {
             assert!(Fluid::Lava.holds(world_map.get_block(BlockPos::new(x, 64, 8))));
             assert_eq!(expected, world_map.get_block_metadata(BlockPos::new(x, 64, 8)));
         }
-        assert_eq!(Block::Air, world_map.get_block(BlockPos::new(16, 64, 8)));
+        assert_eq!(Block::air, world_map.get_block(BlockPos::new(16, 64, 8)));
     }
 
     #[test]
     fn lava_falls_straight_down_and_marks_the_falling_metadata_bit() {
         let mut world_map = test_world(64);
 
-        world_map.set_block(BlockPos::new(8, 63, 8), Block::Air);
-        world_map.set_block(BlockPos::new(8, 62, 8), Block::Air);
+        world_map.set_block(BlockPos::new(8, 63, 8), Block::air);
+        world_map.set_block(BlockPos::new(8, 62, 8), Block::air);
         place_lava(&mut world_map, BlockPos::new(8, 64, 8), 0);
         run_ticks(&mut world_map, 200);
 
@@ -858,10 +912,10 @@ mod tests {
             let mut world_map = test_world(64);
 
             place_lava(&mut world_map, BlockPos::new(8, 64, 8), decay);
-            world_map.set_block_with_notify(BlockPos::new(9, 64, 8), Block::StationaryWater);
+            world_map.set_block_with_notify(BlockPos::new(9, 64, 8), Block::stationary_water);
 
             assert_eq!(
-                Block::Cobblestone,
+                Block::cobblestone,
                 world_map.get_block(BlockPos::new(8, 64, 8))
             );
         }
@@ -871,12 +925,12 @@ mod tests {
     fn lava_flowing_towards_water_hardens_where_the_two_meet() {
         let mut world_map = test_world(64);
 
-        world_map.set_block(BlockPos::new(10, 64, 8), Block::StationaryWater);
+        world_map.set_block(BlockPos::new(10, 64, 8), Block::stationary_water);
         place_lava(&mut world_map, BlockPos::new(8, 64, 8), 0);
         run_ticks(&mut world_map, 200);
 
         assert_eq!(
-            Block::Cobblestone,
+            Block::cobblestone,
             world_map.get_block(BlockPos::new(9, 64, 8))
         );
         assert!(Fluid::Lava.holds(world_map.get_block(BlockPos::new(8, 64, 8))));
@@ -886,8 +940,8 @@ mod tests {
     fn lava_washes_water_away_instead_of_dropping_it_as_an_item() {
         let mut world_map = test_world(64);
 
-        world_map.set_block(BlockPos::new(8, 63, 8), Block::Air);
-        world_map.set_block(BlockPos::new(8, 62, 8), Block::StationaryWater);
+        world_map.set_block(BlockPos::new(8, 63, 8), Block::air);
+        world_map.set_block(BlockPos::new(8, 62, 8), Block::stationary_water);
         place_lava(&mut world_map, BlockPos::new(8, 64, 8), 0);
         run_ticks(&mut world_map, 200);
 
