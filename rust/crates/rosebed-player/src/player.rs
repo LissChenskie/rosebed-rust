@@ -14,15 +14,16 @@ use rosebed_core::math::{Mat4, Vec3};
 use rosebed_core::world::block_pos::BlockPos;
 use rosebed_core::world::java_random::JavaRandom;
 
+use crate::entity_ext::{EntityExt, play_fall_sound};
 use crate::shims::achievements::{self, AchievementSet};
 use crate::shims::assets;
-use crate::shims::block::{self, Material};
 use crate::shims::block_update;
-use crate::shims::entity::{self, Entity, FireContact, HasBase, RemoteBody, RenderYawBody};
-use crate::shims::inventory::Inventory;
 use crate::shims::physics;
 use crate::shims::raycast;
 use crate::shims::world::{self, Dimension, World};
+use rosebed_block::block::{self, Material};
+use rosebed_entity::entity::{self, Entity, FireContact, HasBase, RemoteBody, RenderYawBody};
+use rosebed_inventory::inventory::Inventory;
 
 pub const MAX_NAME: usize = 16;
 
@@ -279,7 +280,7 @@ impl Player {
             dir[2] as f64 * RIDE_PUSH_SPEED,
         );
 
-        self.base.update_water_state(world_map);
+        self.base.update_water_state_in(world_map);
         self.update_fire(world_map);
         self.hurt_in_void(world_map);
         self.update_air(world_map);
@@ -327,7 +328,7 @@ impl Player {
             forward *= SNEAK_INPUT_SCALE;
         }
 
-        self.base.update_water_state(world_map);
+        self.base.update_water_state_in(world_map);
         if self.base.in_water {
             self.fall_distance = 0.0;
             self.fire = 0;
@@ -386,8 +387,8 @@ impl Player {
         self.base.motion.x += dir[0] as f64 * speed;
         self.base.motion.z += dir[2] as f64 * speed;
 
-        if self.base.is_on_ladder(world_map) {
-            let cap = block::LADDER_CLIMB_CAP;
+        if self.base.is_on_ladder_in(world_map) {
+            let cap = block::ladder_climb_cap;
             self.base.motion.x = self.base.motion.x.clamp(-cap, cap);
             self.base.motion.z = self.base.motion.z.clamp(-cap, cap);
             self.fall_distance = 0.0;
@@ -398,10 +399,10 @@ impl Player {
         }
 
         let before_y = self.base.position.y;
-        let moved = self.base.r#move(world_map);
+        let moved = self.base.player_move(world_map);
         self.update_fall_state(world_map, moved.dy);
-        if self.base.blocked_horizontally && self.base.is_on_ladder(world_map) {
-            self.base.motion.y = block::LADDER_CLIMB_LIFT;
+        if self.base.blocked_horizontally && self.base.is_on_ladder_in(world_map) {
+            self.base.motion.y = block::ladder_climb_lift;
         }
         self.hurt_on_cactus(world_map);
         self.hurt_in_fire(world_map);
@@ -424,7 +425,7 @@ impl Player {
             let blocked_horizontally = moved.blocked_x || moved.blocked_z;
             let step_up = self.base.motion.y + 0.6 - self.base.position.y + before_y;
             if blocked_horizontally
-                && self.base.is_offset_position_in_liquid(
+                && self.base.is_offset_position_in_liquid_in(
                     world_map,
                     self.base.motion.x,
                     step_up,
@@ -598,7 +599,7 @@ impl Player {
     }
 
     fn hurt_on_cactus(&mut self, world_map: &World) {
-        if physics::touches_block(world_map, self.base.bounding_box(), block::Block::Cactus) {
+        if physics::touches_block(world_map, self.base.bounding_box(), block::Block::cactus) {
             self.hurt(world_map, CACTUS_DAMAGE);
         }
     }
@@ -633,7 +634,7 @@ impl Player {
             return;
         }
         self.hurt(world_map, damage);
-        entity::play_fall_sound(self, world_map);
+        play_fall_sound(self, world_map);
     }
 
     fn update_fall_state(&mut self, world_map: &World, dy: f64) {
@@ -666,12 +667,7 @@ impl Player {
         self.damage_from(world_map, amount, Some(source));
     }
 
-    pub fn hurt_by_hostile(
-        &mut self,
-        world_map: &World,
-        amount: i32,
-        source: Option<Vec3>,
-    ) {
+    pub fn hurt_by_hostile(&mut self, world_map: &World, amount: i32, source: Option<Vec3>) {
         self.damage_from(
             world_map,
             world_map.difficulty.scale_hostile_damage(amount),
@@ -719,8 +715,7 @@ impl Player {
                 ((dz.atan2(dx) * 180.0 / std::f64::consts::PI) as f32) - self.yaw;
             self.knock_back(dx, dz);
         } else {
-            self.attacked_at_yaw =
-                ((self.hurt_rand.next_double() * 2.0) as i32 * 180) as f32;
+            self.attacked_at_yaw = ((self.hurt_rand.next_double() * 2.0) as i32 * 180) as f32;
         }
 
         self.play_hurt_sound(world_map);
@@ -749,8 +744,7 @@ impl Player {
     }
 
     fn apply_damage(&mut self, amount: i32) {
-        let scaled =
-            amount * (25 - self.inventory.total_armor_value()) + self.damage_remainder;
+        let scaled = amount * (25 - self.inventory.total_armor_value()) + self.damage_remainder;
         self.inventory.damage_armor(amount as u16);
         self.damage_remainder = scaled % 25;
         self.health = 0.max(self.health - scaled / 25);
@@ -800,8 +794,7 @@ impl Player {
     }
 
     pub fn portal_overlay(&self, partial: f32) -> f32 {
-        self.prev_time_in_portal
-            + (self.time_in_portal - self.prev_time_in_portal) * partial
+        self.prev_time_in_portal + (self.time_in_portal - self.prev_time_in_portal) * partial
     }
 
     pub fn set_health(&mut self, health: i32) {
@@ -939,7 +932,7 @@ impl Player {
         self.y_size = 0.0;
 
         if let Some(spot) = self.bed {
-            if world_map.get_block(BlockPos::new(spot[0], spot[1], spot[2])) == block::Block::Bed {
+            if world_map.get_block(BlockPos::new(spot[0], spot[1], spot[2])) == block::Block::bed {
                 block_update::set_bed_occupied(
                     world_map,
                     BlockPos::new(spot[0], spot[1], spot[2]),
@@ -988,16 +981,16 @@ impl Player {
         let Some(spot) = self.bed else {
             return false;
         };
-        world_map.get_block(BlockPos::new(spot[0], spot[1], spot[2])) == block::Block::Bed
+        world_map.get_block(BlockPos::new(spot[0], spot[1], spot[2])) == block::Block::bed
     }
 
     pub fn bed_orientation_degrees(&self, world_map: &World) -> f32 {
         let Some(spot) = self.bed else {
             return 0.0;
         };
-        (match block::bed_facing(world_map.get_block_metadata(BlockPos::new(
-            spot[0], spot[1], spot[2],
-        ))) {
+        (match block::bed_facing(
+            world_map.get_block_metadata(BlockPos::new(spot[0], spot[1], spot[2])),
+        ) {
             0 => 90,
             1 => 0,
             2 => 270,
@@ -1090,11 +1083,7 @@ impl Player {
         let yaw_rad = self.yaw * std::f32::consts::PI / 180.0;
         let s = yaw_rad.sin();
         let c = yaw_rad.cos();
-        let mut dir = [
-            strafe * c - forward * s,
-            0.0,
-            forward * c + strafe * s,
-        ];
+        let mut dir = [strafe * c - forward * s, 0.0, forward * c + strafe * s];
         let len = (dir[0] * dir[0] + dir[2] * dir[2]).sqrt();
         if len > 1.0 {
             dir[0] /= len;
@@ -1140,8 +1129,7 @@ impl Player {
 
     pub fn view_rotation(&self) -> Mat4 {
         let degrees = std::f32::consts::PI / 180.0;
-        Mat4::rotation_x(self.pitch * degrees)
-            .mul(Mat4::rotation_y((self.yaw + 180.0) * degrees))
+        Mat4::rotation_x(self.pitch * degrees).mul(Mat4::rotation_y((self.yaw + 180.0) * degrees))
     }
 
     pub fn render_eye_position(&self, partial_ticks: f32) -> Vec3 {
@@ -1154,11 +1142,10 @@ impl Player {
         let x = util::floor_double(self.base.position.x);
         let y = util::floor_double(self.anchor_y());
         let z = util::floor_double(self.base.position.z);
-        if world_map.get_block(BlockPos::new(x, y, z)) != block::Block::Bed {
+        if world_map.get_block(BlockPos::new(x, y, z)) != block::Block::bed {
             return 0.0;
         }
-        (block::bed_facing(world_map.get_block_metadata(BlockPos::new(x, y, z))) as i32 * 90)
-            as f32
+        (block::bed_facing(world_map.get_block_metadata(BlockPos::new(x, y, z))) as i32 * 90) as f32
     }
 
     pub fn camera_rotation(&self, world_map: &World) -> Mat4 {
@@ -1170,11 +1157,7 @@ impl Player {
 
     pub fn sleep_eye_position(&self, partial_ticks: f32) -> Vec3 {
         let at = self.base.render_position(partial_ticks);
-        Vec3::new(
-            at.x,
-            at.y + SLEEP_EYE_HEIGHT + BED_CAMERA_HEIGHT,
-            at.z,
-        )
+        Vec3::new(at.x, at.y + SLEEP_EYE_HEIGHT + BED_CAMERA_HEIGHT, at.z)
     }
 
     pub fn is_inside_opaque_block(&self, world_map: &World) -> bool {
@@ -1186,21 +1169,14 @@ impl Player {
             let x = util::floor_double(self.base.position.x + dx);
             let y = util::floor_double(self.base.position.y + EYE_HEIGHT + OPAQUE_PROBE_EYE + dy);
             let z = util::floor_double(self.base.position.z + dz);
-            if world_map
-                .get_block(BlockPos::new(x, y, z))
-                .is_opaque_cube()
-            {
+            if world_map.get_block(BlockPos::new(x, y, z)).is_opaque_cube() {
                 return true;
             }
         }
         false
     }
 
-    pub fn third_person_distance(
-        &self,
-        world_map: &World,
-        partial_ticks: f32,
-    ) -> f64 {
+    pub fn third_person_distance(&self, world_map: &World, partial_ticks: f32) -> f64 {
         let degrees = std::f32::consts::PI / 180.0;
         let eye = self.base.render_position(partial_ticks);
         let eye_y = eye.y + EYE_HEIGHT;
@@ -1219,7 +1195,11 @@ impl Player {
             let dz: f64 = ((index >> 2 & 1) * 2 - 1) as f64 * CAMERA_PROBE_OFFSET as f64;
 
             let from = Vec3::new(eye.x + dx, eye_y + dy, eye.z + dz);
-            let to = Vec3::new(eye.x - back_x + dx + dz, eye_y - back_y + dy, eye.z - back_z + dz);
+            let to = Vec3::new(
+                eye.x - back_x + dx + dz,
+                eye_y - back_y + dy,
+                eye.z - back_z + dz,
+            );
             let span = Vec3::new(to.x - from.x, to.y - from.y, to.z - from.z);
             let length = (span.x * span.x + span.y * span.y + span.z * span.z).sqrt();
             if length == 0.0 {
@@ -1255,8 +1235,9 @@ impl Player {
 
         if self.health <= 0 {
             let dying = self.death_time as f32 + partial_ticks;
-            transform =
-                transform.mul(Mat4::rotation_z((40.0 - 8000.0 / (dying + 200.0)) * degrees));
+            transform = transform.mul(Mat4::rotation_z(
+                (40.0 - 8000.0 / (dying + 200.0)) * degrees,
+            ));
         }
 
         let elapsed = self.hurt_time as f32 - partial_ticks;
@@ -1295,7 +1276,8 @@ impl Player {
         let step = self.base.distance_walked - self.base.prev_distance_walked;
         let walk = -(self.base.distance_walked + step * partial_ticks);
         let swing = self.prev_camera_yaw + (self.camera_yaw - self.prev_camera_yaw) * partial_ticks;
-        let dip = self.prev_camera_pitch + (self.camera_pitch - self.prev_camera_pitch) * partial_ticks;
+        let dip =
+            self.prev_camera_pitch + (self.camera_pitch - self.prev_camera_pitch) * partial_ticks;
 
         let phase = walk * std::f32::consts::PI;
         let sway = util::sin(phase) * swing;
@@ -1409,9 +1391,45 @@ impl RenderYawBody for Player {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shims::block::Block;
-    use crate::shims::item::{ArmorSlot, Id, Item, Stack};
-    use crate::shims::world::SoundSink;
+    use rosebed_block::block::Block;
+    use rosebed_inventory::inventory::{ArmorSlot, Id, Stack};
+    use rosebed_item::item::Item;
+    use rosebed_world::world::SoundSink;
+
+    /// The real `World` sound sink is a context pointer plus callbacks; this is
+    /// the test plumbing that records what the player played.
+    #[derive(Clone, Copy, Debug)]
+    struct Played {
+        sound: assets::Sound,
+        volume: f32,
+        pitch: f32,
+    }
+
+    #[derive(Default)]
+    struct SoundLog {
+        played: std::cell::RefCell<Vec<Played>>,
+    }
+
+    fn record_sound(context: *mut (), sound: assets::Sound, _: Vec3, volume: f32, pitch: f32) {
+        let log = unsafe { &*(context as *const SoundLog) };
+        log.played.borrow_mut().push(Played {
+            sound,
+            volume,
+            pitch,
+        });
+    }
+
+    fn ignore_record(_: *mut (), _: Option<&[u8]>, _: BlockPos) {}
+
+    impl SoundLog {
+        fn sink(&self) -> SoundSink {
+            SoundSink {
+                context: self as *const SoundLog as *mut (),
+                play_sound: record_sound,
+                play_record: ignore_record,
+            }
+        }
+    }
 
     fn flooded_world(surface_y: u32) -> World {
         let mut w = world::testing::flat_world(1);
@@ -1420,7 +1438,7 @@ mod tests {
             for z in 0..16 {
                 let mut y: u32 = 1;
                 while y < surface_y {
-                    chunk.set_block(x, y, z, Block::StationaryWater);
+                    chunk.set_block(x, y, z, Block::stationary_water);
                     y += 1;
                 }
             }
@@ -1435,7 +1453,7 @@ mod tests {
             for z in 0..16 {
                 let mut y: u32 = 1;
                 while y < surface_y {
-                    chunk.set_block(x, y, z, Block::StationaryLava);
+                    chunk.set_block(x, y, z, Block::stationary_lava);
                     y += 1;
                 }
             }
@@ -1447,9 +1465,9 @@ mod tests {
         let mut w = world::testing::flat_world(2);
 
         let step = block::bed_step(facing);
-        w.set_block(BlockPos::new(8, 2, 8), Block::Bed);
-        w.set_block_metadata(BlockPos::new(8, 2, 8), facing | block::BED_PILLOW_BIT);
-        w.set_block(BlockPos::new(8 + step[0], 2, 8 + step[1]), Block::Bed);
+        w.set_block(BlockPos::new(8, 2, 8), Block::bed);
+        w.set_block_metadata(BlockPos::new(8, 2, 8), facing | block::bed_pillow_bit);
+        w.set_block(BlockPos::new(8 + step[0], 2, 8 + step[1]), Block::bed);
         w.set_block_metadata(BlockPos::new(8 + step[0], 2, 8 + step[1]), facing);
         w.time = 14000;
         w.skylight_subtracted = 11;
@@ -1459,7 +1477,7 @@ mod tests {
     #[test]
     fn a_rider_still_burns_in_lava_and_still_falls_out_of_the_world() {
         let mut w = world::testing::flat_world(1);
-        w.set_block(BlockPos::new(8, 1, 8), Block::StationaryLava);
+        w.set_block(BlockPos::new(8, 1, 8), Block::stationary_lava);
 
         let mut burning = Player::spawn(Vec3::new(8.0, 1.0, 8.0));
         burning.riding = 1;
@@ -1490,7 +1508,7 @@ mod tests {
     #[test]
     fn a_cactus_pricks_the_player_perched_on_it() {
         let mut w = world::testing::flat_world(1);
-        w.set_block(BlockPos::new(8, 1, 8), Block::Cactus);
+        w.set_block(BlockPos::new(8, 1, 8), Block::cactus);
 
         let mut pricked = Player::spawn(Vec3::new(8.0, 2.0 - 1.0 / 16.0, 8.0));
         pricked.base.on_ground = true;
@@ -1508,8 +1526,8 @@ mod tests {
     fn a_player_pressed_against_a_ladder_climbs_it_instead_of_sliding_down() {
         let mut w = world::testing::flat_world(1);
         for y in 1..9 {
-            w.set_block(BlockPos::new(8, y, 9), Block::Stone);
-            w.set_block(BlockPos::new(8, y, 8), Block::Ladder);
+            w.set_block(BlockPos::new(8, y, 9), Block::stone);
+            w.set_block(BlockPos::new(8, y, 8), Block::ladder);
             w.set_block_metadata(BlockPos::new(8, y, 8), 2);
         }
 
@@ -1528,8 +1546,8 @@ mod tests {
     fn a_sneaking_player_holds_still_on_a_ladder_rather_than_sliding_down_it() {
         let mut w = world::testing::flat_world(1);
         for y in 1..9 {
-            w.set_block(BlockPos::new(8, y, 9), Block::Stone);
-            w.set_block(BlockPos::new(8, y, 8), Block::Ladder);
+            w.set_block(BlockPos::new(8, y, 9), Block::stone);
+            w.set_block(BlockPos::new(8, y, 8), Block::ladder);
             w.set_block_metadata(BlockPos::new(8, y, 8), 2);
         }
 
@@ -1547,7 +1565,7 @@ mod tests {
 
         let before = slipping.base.position.y;
         slipping.tick(&w, 0.0, 0.0, false, false);
-        assert!((before - slipping.base.position.y - block::LADDER_CLIMB_CAP).abs() < 1.0e-9);
+        assert!((before - slipping.base.position.y - block::ladder_climb_cap).abs() < 1.0e-9);
     }
 
     #[test]
@@ -1559,19 +1577,19 @@ mod tests {
         on_stone.base.motion.z = 0.1;
         on_stone.tick(&w, 0.0, 0.0, false, false);
 
-        w.set_block(BlockPos::new(8, 0, 8), Block::Ice);
+        w.set_block(BlockPos::new(8, 0, 8), Block::ice);
         let mut on_ice = Player::spawn(Vec3::new(8.0, 1.0, 8.0));
         on_ice.base.on_ground = true;
         on_ice.base.motion.z = 0.1;
         on_ice.tick(&w, 0.0, 0.0, false, false);
 
         assert!(
-            (on_stone.base.motion.z - 0.1 * (block::DEFAULT_SLIPPERINESS * AIR_FRICTION) as f64)
+            (on_stone.base.motion.z - 0.1 * (block::default_slipperiness * AIR_FRICTION) as f64)
                 .abs()
                 < 1.0e-9
         );
         assert!(
-            (on_ice.base.motion.z - 0.1 * (block::ICE_SLIPPERINESS * AIR_FRICTION) as f64).abs()
+            (on_ice.base.motion.z - 0.1 * (block::ice_slipperiness * AIR_FRICTION) as f64).abs()
                 < 1.0e-9
         );
     }
@@ -1584,7 +1602,7 @@ mod tests {
         on_stone.base.on_ground = true;
         on_stone.tick(&w, 0.0, 1.0, false, false);
 
-        w.set_block(BlockPos::new(8, 0, 8), Block::Ice);
+        w.set_block(BlockPos::new(8, 0, 8), Block::ice);
         let mut on_ice = Player::spawn(Vec3::new(8.0, 1.0, 8.0));
         on_ice.base.on_ground = true;
         on_ice.tick(&w, 0.0, 1.0, false, false);
@@ -1660,7 +1678,7 @@ mod tests {
         assert_eq!(-FIRE_RESISTANCE, player.fire);
         assert_eq!(MAX_HEALTH, player.health);
 
-        w.set_block(BlockPos::new(8, 1, 8), Block::Fire);
+        w.set_block(BlockPos::new(8, 1, 8), Block::fire);
         player.tick(&w, 0.0, 0.0, false, false);
         assert_eq!(-FIRE_RESISTANCE + 1, player.fire);
         assert_eq!(MAX_HEALTH - BURN_DAMAGE, player.health);
@@ -1683,8 +1701,7 @@ mod tests {
 
         assert!(waders.base.motion.z < swimmer.base.motion.z);
         assert!(
-            (swimmer.base.motion.z * LAVA_DRAG / WATER_DRAG - waders.base.motion.z).abs()
-                < 1.0e-9
+            (swimmer.base.motion.z * LAVA_DRAG / WATER_DRAG - waders.base.motion.z).abs() < 1.0e-9
         );
     }
 
@@ -1787,7 +1804,7 @@ mod tests {
     fn killing_outright_empties_the_health_bar_armour_or_no_armour() {
         let mut player = Player::spawn(Vec3::new(8.0, 20.0, 8.0));
         player.inventory.armor[0] = Some(Stack {
-            id: Id::Item(Item::HelmetDiamond),
+            id: Id::Item(Item::helmet_diamond),
             count: 1,
             meta: 0,
         });
@@ -1809,7 +1826,7 @@ mod tests {
         player.damage_remainder = 17;
         player.base.motion = Vec3::new(0.0, -3.0, 0.0);
         player.inventory.slots[0] = Some(Stack {
-            id: Id::Block(Block::Stone),
+            id: Id::Block(Block::stone),
             count: 1,
             meta: 0,
         });
@@ -1866,10 +1883,10 @@ mod tests {
         let w = world::testing::flat_world(1);
         let mut player = Player::spawn(Vec3::new(0.0, 64.0, 0.0));
         for (slot, id) in [
-            (ArmorSlot::Helmet, Item::HelmetDiamond),
-            (ArmorSlot::Chestplate, Item::ChestplateDiamond),
-            (ArmorSlot::Leggings, Item::LeggingsDiamond),
-            (ArmorSlot::Boots, Item::BootsDiamond),
+            (ArmorSlot::Helmet, Item::helmet_diamond),
+            (ArmorSlot::Chestplate, Item::chestplate_diamond),
+            (ArmorSlot::Leggings, Item::leggings_diamond),
+            (ArmorSlot::Boots, Item::boots_diamond),
         ] {
             *player.inventory.armor_slot(slot) = Some(Stack {
                 id: Id::Item(id),
@@ -1896,7 +1913,7 @@ mod tests {
     fn the_twenty_fifths_armour_rounds_away_carry_into_the_next_hit() {
         let mut player = Player::spawn(Vec3::new(0.0, 64.0, 0.0));
         *player.inventory.armor_slot(ArmorSlot::Chestplate) = Some(Stack {
-            id: Id::Item(Item::ChestplateIron),
+            id: Id::Item(Item::chestplate_iron),
             count: 1,
             meta: 0,
         });
@@ -1930,7 +1947,7 @@ mod tests {
         let mut w = world::testing::flat_world(0);
         w.get_chunk_mut(0, 0)
             .unwrap()
-            .set_block(8, 0, 8, Block::Stone);
+            .set_block(8, 0, 8, Block::stone);
 
         let mut sneaker = Player::spawn(Vec3::new(8.5, 1.0, 8.5));
         sneaker.base.on_ground = true;
@@ -2027,7 +2044,7 @@ mod tests {
         {
             let chunk = w.get_chunk_mut(0, 0).unwrap();
             for y in 0..6 {
-                chunk.set_block(8, y, 5, Block::Stone);
+                chunk.set_block(8, y, 5, Block::stone);
             }
         }
 
@@ -2042,7 +2059,7 @@ mod tests {
     #[test]
     fn a_player_walks_up_a_slab_without_jumping() {
         let mut w = world::testing::flat_world(1);
-        w.set_block(BlockPos::new(10, 1, 8), Block::Slab);
+        w.set_block(BlockPos::new(10, 1, 8), Block::slab);
 
         let mut player = Player::spawn(Vec3::new(8.5, 1.0, 8.5));
         player.base.on_ground = true;
@@ -2060,7 +2077,7 @@ mod tests {
     #[test]
     fn a_player_climbs_a_stairs_tread_and_back_in_two_steps_never_jumping() {
         let mut w = world::testing::flat_world(1);
-        w.set_block_and_metadata_with_notify(BlockPos::new(10, 1, 8), Block::StairsCobblestone, 0);
+        w.set_block_and_metadata_with_notify(BlockPos::new(10, 1, 8), Block::stairs_cobblestone, 0);
 
         let mut player = Player::spawn(Vec3::new(8.5, 1.0, 8.5));
         player.base.on_ground = true;
@@ -2083,7 +2100,7 @@ mod tests {
     #[test]
     fn without_step_height_the_same_slab_stops_the_player_where_they_stand() {
         let mut w = world::testing::flat_world(1);
-        w.set_block(BlockPos::new(10, 1, 8), Block::Slab);
+        w.set_block(BlockPos::new(10, 1, 8), Block::slab);
 
         let mut player = Player::spawn(Vec3::new(8.5, 1.0, 8.5));
         player.base.step_height = 0.0;
@@ -2117,13 +2134,14 @@ mod tests {
     #[test]
     fn a_hit_that_lands_cries_out_and_one_shrugged_off_inside_the_resistance_window_stays_quiet() {
         let mut w = world::testing::flat_world(1);
-        w.sound_sink = Some(SoundSink::default());
+        let log = SoundLog::default();
+        w.sound_sink = Some(log.sink());
 
         let mut player = Player::spawn(Vec3::new(0.0, 64.0, 0.0));
         player.hurt(&w, 4);
 
         {
-            let heard = w.sound_sink.as_ref().unwrap().played.borrow();
+            let heard = log.played.borrow();
             assert_eq!(1, heard.len());
             assert_eq!(assets::sounds::random::HURT.key, heard[0].sound.key);
             assert_eq!(HURT_SOUND_VOLUME, heard[0].volume);
@@ -2131,10 +2149,10 @@ mod tests {
         }
 
         player.hurt(&w, 4);
-        assert_eq!(1, w.sound_sink.as_ref().unwrap().played.borrow().len());
+        assert_eq!(1, log.played.borrow().len());
 
         player.hurt(&w, 6);
-        assert_eq!(1, w.sound_sink.as_ref().unwrap().played.borrow().len());
+        assert_eq!(1, log.played.borrow().len());
     }
 
     #[test]

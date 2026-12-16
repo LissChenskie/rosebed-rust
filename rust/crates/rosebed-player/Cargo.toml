@@ -1,4 +1,4 @@
-﻿[package]
+[package]
 name = "rosebed-player"
 version = "0.1.0"
 edition = "2024"
@@ -6,4 +6,11 @@ license = "GPL-3.0-only"
 
 [dependencies]
 rosebed-core = { path = "../rosebed-core" }
-
+rosebed-achievements = { path = "../rosebed-achievements" }
+rosebed-block = { path = "../rosebed-block" }
+rosebed-chunk = { path = "../rosebed-chunk" }
+rosebed-entity = { path = "../rosebed-entity" }
+rosebed-fluid = { path = "../rosebed-fluid" }
+rosebed-inventory = { path = "../rosebed-inventory" }
+rosebed-item = { path = "../rosebed-item" }
+rosebed-world = { path = "../rosebed-world" }

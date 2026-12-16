@@ -1,30 +1,10 @@
-// PORT-STUB: minimal stand-in for `src/game/achievements.zig`.
-//!
-//! Player.zig only stores an `std.EnumSet(achievements.Id)` and moves it in
-//! and out, so the id list and a small fixed bit set are all that is kept.
+// The achievement ids are the real `rosebed-achievements` port.
+pub use rosebed_achievements::achievements::Id;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
-pub enum Id {
-    OpenInventory,
-    MineWood,
-    BuildWorkBench,
-    BuildPickaxe,
-    BuildFurnace,
-    AcquireIron,
-    BuildHoe,
-    MakeBread,
-    BakeCake,
-    BuildBetterPickaxe,
-    CookFish,
-    OnARail,
-    BuildSword,
-    KillEnemy,
-    KillCow,
-    FlyPig,
-}
-
-/// Rust stand-in for `std.EnumSet(achievements.Id)`.
+// PORT-STUB: `std.EnumSet(achievements.Id)` has no equivalent in the
+// `rosebed-achievements` port (it only exports `Id` and its tree data), so the
+// player keeps this fixed bit-set adapter for the earned set it moves in and
+// out. It carries no achievement data of its own.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AchievementSet(u16);
 

@@ -624,6 +624,7 @@ dependencies = [
  "rosebed-chunk",
  "rosebed-core",
  "rosebed-entity",
+ "rosebed-fluid",
  "rosebed-inventory",
  "rosebed-item",
  "rosebed-world",

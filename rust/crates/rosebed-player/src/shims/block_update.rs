@@ -1,11 +1,14 @@
 // PORT-STUB: minimal stand-in for `src/world/block_update.zig`.
 //!
-//! Only the two bed helpers Player.zig calls are extracted.
+//! `rosebed-block-update` is the real port, but its `set_bed_occupied` and
+//! `bed_respawn_spot` take its own `shims::world::World` (a separate world
+//! implementation with its own block/chunk shims), not `rosebed-world`'s
+//! `World`. Only the two bed helpers Player.zig calls are extracted here.
 
 use rosebed_core::world::block_pos::BlockPos;
 
-use super::block::{self, Block};
 use super::world::World;
+use rosebed_block::block::{self, Block};
 
 pub fn set_bed_occupied(world_map: &mut World, pos: BlockPos, occupied: bool) -> Result<(), ()> {
     let metadata = world_map.get_block_metadata(pos);
@@ -14,7 +17,7 @@ pub fn set_bed_occupied(world_map: &mut World, pos: BlockPos, occupied: bool) ->
 }
 
 pub fn bed_respawn_spot(world_map: &World, pos: BlockPos, skip: i32) -> Option<[i32; 3]> {
-    if world_map.get_block(pos) != Block::Bed {
+    if world_map.get_block(pos) != Block::bed {
         return None;
     }
 
@@ -33,8 +36,8 @@ pub fn bed_respawn_spot(world_map: &World, pos: BlockPos, skip: i32) -> Option<[
                 if world_map
                     .get_block(BlockPos::new(sx, pos.y - 1, sz))
                     .is_opaque_cube()
-                    && world_map.get_block(BlockPos::new(sx, pos.y, sz)) == Block::Air
-                    && world_map.get_block(BlockPos::new(sx, pos.y + 1, sz)) == Block::Air
+                    && world_map.get_block(BlockPos::new(sx, pos.y, sz)) == Block::air
+                    && world_map.get_block(BlockPos::new(sx, pos.y + 1, sz)) == Block::air
                 {
                     if remaining <= 0 {
                         return Some([sx, pos.y, sz]);

@@ -1,15 +1,18 @@
 // PORT-STUB: minimal stand-in for `src/game/raycast.zig`.
 //!
-//! Player.zig only calls `raycast.cast` (from `thirdPersonDistance`), so only
-//! the targeting ray with `hit_liquids = false` is extracted, with the
-//! original voxel traversal and bounds intersection.
+//! `rosebed-game-physics::raycast` is the real port, but `cast` takes that
+//! crate's concrete `shim::world::World`/`shim::block::Block`, not
+//! `rosebed-world`'s `World` or `rosebed-block`'s `Block`. Player.zig only
+//! calls `raycast.cast` (from `thirdPersonDistance`), so only the targeting
+//! ray with `hit_liquids = false` is extracted, with the original voxel
+//! traversal and bounds intersection.
 
-use rosebed_core::math::util;
 use rosebed_core::math::Vec3;
+use rosebed_core::math::util;
 use rosebed_core::world::block_pos::BlockPos;
 
-use super::block::{Block, Bounds, Metadata, Side};
 use super::world::World;
+use rosebed_block::block::{Block, Bounds, Side};
 
 pub struct Hit {
     pub pos: BlockPos,
@@ -85,8 +88,8 @@ fn bounds_hit(
     })
 }
 
-fn stops_ray(id: Block, metadata: Metadata, hit_liquids: bool) -> bool {
-    if id == Block::Air || id == Block::Fire {
+fn stops_ray(id: Block, metadata: u8, hit_liquids: bool) -> bool {
+    if id == Block::air || id == Block::fire {
         return false;
     }
     if id.is_liquid() {
@@ -95,9 +98,18 @@ fn stops_ray(id: Block, metadata: Metadata, hit_liquids: bool) -> bool {
     true
 }
 
-pub fn cast(world_map: &World, origin: Vec3, direction: [f32; 3], max_distance: f64) -> Option<Hit> {
+pub fn cast(
+    world_map: &World,
+    origin: Vec3,
+    direction: [f32; 3],
+    max_distance: f64,
+) -> Option<Hit> {
     let start = [origin.x, origin.y, origin.z];
-    let along = [direction[0] as f64, direction[1] as f64, direction[2] as f64];
+    let along = [
+        direction[0] as f64,
+        direction[1] as f64,
+        direction[2] as f64,
+    ];
 
     let mut cell = [
         util::floor_double(start[0]),

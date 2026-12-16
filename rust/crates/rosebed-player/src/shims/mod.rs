@@ -1,21 +1,18 @@
-// PORT-STUB: local stand-ins for the modules `src/game/Player.zig` imports
-// that are not ported into this crate.
+//! Local adapters for the parts of `src/game/Player.zig`'s import graph that
+//! cannot be served directly by the ported crates yet.
 //!
-//! `math`, `BlockPos` and `JavaRandom` come from the already-ported
-//! `rosebed-core`. Everything else Player.zig reaches (`world`, `block`,
-//! `block_update`, `Chunk`, `Entity`, `physics`, `raycast`, `Inventory`,
-//! `achievements`, `assets`) is extracted here from the corresponding Zig
-//! source, keeping the original behavior for exactly the touched pieces.
-//! Each module is marked `// PORT-STUB:`.
+//! Consolidated onto real crates and no longer here: `block`
+//! (`rosebed-block`), `item`/`inventory` (`rosebed-item`/`rosebed-inventory`),
+//! the `entity` data model and helpers (`rosebed-entity`), `world`
+//! (`rosebed-world`), `fluid` (`rosebed-fluid`) and the `achievements` ids
+//! (`rosebed-achievements`).
+//!
+//! Each module kept below starts with a `PORT-STUB:` note naming the real
+//! crate and the exact reason it cannot be dropped yet.
 
 pub mod achievements;
 pub mod assets;
-pub mod block;
 pub mod block_update;
-pub mod entity;
-pub mod fluid;
-pub mod inventory;
-pub mod item;
 pub mod physics;
 pub mod raycast;
 pub mod world;

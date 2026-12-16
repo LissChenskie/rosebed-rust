@@ -1,22 +1,44 @@
 // PORT-STUB: minimal stand-in for `src/game/physics.zig`.
 //!
-//! Only the functions `Player.zig` calls directly (friction, acceleration,
-//! liquid/material probes, burning, cactus contact) plus the movement helpers
-//! its embedded `Entity` needs are extracted, preserving the original
-//! movement order (y, then x, then z; step retry after a plain move).
+//! `rosebed-game-physics` is the real port, but every function here takes its
+//! own `shim::world::World` and `shim::block::Block` (concrete types, no block
+//! access trait), which are not `rosebed-world`'s `World` or `rosebed-block`'s
+//! `Block`. Re-binding it would mean copying the player's world into that shim
+//! on every call, so the player keeps the functions `Player.zig` calls
+//! directly (friction, acceleration, liquid/material probes, burning, cactus
+//! contact) plus the movement helpers its embedded `Entity` needs, preserving
+//! the original movement order (y, then x, then z; step retry after a plain
+//! move).
 
 use rosebed_core::math::util;
 use rosebed_core::math::{Aabb, Vec3};
 use rosebed_core::world::block_pos::BlockPos;
 
-use super::block::{self, Block, Bounds, Material, Shape};
-use super::fluid;
-use super::world::{Chunk, World};
+use super::world::World;
+use rosebed_block::block::{self, Block, Bounds, Material, Shape};
+use rosebed_chunk::chunk::HEIGHT;
+use rosebed_fluid::fluid;
 
 const MAX_COLLIDING_BOXES: usize = 64;
 
 /// Stand-in for Zig's `undefined` array slots of `math.Aabb`.
 const EMPTY_AABB: Aabb = Aabb::new(0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+
+const FULL_BOUNDS: Bounds = Bounds::new([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]);
+/// Thin adapter so the real `rosebed-fluid` code can read this crate's world:
+/// `rosebed-fluid` implements its `BlockView` trait for its own world wrapper
+/// and for `rosebed_chunk::Chunk`, not for `rosebed_world::World` directly.
+struct FluidView<'a>(&'a World);
+
+impl fluid::BlockView for FluidView<'_> {
+    fn get_block(&self, pos: BlockPos) -> Block {
+        self.0.get_block(pos)
+    }
+
+    fn get_block_metadata(&self, pos: BlockPos) -> u8 {
+        self.0.get_block_metadata(pos)
+    }
+}
 
 fn offset_box(bounds: Bounds, pos: BlockPos) -> Aabb {
     let fx: f64 = pos.x as f64;
@@ -33,23 +55,23 @@ fn offset_box(bounds: Bounds, pos: BlockPos) -> Aabb {
 }
 
 fn block_boxes(world_map: &World, id: Block, pos: BlockPos, out: &mut [Aabb; 2]) -> usize {
-    if id == Block::Cactus {
-        out[0] = offset_box(block::CACTUS_COLLISION_BOUNDS, pos);
+    if id == Block::cactus {
+        out[0] = offset_box(block::cactus_collision_bounds, pos);
         return 1;
     }
 
-    if id == Block::SoulSand {
-        out[0] = offset_box(block::SOUL_SAND_COLLISION_BOUNDS, pos);
+    if id == Block::soul_sand {
+        out[0] = offset_box(block::soul_sand_collision_bounds, pos);
         return 1;
     }
 
-    if id == Block::Fence {
-        out[0] = offset_box(block::FENCE_COLLISION_BOUNDS, pos);
+    if id == Block::fence {
+        out[0] = offset_box(block::fence_collision_bounds, pos);
         return 1;
     }
 
-    if id == Block::Farmland {
-        out[0] = offset_box(Bounds::FULL, pos);
+    if id == Block::farmland {
+        out[0] = offset_box(FULL_BOUNDS, pos);
         return 1;
     }
 
@@ -60,7 +82,7 @@ fn block_boxes(world_map: &World, id: Block, pos: BlockPos, out: &mut [Aabb; 2])
         Shape::Ladder => block::ladder_bounds(world_map.get_block_metadata(pos)),
         Shape::Bed => Bounds {
             min: [0.0, 0.0, 0.0],
-            max: [1.0, block::BED_HEIGHT, 1.0],
+            max: [1.0, block::bed_height, 1.0],
         },
         Shape::Stairs => {
             let boxes = block::stairs_boxes(world_map.get_block_metadata(pos));
@@ -81,7 +103,7 @@ fn block_boxes(world_map: &World, id: Block, pos: BlockPos, out: &mut [Aabb; 2])
             min: [0.0, 0.0, 0.0],
             max: [1.0, height, 1.0],
         },
-        _ => Bounds::FULL,
+        _ => FULL_BOUNDS,
     };
     out[0] = offset_box(bounds, pos);
     1
@@ -90,8 +112,8 @@ fn block_boxes(world_map: &World, id: Block, pos: BlockPos, out: &mut [Aabb; 2])
 fn colliding_boxes(world_map: &World, query: Aabb, out: &mut [Aabb; MAX_COLLIDING_BOXES]) -> usize {
     let min_x = util::floor_double(query.min_x);
     let max_x = util::floor_double(query.max_x);
-    let min_y = (util::floor_double(query.min_y) - 1).clamp(0, Chunk::HEIGHT as i32 - 1);
-    let max_y = util::floor_double(query.max_y).clamp(0, Chunk::HEIGHT as i32 - 1);
+    let min_y = (util::floor_double(query.min_y) - 1).clamp(0, HEIGHT as i32 - 1);
+    let max_y = util::floor_double(query.max_y).clamp(0, HEIGHT as i32 - 1);
     let min_z = util::floor_double(query.min_z);
     let max_z = util::floor_double(query.max_z);
 
@@ -289,8 +311,8 @@ pub fn ground_friction(world_map: &World, bx: Aabb, x: f64, z: f64, air_friction
         util::floor_double(bx.min_y) - 1,
         util::floor_double(z),
     ));
-    let slipperiness = if below == Block::Air {
-        block::DEFAULT_SLIPPERINESS
+    let slipperiness = if below == Block::air {
+        block::default_slipperiness
     } else {
         below.slipperiness()
     };
@@ -337,7 +359,10 @@ pub fn handle_water_movement(world_map: &World, bx: Aabb) -> Option<Vec3> {
                     continue;
                 }
                 touching = true;
-                flow = flow.add(fluid::flow_vector(world_map, BlockPos::new(x, y, z)));
+                flow = flow.add(fluid::flow_vector(
+                    &FluidView(world_map),
+                    BlockPos::new(x, y, z),
+                ));
                 z += 1;
             }
             y += 1;
@@ -445,7 +470,7 @@ pub fn is_bounding_box_burning(world_map: &World, bx: Aabb) -> bool {
 
     while let Some(cell) = cells.next() {
         match world_map.get_block(BlockPos::new(cell[0], cell[1], cell[2])) {
-            Block::Fire | Block::FlowingLava | Block::StationaryLava => return true,
+            Block::fire | Block::flowing_lava | Block::stationary_lava => return true,
             _ => {}
         }
     }
