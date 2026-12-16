@@ -74,7 +74,12 @@ jobs:
       - name: setup rust
         uses: dtolnay/rust-toolchain@stable
       - name: test
-        run: cargo test --all-targets
+        # rosebed-client-app enables the SDL3 `runtime` feature, which cargo
+        # unifies across the workspace build. The sdl3 and chunk-renderer test
+        # binaries then reference SDL3 symbols and cannot link without a native
+        # SDL3 library; test them separately (cargo test -p ...) or once SDL3
+        # is available on the runner.
+        run: cargo test --all-targets --workspace --exclude rosebed-sdl3 --exclude rosebed-chunk-renderer
   web:
     name: build (ubuntu-latest, wasm32-emscripten)
     runs-on: ubuntu-latest
