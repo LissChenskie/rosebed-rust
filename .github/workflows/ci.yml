@@ -62,6 +62,19 @@ jobs:
         with:
           name: rosebed-${{ matrix.name }}
           path: dist/*
+  rust:
+    name: test (rust)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - name: checkout
+        uses: actions/checkout@v7
+      - name: setup rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: test
+        run: cargo test --all-targets
   web:
     name: build (ubuntu-latest, wasm32-emscripten)
     runs-on: ubuntu-latest

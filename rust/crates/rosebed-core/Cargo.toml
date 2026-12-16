@@ -1,0 +1,9 @@
+[package]
+name = "rosebed-core"
+description = "Rust port of rosebed's platform-independent core (math, JavaRandom, world-gen noise)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
