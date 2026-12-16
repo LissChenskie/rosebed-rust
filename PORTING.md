@@ -161,9 +161,9 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/world/block_update.zig` | 48,6 | not started |
 | `src/world/BlockPos.zig` | 0,9 | done |
 | `src/world/chest.zig` | 2,6 | not started |
-| `src/world/Chunk.zig` | 2,6 | not started |
-| `src/world/chunk_nbt.zig` | 13 | not started |
-| `src/world/chunk_payload.zig` | 12,3 | not started |
+| `src/world/Chunk.zig` | 2,6 | done |
+| `src/world/chunk_nbt.zig` | 13 | done |
+| `src/world/chunk_payload.zig` | 12,3 | done |
 | `src/world/ChunkView.zig` | 6,1 | not started |
 | `src/world/deflate.zig` | 2,1 | done |
 | `src/world/dispenser.zig` | 4,9 | not started |
@@ -194,7 +194,7 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/world/map.zig` | 16,7 | not started |
 | `src/world/mob_spawner.zig` | 5 | not started |
 | `src/world/nbt.zig` | 8,9 | done |
-| `src/world/NibbleArray.zig` | 0,7 | not started |
+| `src/world/NibbleArray.zig` | 0,7 | done |
 | `src/world/note.zig` | 6,5 | not started |
 | `src/world/pathfinder.zig` | 17 | not started |
 | `src/world/piston.zig` | 24,9 | not started |
