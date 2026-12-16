@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/rosebed-core", "crates/rosebed-render-core"]
+members = ["crates/rosebed-core", "crates/rosebed-render-core", "crates/rosebed-runtime"]
 
 [workspace.package]
 version = "0.1.0"

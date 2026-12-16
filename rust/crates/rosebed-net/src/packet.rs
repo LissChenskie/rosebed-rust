@@ -2034,3 +2034,782 @@ pub fn decode(bytes: &[u8], from_client: bool) -> ReadResult<Packet> {
     let mut reader = Reader::new(bytes);
     read(&mut reader, from_client)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Golden {
+        hex: &'static str,
+        packet: Packet,
+    }
+
+    fn metadata(entries: Vec<MetadataEntry>) -> Metadata {
+        Metadata { entries }
+    }
+
+    fn entry(key: u8, value: MetadataValue) -> MetadataEntry {
+        MetadataEntry { key, value }
+    }
+
+    fn from_hex(hex: &str) -> Vec<u8> {
+        let bytes = hex.as_bytes();
+        assert_eq!(bytes.len() % 2, 0, "odd hex length");
+        (0..bytes.len() / 2)
+            .map(|index| {
+                let pair = std::str::from_utf8(&bytes[index * 2..][..2]).unwrap();
+                u8::from_str_radix(pair, 16).unwrap()
+            })
+            .collect()
+    }
+
+    fn golden() -> Vec<Golden> {
+        vec![
+            Golden { hex: "00", packet: Packet::KeepAlive },
+            Golden {
+                hex: "010000000e0005004e006f0074006300681122334455667788ff",
+                packet: Packet::Login {
+                    protocol_version: 14,
+                    username: "Notch".to_string(),
+                    map_seed: 0x1122334455667788,
+                    dimension: -1,
+                },
+            },
+            Golden {
+                hex: "0200060050006c0061007900650072",
+                packet: Packet::Handshake { username: "Player".to_string() },
+            },
+            Golden {
+                hex: "03000d00680065006c006c006f002000e900200077006f0072006c0064",
+                packet: Packet::Chat { message: "hello é world".to_string() },
+            },
+            Golden {
+                hex: "040000011f71fb04cb",
+                packet: Packet::UpdateTime { time: 1234567890123 },
+            },
+            Golden {
+                hex: "06fffffff0000000400000012c",
+                packet: Packet::SpawnPosition { x: -16, y: 64, z: 300 },
+            },
+            Golden { hex: "080011", packet: Packet::UpdateHealth { health: 17 } },
+            Golden { hex: "09ff", packet: Packet::Respawn { dimension: -1 } },
+            Golden { hex: "0a01", packet: Packet::Flying { on_ground: true } },
+            Golden {
+                hex: "0b3ff8000000000000405067ae147ae1484050000000000000c02080000000000000",
+                packet: Packet::PlayerPosition {
+                    x: 1.5,
+                    y: 65.62,
+                    stance: 64.0,
+                    z: -8.25,
+                    on_ground: false,
+                },
+            },
+            Golden {
+                hex: "0c41480000c205000001",
+                packet: Packet::PlayerLook { yaw: 12.5, pitch: -33.25, on_ground: true },
+            },
+            Golden {
+                hex: "0d3ff8000000000000405067ae147ae1484050000000000000c02080000000000041480000c205000001",
+                packet: Packet::PlayerLookMove {
+                    x: 1.5,
+                    y: 65.62,
+                    stance: 64.0,
+                    z: -8.25,
+                    yaw: 12.5,
+                    pitch: -33.25,
+                    on_ground: true,
+                },
+            },
+            Golden {
+                hex: "0e02ffffffe2c80000002f04",
+                packet: Packet::BlockDig {
+                    status: Dig::FINISHED,
+                    x: -30,
+                    y: 200,
+                    z: 47,
+                    face: 4,
+                },
+            },
+            Golden {
+                hex: "0ffffffffbfa0000000903ffff",
+                packet: Packet::Place { x: -5, y: 250, z: 9, face: 3, held: None },
+            },
+            Golden {
+                hex: "0ffffffffbfa0000000903002311000b",
+                packet: Packet::Place {
+                    x: -5,
+                    y: 250,
+                    z: 9,
+                    face: 3,
+                    held: Some(Stack { id: 35, count: 17, damage: 11 }),
+                },
+            },
+            Golden {
+                hex: "100007",
+                packet: Packet::BlockItemSwitch { slot: 7 },
+            },
+            Golden {
+                hex: "120000232901",
+                packet: Packet::Animation { entity_id: 9001, animate: Animation::SWING },
+            },
+            Golden {
+                hex: "1400001092000500530074006500760065ffffff9c000008000000004d88280116",
+                packet: Packet::NamedEntitySpawn {
+                    entity_id: 4242,
+                    name: "Steve".to_string(),
+                    x: -100,
+                    y: 2048,
+                    z: 77,
+                    rotation: -120,
+                    pitch: 40,
+                    current_item: 278,
+                },
+            },
+            Golden {
+                hex: "18000010925a000003e800000800fffffeb340f0000010017f",
+                packet: Packet::MobSpawn {
+                    entity_id: 4242,
+                    kind: 90,
+                    x: 1000,
+                    y: 2048,
+                    z: -333,
+                    yaw: 64,
+                    pitch: -16,
+                    metadata: metadata(vec![
+                        entry(0, MetadataValue::Byte(0)),
+                        entry(16, MetadataValue::Byte(1)),
+                    ]),
+                },
+            },
+            Golden {
+                hex: "18000000075fffffffff0000000000000020000000011003910005004e006f00740063006852000000147f",
+                packet: Packet::MobSpawn {
+                    entity_id: 7,
+                    kind: 95,
+                    x: -1,
+                    y: 0,
+                    z: 32,
+                    yaw: 0,
+                    pitch: 0,
+                    metadata: metadata(vec![
+                        entry(0, MetadataValue::Byte(1)),
+                        entry(16, MetadataValue::Byte(3)),
+                        entry(17, MetadataValue::Text("Notch".to_string())),
+                        entry(18, MetadataValue::Int(20)),
+                    ]),
+                },
+            },
+            Golden {
+                hex: "1d00000037",
+                packet: Packet::DestroyEntity { entity_id: 55 },
+            },
+            Golden { hex: "1e00000038", packet: Packet::Entity { entity_id: 56 } },
+            Golden {
+                hex: "1f00000039fd0480",
+                packet: Packet::RelEntityMove { entity_id: 57, dx: -3, dy: 4, dz: -128 },
+            },
+            Golden {
+                hex: "200000003a7fc0",
+                packet: Packet::EntityLook { entity_id: 58, yaw: 127, pitch: -64 },
+            },
+            Golden {
+                hex: "210000003b01fe03fc05",
+                packet: Packet::RelEntityMoveLook {
+                    entity_id: 59,
+                    dx: 1,
+                    dy: -2,
+                    dz: 3,
+                    yaw: -4,
+                    pitch: 5,
+                },
+            },
+            Golden {
+                hex: "220000003cffffffff00000002fffffffda60c",
+                packet: Packet::EntityTeleport {
+                    entity_id: 60,
+                    x: -1,
+                    y: 2,
+                    z: -3,
+                    yaw: -90,
+                    pitch: 12,
+                },
+            },
+            Golden {
+                hex: "280000006300fe21012c42fffeee90633f00000084000200680069c600000001fffffffe000000037f",
+                packet: Packet::EntityMetadata {
+                    entity_id: 99,
+                    metadata: metadata(vec![
+                        entry(0, MetadataValue::Byte(-2)),
+                        entry(1, MetadataValue::Short(300)),
+                        entry(2, MetadataValue::Int(-70000)),
+                        entry(3, MetadataValue::Float(0.5)),
+                        entry(4, MetadataValue::Text("hi".to_string())),
+                        entry(6, MetadataValue::Coords([1, -2, 3])),
+                    ]),
+                },
+            },
+            Golden {
+                hex: "28000000057f",
+                packet: Packet::EntityMetadata { entity_id: 5, metadata: Metadata::default() },
+            },
+            Golden {
+                hex: "2800000007100452000000087f",
+                packet: Packet::EntityMetadata {
+                    entity_id: 7,
+                    metadata: metadata(vec![
+                        entry(16, MetadataValue::Byte(4)),
+                        entry(18, MetadataValue::Int(8)),
+                    ]),
+                },
+            },
+            Golden {
+                hex: "32fffffffc0000000901",
+                packet: Packet::PreChunk { x: -4, z: 9, load: true },
+            },
+            Golden {
+                hex: "33ffffffe00000000000300f7f0f000000050102030405",
+                packet: Packet::MapChunk {
+                    x: -32,
+                    y: 0,
+                    z: 48,
+                    size_x: 16,
+                    size_y: 128,
+                    size_z: 16,
+                    compressed: vec![1, 2, 3, 4, 5],
+                },
+            },
+            Golden {
+                hex: "3400000002fffffffd00030102f0f00004010203040506",
+                packet: Packet::MultiBlockChange {
+                    chunk_x: 2,
+                    chunk_z: -3,
+                    coordinates: vec![0x0102, -3856, 4],
+                    types: vec![1, 2, 3],
+                    metadata: vec![4, 5, 6],
+                },
+            },
+            Golden {
+                hex: "35fffffff9780000000d3809",
+                packet: Packet::BlockChange { x: -7, y: 120, z: 13, block: 56, metadata: 9 },
+            },
+            Golden {
+                hex: "0500001092000101160007",
+                packet: Packet::PlayerInventory {
+                    entity_id: 4242,
+                    slot: 1,
+                    item_id: 278,
+                    damage: 7,
+                },
+            },
+            Golden {
+                hex: "0700000009fffffffd01",
+                packet: Packet::UseEntity { player_id: 9, target_id: -3, action: Use::ATTACK },
+            },
+            Golden {
+                hex: "110000000c00ffffffd8460000012c",
+                packet: Packet::Sleep { entity_id: 12, state: 0, x: -40, y: 70, z: 300 },
+            },
+            Golden {
+                hex: "130000005802",
+                packet: Packet::EntityAction {
+                    entity_id: 88,
+                    state: EntityAction::STOP_SNEAKING,
+                },
+            },
+            Golden {
+                hex: "150000004d01080c000300000400000008c0fffffe000aec1e",
+                packet: Packet::PickupSpawn {
+                    entity_id: 77,
+                    item_id: 264,
+                    count: 12,
+                    damage: 3,
+                    x: 1024,
+                    y: 2240,
+                    z: -512,
+                    rotation: 10,
+                    pitch: -20,
+                    roll: 30,
+                },
+            },
+            Golden {
+                hex: "160000000500000006",
+                packet: Packet::Collect { collected_id: 5, collector_id: 6 },
+            },
+            Golden {
+                hex: "170000001f0a00000064000000c80000012c00000000",
+                packet: Packet::vehicle_spawn(31, Vehicle::MINECART, 100, 200, 300),
+            },
+            Golden {
+                hex: "170000001f3c00000064000000c80000012c0000000903e8f8300bb8",
+                packet: Packet::VehicleSpawn {
+                    entity_id: 31,
+                    kind: Vehicle::ARROW,
+                    x: 100,
+                    y: 200,
+                    z: 300,
+                    thrower_id: 9,
+                    speed_x: 1000,
+                    speed_y: -2000,
+                    speed_z: 3000,
+                },
+            },
+            Golden {
+                hex: "19000000290005004b00650062006100620000000300000041fffffff700000002",
+                packet: Packet::EntityPainting {
+                    entity_id: 41,
+                    title: "Kebab".to_string(),
+                    x: 3,
+                    y: 65,
+                    z: -9,
+                    direction: 2,
+                },
+            },
+            Golden {
+                hex: "1b3fc00000c0100000407000003f0000000100",
+                packet: Packet::StanceUpdate {
+                    stride: 1.5,
+                    yaw: -2.25,
+                    pitch: 3.75,
+                    lift: 0.5,
+                    on_ground: true,
+                    sneaking: false,
+                },
+            },
+            Golden {
+                hex: "1c0000000f0320f9c00020",
+                packet: Packet::EntityVelocity {
+                    entity_id: 15,
+                    motion_x: 800,
+                    motion_y: -1600,
+                    motion_z: 32,
+                },
+            },
+            Golden {
+                hex: "260000001502",
+                packet: Packet::EntityStatus { entity_id: 21, status: EntityStatus::HURT },
+            },
+            Golden {
+                hex: "2700000003ffffffff",
+                packet: Packet::AttachEntity { entity_id: 3, vehicle_id: -1 },
+            },
+            Golden {
+                hex: "36000000080040fffffff8010c",
+                packet: Packet::PlayNoteBlock {
+                    x: 8,
+                    y: 64,
+                    z: -8,
+                    instrument: 1,
+                    pitch: 12,
+                },
+            },
+            Golden {
+                hex: "3c40250000000000004050400000000000c00a000000000000408000000000000101fe03",
+                packet: Packet::Explosion {
+                    x: 10.5,
+                    y: 65.0,
+                    z: -3.25,
+                    radius: 4.0,
+                    broken: vec![[1, -2, 3]],
+                },
+            },
+            Golden {
+                hex: "3d000000050000004201fffffff900000009",
+                packet: Packet::DoorChange { effect: 5, x: 66, y: 1, z: -7, data: 9 },
+            },
+            Golden { hex: "4602", packet: Packet::Bed { state: BedState::RAIN_STOPS } },
+            Golden {
+                hex: "47000000630100000140000008c0fffffd80",
+                packet: Packet::Weather {
+                    entity_id: 99,
+                    kind: WeatherKind::LIGHTNING,
+                    x: 320,
+                    y: 2240,
+                    z: -640,
+                },
+            },
+            Golden {
+                hex: "640300000543686573741b",
+                packet: Packet::OpenWindow {
+                    window_id: 3,
+                    kind: Window::CHEST,
+                    title: "Chest".to_string(),
+                    slots: 27,
+                },
+            },
+            Golden { hex: "6503", packet: Packet::CloseWindow { window_id: 3 } },
+            Golden {
+                hex: "6603001101002a010118050000",
+                packet: Packet::WindowClick {
+                    window_id: 3,
+                    slot: 17,
+                    right_click: 1,
+                    action: 42,
+                    shift: true,
+                    held: Some(Stack { id: 280, count: 5, damage: 0 }),
+                },
+            },
+            Golden {
+                hex: "6600fc1900000100ffff",
+                packet: Packet::WindowClick {
+                    window_id: 0,
+                    slot: -999,
+                    right_click: 0,
+                    action: 1,
+                    shift: false,
+                    held: None,
+                },
+            },
+            Golden {
+                hex: "67ff00090001400000",
+                packet: Packet::SetSlot {
+                    window_id: -1,
+                    slot: 9,
+                    stack: Some(Stack { id: 1, count: 64, damage: 0 }),
+                },
+            },
+            Golden {
+                hex: "680000030003020001ffff0165010000",
+                packet: Packet::WindowItems {
+                    window_id: 0,
+                    stacks: vec![
+                        Some(Stack { id: 3, count: 2, damage: 1 }),
+                        None,
+                        Some(Stack { id: 357, count: 1, damage: 0 }),
+                    ],
+                },
+            },
+            Golden {
+                hex: "690400020096",
+                packet: Packet::UpdateProgressbar { window_id: 4, bar: 2, value: 150 },
+            },
+            Golden {
+                hex: "6a03004d01",
+                packet: Packet::Transaction { window_id: 3, action: 77, accepted: true },
+            },
+            Golden {
+                hex: "82fffffffc0046000000100003006f006e0065000000050074006800720065006500040066006f00750072",
+                packet: Packet::UpdateSign {
+                    x: -4,
+                    y: 70,
+                    z: 16,
+                    lines: [
+                        "one".to_string(),
+                        String::new(),
+                        "three".to_string(),
+                        "four".to_string(),
+                    ],
+                },
+            },
+            Golden {
+                hex: "830166000104000102ff",
+                packet: Packet::MapData { kind: 358, map_id: 1, data: vec![0, 1, 2, 0xff] },
+            },
+            Golden {
+                hex: "c8000003e805",
+                packet: Packet::Statistic { stat_id: 1000, amount: 5 },
+            },
+            Golden {
+                hex: "ff0010004f007500740064006100740065006400200063006c00690065006e00740021",
+                packet: Packet::KickDisconnect { reason: "Outdated client!".to_string() },
+            },
+        ]
+    }
+
+    #[test]
+    fn every_packet_encodes_to_the_bytes_vanilla_writes_for_it() {
+        for entry in golden() {
+            let expected = from_hex(entry.hex);
+            let encoded = encode_alloc(&entry.packet).unwrap();
+            assert_eq!(
+                expected,
+                encoded,
+                "mismatch encoding {:?}",
+                entry.packet.id()
+            );
+        }
+    }
+
+    #[test]
+    fn every_packet_decodes_back_out_of_the_bytes_vanilla_wrote() {
+        for entry in golden() {
+            let bytes = from_hex(entry.hex);
+
+            let from_client = direction(entry.packet.id()).to_server;
+            let decoded = decode(&bytes, from_client).unwrap();
+
+            let round_tripped = encode_alloc(&decoded).unwrap();
+
+            assert_eq!(entry.packet.id(), decoded.id());
+            assert_eq!(
+                bytes,
+                round_tripped,
+                "mismatch round tripping {:?}",
+                entry.packet.id()
+            );
+        }
+    }
+
+    #[test]
+    fn every_packet_the_protocol_defines_has_a_byte_vector_taken_from_vanilla() {
+        let mut seen = [false; 256];
+
+        for entry in golden() {
+            seen[entry.packet.id().as_u8() as usize] = true;
+        }
+
+        for id in Id::ALL {
+            assert!(seen[*id as u8 as usize], "no golden vector for {id:?}");
+        }
+    }
+
+    #[test]
+    fn each_packet_is_allowed_in_exactly_the_directions_vanilla_registers_it_for() {
+        let registered: &[(Id, bool, bool)] = &[
+            (Id::KeepAlive, true, true),
+            (Id::Login, true, true),
+            (Id::Handshake, true, true),
+            (Id::Chat, true, true),
+            (Id::UpdateTime, true, false),
+            (Id::PlayerInventory, true, false),
+            (Id::SpawnPosition, true, false),
+            (Id::UseEntity, false, true),
+            (Id::UpdateHealth, true, false),
+            (Id::Respawn, true, true),
+            (Id::Flying, true, true),
+            (Id::PlayerPosition, true, true),
+            (Id::PlayerLook, true, true),
+            (Id::PlayerLookMove, true, true),
+            (Id::BlockDig, false, true),
+            (Id::Place, false, true),
+            (Id::BlockItemSwitch, false, true),
+            (Id::Sleep, true, false),
+            (Id::Animation, true, true),
+            (Id::EntityAction, false, true),
+            (Id::NamedEntitySpawn, true, false),
+            (Id::PickupSpawn, true, false),
+            (Id::Collect, true, false),
+            (Id::VehicleSpawn, true, false),
+            (Id::MobSpawn, true, false),
+            (Id::EntityPainting, true, false),
+            (Id::StanceUpdate, false, true),
+            (Id::EntityVelocity, true, false),
+            (Id::DestroyEntity, true, false),
+            (Id::Entity, true, false),
+            (Id::RelEntityMove, true, false),
+            (Id::EntityLook, true, false),
+            (Id::RelEntityMoveLook, true, false),
+            (Id::EntityTeleport, true, false),
+            (Id::EntityStatus, true, false),
+            (Id::AttachEntity, true, false),
+            (Id::EntityMetadata, true, false),
+            (Id::PreChunk, true, false),
+            (Id::MapChunk, true, false),
+            (Id::MultiBlockChange, true, false),
+            (Id::BlockChange, true, false),
+            (Id::PlayNoteBlock, true, false),
+            (Id::Explosion, true, false),
+            (Id::DoorChange, true, false),
+            (Id::Bed, true, false),
+            (Id::Weather, true, false),
+            (Id::OpenWindow, true, false),
+            (Id::CloseWindow, true, true),
+            (Id::WindowClick, false, true),
+            (Id::SetSlot, true, false),
+            (Id::WindowItems, true, false),
+            (Id::UpdateProgressbar, true, false),
+            (Id::Transaction, true, true),
+            (Id::UpdateSign, true, true),
+            (Id::MapData, true, false),
+            (Id::Statistic, true, false),
+            (Id::KickDisconnect, true, true),
+        ];
+
+        assert_eq!(Id::ALL.len(), registered.len());
+        for (id, to_client, to_server) in registered {
+            let allowed = direction(*id);
+            assert_eq!(*to_client, allowed.to_client);
+            assert_eq!(*to_server, allowed.to_server);
+        }
+    }
+
+    #[test]
+    fn an_id_the_protocol_does_not_define_is_refused_rather_than_guessed_at() {
+        assert_eq!(
+            decode(&[0x77, 0, 0], true).unwrap_err(),
+            ReadError::UnknownPacketId
+        );
+    }
+
+    #[test]
+    fn a_packet_arriving_from_the_wrong_side_is_refused() {
+        let dig = [0x0e, 2, 0, 0, 0, 30, 200, 0, 0, 0, 47, 4];
+        decode(&dig, true).unwrap();
+        assert_eq!(decode(&dig, false).unwrap_err(), ReadError::WrongDirection);
+
+        let spawn = [0x06, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3];
+        decode(&spawn, false).unwrap();
+        assert_eq!(decode(&spawn, true).unwrap_err(), ReadError::WrongDirection);
+    }
+
+    #[test]
+    fn a_string_longer_than_its_packet_allows_is_refused_both_ways() {
+        let long_login = "a".repeat(MAX_USERNAME as usize + 1);
+        assert_eq!(
+            encode_alloc(&Packet::Login {
+                protocol_version: PROTOCOL_VERSION,
+                username: long_login,
+                map_seed: 0,
+                dimension: 0,
+            })
+            .unwrap_err(),
+            WriteError::StringTooLong
+        );
+
+        let long_handshake = "a".repeat(MAX_HANDSHAKE_NAME as usize + 1);
+        assert_eq!(
+            encode_alloc(&Packet::Handshake { username: long_handshake }).unwrap_err(),
+            WriteError::StringTooLong
+        );
+
+        let mut claimed = [0x02u8, 0x00, (MAX_HANDSHAKE_NAME + 1) as u8, 0];
+        assert_eq!(decode(&claimed, true).unwrap_err(), ReadError::StringTooLong);
+
+        claimed[2] = 0xff;
+        claimed[1] = 0xff;
+        assert_eq!(decode(&claimed, true).unwrap_err(), ReadError::NegativeLength);
+    }
+
+    #[test]
+    fn a_packet_cut_short_is_refused_rather_than_read_past_its_end() {
+        assert_eq!(
+            decode(&[0x06, 0, 0, 0], false).unwrap_err(),
+            ReadError::EndOfStream
+        );
+        assert_eq!(decode(&[0x0e], true).unwrap_err(), ReadError::EndOfStream);
+    }
+
+    #[test]
+    fn a_string_that_fills_its_whole_allowance_still_fits() {
+        let full = "b".repeat(MAX_CHAT as usize);
+        let encoded = encode_alloc(&Packet::Chat { message: full.clone() }).unwrap();
+
+        assert_eq!(1 + 2 + MAX_CHAT as usize * 2, encoded.len());
+
+        let decoded = decode(&encoded, true).unwrap();
+        match decoded {
+            Packet::Chat { message } => assert_eq!(full, message),
+            other => panic!("unexpected packet {:?}", other.id()),
+        }
+    }
+
+    #[test]
+    fn a_watched_stack_survives_the_trip_the_golden_set_cannot_reach() {
+        let encoded = encode_alloc(&Packet::EntityMetadata {
+            entity_id: 3,
+            metadata: metadata(vec![entry(
+                10,
+                MetadataValue::Stack(Stack { id: 280, count: 3, damage: 7 }),
+            )]),
+        })
+        .unwrap();
+
+        assert_eq!(
+            vec![0x28, 0, 0, 0, 3, 0xaa, 1, 24, 3, 0, 7, METADATA_END],
+            encoded
+        );
+
+        let decoded = decode(&encoded, false).unwrap();
+        let metadata = match &decoded {
+            Packet::EntityMetadata { metadata, .. } => metadata,
+            other => panic!("unexpected packet {:?}", other.id()),
+        };
+
+        let value = metadata.find(10).unwrap();
+        match value {
+            MetadataValue::Stack(stack) => {
+                assert_eq!(280, stack.id);
+                assert_eq!(3, stack.count);
+                assert_eq!(7, stack.damage);
+            }
+            other => panic!("unexpected metadata value {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_watched_value_of_a_type_the_protocol_does_not_define_is_refused() {
+        assert_eq!(
+            decode(&[0x28, 0, 0, 0, 1, 0xe0, 0], false).unwrap_err(),
+            ReadError::UnknownMetadataType
+        );
+    }
+
+    #[test]
+    fn a_mob_spawn_with_nothing_watched_still_carries_the_terminator() {
+        let encoded = encode_alloc(&Packet::MobSpawn {
+            entity_id: 1,
+            kind: 91,
+            x: 0,
+            y: 0,
+            z: 0,
+            yaw: 0,
+            pitch: 0,
+            metadata: Metadata::default(),
+        })
+        .unwrap();
+
+        assert_eq!(METADATA_END, *encoded.last().unwrap());
+
+        let decoded = decode(&encoded, false).unwrap();
+        match decoded {
+            Packet::MobSpawn { metadata, .. } => assert_eq!(0, metadata.entries.len()),
+            other => panic!("unexpected packet {:?}", other.id()),
+        }
+    }
+
+    #[test]
+    fn a_packet_body_reads_exactly_as_many_bytes_as_vanilla_wrote() {
+        for entry in golden() {
+            let bytes = from_hex(entry.hex);
+
+            let mut reader = Reader::new(&bytes);
+            let packet_id = read_id(&mut reader).unwrap();
+            let _decoded = read_body(&mut reader, packet_id).unwrap();
+
+            assert_eq!(0, reader.remaining());
+        }
+    }
+
+    #[test]
+    fn drain() {
+        let first = encode_alloc(&Packet::Chat { message: "hello".to_string() }).unwrap();
+        let second = encode_alloc(&Packet::BlockItemSwitch { slot: 3 }).unwrap();
+
+        let mut stream = Vec::new();
+        stream.extend_from_slice(&first);
+        stream.extend_from_slice(&second);
+
+        let mut messages = Vec::new();
+
+        let partial = drain(&stream[..stream.len() - 1], true, &mut messages).unwrap();
+        assert_eq!(first.len(), partial);
+        assert_eq!(1, messages.len());
+        match &messages[0] {
+            Packet::Chat { message } => assert_eq!("hello", message),
+            other => panic!("unexpected packet {:?}", other.id()),
+        }
+
+        let rest = drain(&stream[partial..], true, &mut messages).unwrap();
+        assert_eq!(second.len(), rest);
+        assert_eq!(2, messages.len());
+        match &messages[1] {
+            Packet::BlockItemSwitch { slot } => assert_eq!(3, *slot),
+            other => panic!("unexpected packet {:?}", other.id()),
+        }
+
+        assert_eq!(0, drain(&[], true, &mut messages).unwrap());
+        assert_eq!(
+            drain(&second, false, &mut messages).unwrap_err(),
+            ReadError::WrongDirection
+        );
+    }
+}

@@ -5,7 +5,3 @@ version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-only"
 repository = "https://github.com/LissChenskie/rosebed-rust"
-
-# Standalone crate: the empty table stops cargo from looking for a parent
-# workspace above this manifest.
-[workspace]

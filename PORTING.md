@@ -14,13 +14,13 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | File | KB | Status |
 |---|---:|---|
 | `src/audio/Manager.zig` | 15,2 | not started |
-| `src/audio/Pool.zig` | 4 | in progress |
+| `src/audio/Pool.zig` | 4 | done |
 | `src/audio/root.zig` | 0,1 | not started |
 | `src/client/app.zig` | 238 | not started |
 | `src/client/Link.zig` | 4,9 | not started |
 | `src/client/main.zig` | 0,6 | not started |
 | `src/client/WebLink.zig` | 7,4 | not started |
-| `src/core/process.zig` | 6,4 | in progress |
+| `src/core/process.zig` | 6,4 | done |
 | `src/core/root.zig` | 0,1 | not started |
 | `src/core/Timer.zig` | 3 | done |
 | `src/game/achievements.zig` | 11,4 | not started |
