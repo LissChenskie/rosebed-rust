@@ -1,19 +1,20 @@
 //! Port of `src/game/entity/Boat.zig`.
 //!
-//! The boat's own logic is ported operation for operation. Its dependencies
-//! (`Entity`, `physics`, `world`, `Player`) are not ported yet, so the smallest
-//! local stand-ins live in [`crate::shim`], each marked `// PORT-STUB:`.
+//! The boat's own logic is ported operation for operation, on top of the real
+//! `rosebed-entity`, `rosebed-game-physics`, `rosebed-world`, `rosebed-block`
+//! and `rosebed-player` ports.
 
 use std::f64::consts::PI;
 
+use rosebed_block::block::Material;
 use rosebed_core::math;
 use rosebed_core::math::util::floor_double;
-
-use crate::shim::block::Material;
-use crate::shim::entity::{Entity, Id as EntityId, NO_ID};
-use crate::shim::physics;
-use crate::shim::player;
-use crate::shim::world::{self, JavaRandom, World};
+use rosebed_core::world::JavaRandom;
+use rosebed_entity::entity::{Entity, Id as EntityId, NO_ID};
+use rosebed_entity_nbt::entity_nbt;
+use rosebed_game_physics::physics;
+use rosebed_player::player;
+use rosebed_world::world::World;
 
 pub const WIDTH: f64 = 1.5;
 pub const HEIGHT: f64 = 0.6;
@@ -263,19 +264,20 @@ impl Boat {
         ]
     }
 
-    pub fn to_record(&self) -> world::entity_nbt::Boat {
-        world::entity_nbt::Boat {
-            base: world::entity_nbt::Base {
+    pub fn to_record(&self) -> entity_nbt::Boat {
+        entity_nbt::Boat {
+            base: entity_nbt::Base {
                 position: self.base.position,
                 motion: self.base.motion,
                 yaw: self.yaw,
                 pitch: self.pitch,
                 on_ground: self.base.on_ground,
+                ..entity_nbt::Base::default()
             },
         }
     }
 
-    pub fn from_record(record: world::entity_nbt::Boat) -> Boat {
+    pub fn from_record(record: entity_nbt::Boat) -> Boat {
         let mut this = spawn(record.base.position);
         this.base.motion = record.base.motion;
         this.base.on_ground = record.base.on_ground;
@@ -304,9 +306,10 @@ pub struct Step {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shim::block::Block;
-    use crate::shim::world::testing::flat_world;
-    use crate::shim::world::Chunk;
+    use rosebed_block::block::Block;
+    use rosebed_chunk::chunk::WIDTH as CHUNK_WIDTH;
+
+    use crate::testing::flat_world;
 
     fn approx(expected: f64, actual: f64, eps: f64) {
         assert!(
@@ -323,11 +326,11 @@ mod tests {
         let _ = dry.tick(&w, None);
         assert!(dry.base.motion.y < 0.0);
 
-        for x in 0..Chunk::WIDTH {
-            for z in 0..Chunk::WIDTH {
+        for x in 0..CHUNK_WIDTH {
+            for z in 0..CHUNK_WIDTH {
                 w.get_chunk_mut(0, 0)
                     .unwrap()
-                    .set_block(x as u32, 4, z as u32, Block::StationaryWater);
+                    .set_block(x as u32, 4, z as u32, Block::stationary_water);
             }
         }
 

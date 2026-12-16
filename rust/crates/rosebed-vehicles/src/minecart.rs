@@ -1,21 +1,22 @@
 //! Port of `src/game/entity/Minecart.zig`.
 //!
 //! The minecart's own logic (rail riding, furnace drive, collisions, records)
-//! is ported operation for operation. Its dependencies (`Entity`, `world`,
-//! `block`, `item`) are not ported yet, so the smallest local stand-ins live
-//! in [`crate::shim`], each marked `// PORT-STUB:`.
+//! is ported operation for operation, on top of the real `rosebed-entity`,
+//! `rosebed-world`, `rosebed-block` and `rosebed-item` ports.
 
 use std::f64::consts::PI;
 
+use rosebed_block::block::{self, Block, Id, Stack};
 use rosebed_core::math::util::floor_double;
 use rosebed_core::math::{Aabb, Vec3};
 use rosebed_core::world::block_pos::BlockPos;
+use rosebed_entity::entity::{Entity, Id as EntityId, NO_ID};
+use rosebed_entity_nbt::entity_nbt;
+use rosebed_item::item::{Item, MinecartKind};
+use rosebed_player::player;
+use rosebed_world::world::World;
 
-use crate::shim::block::Block;
-use crate::shim::entity::{Entity, Id as EntityId, NO_ID};
-use crate::shim::world::{self, World};
-
-pub type Kind = world::item::MinecartKind;
+pub type Kind = MinecartKind;
 
 #[derive(Clone)]
 pub struct Minecart {
@@ -32,7 +33,7 @@ pub struct Minecart {
     pub rider: EntityId,
     pub push: Vec3,
     pub fuel: i32,
-    pub items: [Option<world::Stack>; CHEST_SLOTS],
+    pub items: [Option<Stack>; CHEST_SLOTS],
     pub dead: bool,
 }
 
@@ -115,16 +116,16 @@ pub fn rail_at(world_map: &World, x: f64, y: f64, z: f64) -> Option<Vec3> {
     let cx = floor_double(x);
     let mut cy = floor_double(y);
     let cz = floor_double(z);
-    if world::block::is_rail(world_map.get_block(BlockPos::new(cx, cy - 1, cz))) {
+    if block::is_rail(world_map.get_block(BlockPos::new(cx, cy - 1, cz))) {
         cy -= 1;
     }
 
     let id = world_map.get_block(BlockPos::new(cx, cy, cz));
-    if !world::block::is_rail(id) {
+    if !block::is_rail(id) {
         return None;
     }
 
-    let shape = world::block::rail_shape(id, world_map.get_block_metadata(BlockPos::new(cx, cy, cz)));
+    let shape = block::rail_shape(id, world_map.get_block_metadata(BlockPos::new(cx, cy, cz)));
     if shape > 9 {
         return None;
     }
@@ -168,16 +169,16 @@ pub fn rail_ahead(world_map: &World, x: f64, y: f64, z: f64, offset: f64) -> Opt
     let cx = floor_double(x);
     let mut cy = floor_double(y);
     let cz = floor_double(z);
-    if world::block::is_rail(world_map.get_block(BlockPos::new(cx, cy - 1, cz))) {
+    if block::is_rail(world_map.get_block(BlockPos::new(cx, cy - 1, cz))) {
         cy -= 1;
     }
 
     let id = world_map.get_block(BlockPos::new(cx, cy, cz));
-    if !world::block::is_rail(id) {
+    if !block::is_rail(id) {
         return None;
     }
 
-    let shape = world::block::rail_shape(id, world_map.get_block_metadata(BlockPos::new(cx, cy, cz)));
+    let shape = block::rail_shape(id, world_map.get_block_metadata(BlockPos::new(cx, cy, cz)));
     if shape > 9 {
         return None;
     }
@@ -192,7 +193,7 @@ pub fn rail_ahead(world_map: &World, x: f64, y: f64, z: f64, offset: f64) -> Opt
     let ax = x + dx * offset;
     let az = z + dz * offset;
     let mut ay = cy as f64;
-    if world::block::rail_is_sloped(shape) {
+    if block::rail_is_sloped(shape) {
         ay += 1.0;
     }
 
@@ -240,12 +241,12 @@ impl Minecart {
         let cx = floor_double(start.x);
         let mut cy = floor_double(start.y);
         let cz = floor_double(start.z);
-        if world::block::is_rail(world_map.get_block(BlockPos::new(cx, cy - 1, cz))) {
+        if block::is_rail(world_map.get_block(BlockPos::new(cx, cy - 1, cz))) {
             cy -= 1;
         }
 
         let id = world_map.get_block(BlockPos::new(cx, cy, cz));
-        if world::block::is_rail(id) {
+        if block::is_rail(id) {
             self.ride_rail(world_map, obstacles, id, cx, cy, cz, has_rider, &mut step);
         } else {
             self.roll_free(world_map, obstacles);
@@ -271,17 +272,17 @@ impl Minecart {
         let centre = self.centre();
         let before = rail_at(world_map, centre.x, centre.y, centre.z);
         let metadata = world_map.get_block_metadata(BlockPos::new(cx, cy, cz));
-        let shape = world::block::rail_shape(id, metadata);
+        let shape = block::rail_shape(id, metadata);
         if shape > 9 {
             return;
         }
 
         let boosting =
-            id == Block::RailPowered && (metadata & world::block::RAIL_FLAG_BIT) != 0;
-        let braking = id == Block::RailPowered && !boosting;
+            id == Block::rail_powered && (metadata & block::rail_flag_bit) != 0;
+        let braking = id == Block::rail_powered && !boosting;
 
         let mut floor_y: f64 = cy as f64;
-        if world::block::rail_is_sloped(shape) {
+        if block::rail_is_sloped(shape) {
             floor_y = (cy + 1) as f64;
         }
         let mut pos = self.centre();
@@ -600,7 +601,7 @@ impl Minecart {
         let seat = self.rider_position();
         Vec3::new(
             seat.x,
-            seat.y + crate::shim::player::RIDER_Y_OFFSET,
+            seat.y + player::RIDER_Y_OFFSET,
             seat.z,
         )
     }
@@ -638,7 +639,7 @@ impl Minecart {
         other.motion.z += dz / BYSTANDER_SHARE;
     }
 
-    pub fn slot(&mut self, index: usize) -> &mut Option<world::Stack> {
+    pub fn slot(&mut self, index: usize) -> &mut Option<Stack> {
         &mut self.items[index]
     }
 
@@ -651,32 +652,35 @@ impl Minecart {
         true
     }
 
-    pub fn dropped_item(kind: Kind) -> world::Id {
+    pub fn dropped_item(kind: Kind) -> Id {
         match kind {
-            Kind::Empty => world::Id::Item(world::item::Item::Minecart),
-            Kind::Chest => world::Id::Block(Block::Chest),
-            Kind::Furnace => world::Id::Block(Block::Furnace),
+            Kind::Empty => Id::Item(rosebed_block::item::Item::from_numeric(
+                Item::minecart.raw(),
+            )),
+            Kind::Chest => Id::Block(Block::chest),
+            Kind::Furnace => Id::Block(Block::furnace),
         }
     }
 
-    pub fn to_record(&self) -> world::entity_nbt::Minecart {
-        world::entity_nbt::Minecart {
-            base: world::entity_nbt::Base {
+    pub fn to_record(&self) -> entity_nbt::Minecart {
+        entity_nbt::Minecart {
+            base: entity_nbt::Base {
                 position: self.base.position,
                 motion: self.base.motion,
                 yaw: self.yaw,
                 pitch: self.pitch,
                 on_ground: self.base.on_ground,
+                ..entity_nbt::Base::default()
             },
-            kind: self.kind,
+            kind: record_kind(self.kind),
             fuel: self.fuel,
             push: [self.push.x, self.push.z],
-            items: self.items,
+            items: std::array::from_fn(|index| self.items[index].map(record_stack)),
         }
     }
 
-    pub fn from_record(record: world::entity_nbt::Minecart) -> Minecart {
-        let mut this = spawn(record.base.position, record.kind);
+    pub fn from_record(record: entity_nbt::Minecart) -> Minecart {
+        let mut this = spawn(record.base.position, kind_from_record(record.kind));
         this.base.motion = record.base.motion;
         this.base.on_ground = record.base.on_ground;
         this.yaw = record.base.yaw;
@@ -685,8 +689,51 @@ impl Minecart {
         this.prev_pitch = record.base.pitch;
         this.fuel = record.fuel;
         this.push = Vec3::new(record.push[0], 0.0, record.push[1]);
-        this.items = record.items;
+        this.items = std::array::from_fn(|index| record.items[index].map(stack_from_record));
         this
+    }
+}
+
+/// The vehicle kind is `item.MinecartKind`; the NBT crate keeps its own copy.
+fn record_kind(kind: Kind) -> entity_nbt::MinecartKind {
+    match kind {
+        Kind::Empty => entity_nbt::MinecartKind::Empty,
+        Kind::Chest => entity_nbt::MinecartKind::Chest,
+        Kind::Furnace => entity_nbt::MinecartKind::Furnace,
+    }
+}
+
+fn kind_from_record(kind: entity_nbt::MinecartKind) -> Kind {
+    match kind {
+        entity_nbt::MinecartKind::Empty => Kind::Empty,
+        entity_nbt::MinecartKind::Chest => Kind::Chest,
+        entity_nbt::MinecartKind::Furnace => Kind::Furnace,
+    }
+}
+
+fn record_stack(stack: Stack) -> entity_nbt::Stack {
+    let id = match stack.id {
+        Id::Block(block) => entity_nbt::Id::Block(entity_nbt::Block::from_backing_int(block.id())),
+        Id::Item(item) => entity_nbt::Id::Item(entity_nbt::ItemId::from_backing_int(item.numeric())),
+    };
+    entity_nbt::Stack {
+        id,
+        count: stack.count,
+        meta: stack.meta,
+    }
+}
+
+fn stack_from_record(stack: entity_nbt::Stack) -> Stack {
+    let id = match stack.id {
+        entity_nbt::Id::Block(block) => Id::Block(Block::from_id(block.backing_int())),
+        entity_nbt::Id::Item(item) => {
+            Id::Item(rosebed_block::item::Item::from_numeric(item.backing_int()))
+        }
+    };
+    Stack {
+        id,
+        count: stack.count,
+        meta: stack.meta,
     }
 }
 
@@ -703,7 +750,7 @@ pub const SCOOP_SPEED_SQUARED: f64 = 0.01;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shim::world::testing as testing_world;
+    use crate::testing::flat_world;
 
     fn approx(expected: f64, actual: f64, eps: f64) {
         assert!(
@@ -713,15 +760,21 @@ mod tests {
     }
 
     fn rail_world(shape_along_x: bool) -> World {
-        let mut w = testing_world::flat_world(12);
+        let mut w = flat_world(12);
 
+        // `rosebed-world`'s rail behaviour is a PORT-STUB no-op, so placing a
+        // rail no longer derives its shape from its neighbours. Give each
+        // straight rail the shape the cart expects.
+        let shape = if shape_along_x { 1 } else { 0 };
         let mut step: i32 = 4;
         while step <= 12 {
-            if shape_along_x {
-                w.set_block_with_notify(BlockPos::new(step, 12, 8), Block::Rail);
+            let pos = if shape_along_x {
+                BlockPos::new(step, 12, 8)
             } else {
-                w.set_block_with_notify(BlockPos::new(8, 12, step), Block::Rail);
-            }
+                BlockPos::new(8, 12, step)
+            };
+            w.set_block_with_notify(pos, Block::rail);
+            w.set_block_metadata_with_notify(pos, shape);
             step += 1;
         }
         w
@@ -746,7 +799,7 @@ mod tests {
     #[test]
     fn a_minecart_driven_into_a_wall_on_the_rails_stops_dead() {
         let mut w = rail_world(true);
-        w.set_block_with_notify(BlockPos::new(9, 12, 8), Block::Stone);
+        w.set_block_with_notify(BlockPos::new(9, 12, 8), Block::stone);
 
         let mut cart = spawn(Vec3::new(6.5, 12.0, 8.5), Kind::Empty);
         cart.base.motion = Vec3::new(0.3, 0.0, 0.0);
@@ -777,10 +830,10 @@ mod tests {
     #[test]
     fn a_powered_rail_speeds_a_moving_cart_up_and_an_unpowered_one_brakes_it() {
         let mut boosted = rail_world(true);
-        boosted.set_block_with_notify(BlockPos::new(8, 12, 8), Block::RailPowered);
+        boosted.set_block_with_notify(BlockPos::new(8, 12, 8), Block::rail_powered);
         boosted.set_block_metadata_with_notify(
             BlockPos::new(8, 12, 8),
-            1 | world::block::RAIL_FLAG_BIT,
+            1 | block::rail_flag_bit,
         );
 
         let mut fast = spawn(Vec3::new(8.5, 12.0, 8.5), Kind::Empty);
@@ -790,7 +843,7 @@ mod tests {
         assert!(fast.base.motion.x > before);
 
         let mut braked = rail_world(true);
-        braked.set_block_with_notify(BlockPos::new(8, 12, 8), Block::RailPowered);
+        braked.set_block_with_notify(BlockPos::new(8, 12, 8), Block::rail_powered);
         braked.set_block_metadata_with_notify(BlockPos::new(8, 12, 8), 1);
 
         let mut slow = spawn(Vec3::new(8.5, 12.0, 8.5), Kind::Empty);
@@ -801,7 +854,7 @@ mod tests {
 
     #[test]
     fn a_minecart_off_the_rails_falls_and_drags_along_the_ground() {
-        let w = testing_world::flat_world(12);
+        let w = flat_world(12);
 
         let mut cart = spawn(Vec3::new(8.5, 16.0, 8.5), Kind::Empty);
         let _ = cart.tick(&w, &[], false);
@@ -898,8 +951,8 @@ mod tests {
         cart.base.motion = Vec3::new(0.1, -0.2, 0.3);
         cart.yaw = 42.5;
         cart.fuel = 600;
-        *cart.slot(3) = Some(world::Stack {
-            id: world::Id::Item(world::item::Item::Diamond),
+        *cart.slot(3) = Some(Stack {
+            id: Id::Item(rosebed_block::item::Item::diamond),
             count: 5,
             meta: 0,
         });

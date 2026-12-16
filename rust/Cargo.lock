@@ -394,9 +394,13 @@ version = "0.1.0"
 dependencies = [
  "rosebed-achievements",
  "rosebed-block",
+ "rosebed-chunk",
  "rosebed-core",
+ "rosebed-game-physics",
  "rosebed-inventory",
  "rosebed-item",
+ "rosebed-projectiles",
+ "rosebed-world",
 ]
 
 [[package]]
@@ -628,7 +632,18 @@ dependencies = [
 name = "rosebed-monsters-rare"
 version = "0.1.0"
 dependencies = [
+ "rosebed-animal",
+ "rosebed-block",
+ "rosebed-chunk",
  "rosebed-core",
+ "rosebed-entity",
+ "rosebed-entity-nbt",
+ "rosebed-game-physics",
+ "rosebed-item",
+ "rosebed-light",
+ "rosebed-mobs",
+ "rosebed-pathfinder",
+ "rosebed-world",
 ]
 
 [[package]]
@@ -704,8 +719,13 @@ dependencies = [
 name = "rosebed-remote"
 version = "0.1.0"
 dependencies = [
+ "rosebed-bed-tnt",
+ "rosebed-block",
+ "rosebed-chunk",
  "rosebed-core",
+ "rosebed-map",
  "rosebed-net",
+ "rosebed-world",
 ]
 
 [[package]]
@@ -863,9 +883,14 @@ name = "rosebed-vehicles"
 version = "0.1.0"
 dependencies = [
  "rosebed-block",
+ "rosebed-chunk",
  "rosebed-core",
+ "rosebed-entity",
+ "rosebed-entity-nbt",
+ "rosebed-game-physics",
  "rosebed-item",
  "rosebed-player",
+ "rosebed-world",
 ]
 
 [[package]]
