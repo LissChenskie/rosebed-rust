@@ -25,7 +25,7 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/core/Timer.zig` | 3 | done |
 | `src/game/achievements.zig` | 11,4 | done |
 | `src/game/bed.zig` | 1,2 | not started |
-| `src/game/commands.zig` | 12,9 | not started |
+| `src/game/commands.zig` | 12,9 | done |
 | `src/game/crafting.zig` | 36,1 | not started |
 | `src/game/Entities.zig` | 204,2 | not started |
 | `src/game/Entity.zig` | 17 | done |
@@ -111,9 +111,9 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/render/mesh_testing.zig` | 0,9 | done |
 | `src/render/MeshBuilder.zig` | 4 | done |
 | `src/render/mob_model.zig` | 47 | not started |
-| `src/render/overlay.zig` | 1,3 | not started |
-| `src/render/portal_overlay.zig` | 0,8 | not started |
-| `src/render/pumpkin_blur.zig` | 0,4 | not started |
+| `src/render/overlay.zig` | 1,3 | done |
+| `src/render/portal_overlay.zig` | 0,8 | done |
+| `src/render/pumpkin_blur.zig` | 0,4 | done |
 | `src/render/root.zig` | 2,8 | not started |
 | `src/render/screen.zig` | 1,6 | not started |
 | `src/render/screen/achievements.zig` | 20,4 | not started |
@@ -151,7 +151,7 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/render/TextureFx.zig` | 19,6 | not started |
 | `src/render/Textures.zig` | 8,8 | not started |
 | `src/render/touch.zig` | 13,8 | not started |
-| `src/render/underwater.zig` | 0,7 | not started |
+| `src/render/underwater.zig` | 0,7 | done |
 | `src/render/weather.zig` | 7,6 | not started |
 | `src/server/handshake_test.zig` | 72,1 | not started |
 | `src/server/main.zig` | 33 | not started |

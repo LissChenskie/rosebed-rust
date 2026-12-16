@@ -133,6 +133,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rosebed-commands"
+version = "0.1.0"
+dependencies = [
+ "rosebed-core",
+]
+
+[[package]]
 name = "rosebed-core"
 version = "0.1.0"
 dependencies = [
@@ -203,6 +210,13 @@ version = "0.1.0"
 
 [[package]]
 name = "rosebed-nether"
+version = "0.1.0"
+dependencies = [
+ "rosebed-core",
+]
+
+[[package]]
+name = "rosebed-overlays"
 version = "0.1.0"
 dependencies = [
  "rosebed-core",
