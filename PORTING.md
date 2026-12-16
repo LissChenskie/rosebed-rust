@@ -153,7 +153,7 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/render/touch.zig` | 13,8 | not started |
 | `src/render/underwater.zig` | 0,7 | done |
 | `src/render/weather.zig` | 7,6 | done |
-| `src/server/handshake_test.zig` | 72,1 | not started |
+| `src/server/handshake_test.zig` | 72,1 | done |
 | `src/server/main.zig` | 33 | done |
 | `src/server/root.zig` | 0,2 | n/a (module root) |
 | `src/server/Session.zig` | 100,1 | done |

@@ -314,6 +314,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rosebed-handshake-test"
+version = "0.1.0"
+dependencies = [
+ "rosebed-core",
+ "rosebed-net",
+]
+
+[[package]]
 name = "rosebed-held-item"
 version = "0.1.0"
 dependencies = [
