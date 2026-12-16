@@ -719,6 +719,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rosebed-touch"
+version = "0.1.0"
+dependencies = [
+ "rosebed-core",
+]
+
+[[package]]
 name = "rosebed-vehicles"
 version = "0.1.0"
 dependencies = [

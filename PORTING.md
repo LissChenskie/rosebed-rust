@@ -150,7 +150,7 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/render/texture_pack.zig` | 15,9 | done |
 | `src/render/TextureFx.zig` | 19,6 | done |
 | `src/render/Textures.zig` | 8,8 | done |
-| `src/render/touch.zig` | 13,8 | not started |
+| `src/render/touch.zig` | 13,8 | done |
 | `src/render/underwater.zig` | 0,7 | done |
 | `src/render/weather.zig` | 7,6 | done |
 | `src/server/handshake_test.zig` | 72,1 | done |
