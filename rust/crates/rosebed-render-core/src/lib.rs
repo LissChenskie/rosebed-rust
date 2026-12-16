@@ -6,3 +6,4 @@
 
 pub mod mesh_builder;
 pub mod item_lighting;
+pub mod mesh_testing;

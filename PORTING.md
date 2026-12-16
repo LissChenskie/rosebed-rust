@@ -108,7 +108,7 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/render/lightning.zig` | 5,8 | not started |
 | `src/render/map_render.zig` | 8,4 | not started |
 | `src/render/menu.zig` | 3,8 | not started |
-| `src/render/mesh_testing.zig` | 0,9 | not started |
+| `src/render/mesh_testing.zig` | 0,9 | done |
 | `src/render/MeshBuilder.zig` | 4 | done |
 | `src/render/mob_model.zig` | 47 | not started |
 | `src/render/overlay.zig` | 1,3 | not started |
