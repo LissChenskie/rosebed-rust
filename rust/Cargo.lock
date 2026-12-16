@@ -447,6 +447,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rosebed-screens-world"
+version = "0.1.0"
+dependencies = [
+ "rosebed-core",
+]
+
+[[package]]
 name = "rosebed-server"
 version = "0.1.0"
 dependencies = [

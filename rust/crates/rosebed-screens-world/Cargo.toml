@@ -1,0 +1,11 @@
+﻿[package]
+name = "rosebed-screens-world"
+description = "Rust port of rosebed's world-selection screens (create_world.zig, select_world.zig, multiplayer.zig, scroll_list.zig)."
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+repository = "https://github.com/LissChenskie/rosebed-rust"
+
+
+[dependencies]
+rosebed-core = { path = "../rosebed-core" }
