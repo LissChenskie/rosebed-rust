@@ -4,296 +4,35 @@
 //! and the flood fill that relights a chunk (sky light and block light),
 //! including light borrowed across chunk borders.
 //!
-//! `block.zig`, `Chunk.zig`, `World.zig` and `gen/TerrainGenerator.zig` are
-//! being ported in parallel, so this file carries local shims for exactly the
-//! pieces `light.zig` touches. Each shim is marked `PORT-STUB`; swap them for
-//! the real crates once they land.
+//! The block registry, the chunk storage and the terrain generator are the
+//! real workspace ports (`rosebed-block`, `rosebed-chunk`, `rosebed-terrain`).
+//! The world container in [`world`] is the only local piece left; its comment
+//! explains what it is waiting on.
 
+use rosebed_block::block::Block;
+use rosebed_chunk::chunk::{Chunk, HEIGHT, WIDTH};
+use rosebed_chunk::nibble_array::NibbleArray;
 use rosebed_core::world::block_pos::BlockPos;
 
-pub mod block {
-    // PORT-STUB: minimal stand-in for `src/world/block.zig`.
-    //
-    // Only the block ids `light.zig` names, the material classification that
-    // feeds `isOpaqueCube`, and the vanilla opaque-cube rules are ported.
-
-    /// The subset of Zig's non-exhaustive `Block = enum(u8)` that lighting
-    /// references. Tags keep the Zig names and backing values.
-    #[allow(non_camel_case_types)]
-    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-    #[repr(u8)]
-    pub enum Block {
-        air = 0,
-        stone = 1,
-        flowing_water = 8,
-        stationary_water = 9,
-        flowing_lava = 10,
-        stationary_lava = 11,
-        leaves = 18,
-        glass = 20,
-        bed = 26,
-        web = 30,
-        piston_moving = 36,
-        slab_double = 43,
-        slab = 44,
-        torch = 50,
-        fire = 51,
-        mob_spawner = 52,
-        stairs_wood = 53,
-        farmland = 60,
-        burning_furnace = 62,
-        sign_post = 63,
-        door_wood = 64,
-        stairs_cobblestone = 67,
-        pressure_plate_stone = 70,
-        ore_redstone_glowing = 74,
-        torch_redstone_on = 76,
-        ice = 79,
-        cactus = 81,
-        netherrack = 87,
-        glowstone = 89,
-        portal = 90,
-        cake = 92,
-        repeater_on = 94,
-        locked_chest = 95,
-    }
-
-    /// The subset of `block.Material` needed by the shimmed block ids.
-    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-    pub enum Material {
-        Air,
-        Fire,
-        Portal,
-        Rock,
-        Wood,
-        Leaves,
-        Web,
-        Glass,
-        Ice,
-        Cactus,
-        Cloth,
-        Cake,
-        Piston,
-        Circuits,
-        Water,
-        Lava,
-        Ground,
-    }
-
-    impl Material {
-        /// `Material.blocksGrass`.
-        pub fn blocks_grass(self) -> bool {
-            !matches!(
-                self,
-                Material::Air | Material::Fire | Material::Portal | Material::Circuits
-            )
-        }
-
-        /// `Material.isLiquid`.
-        pub fn is_liquid(self) -> bool {
-            matches!(self, Material::Water | Material::Lava)
-        }
-    }
-
-    impl Block {
-        /// `Block.material`, via the vanilla material table.
-        pub fn material(self) -> Material {
-            match self {
-                Block::air => Material::Air,
-                Block::stone => Material::Rock,
-                Block::flowing_water | Block::stationary_water => Material::Water,
-                Block::flowing_lava | Block::stationary_lava => Material::Lava,
-                Block::leaves => Material::Leaves,
-                Block::glass => Material::Glass,
-                Block::bed => Material::Cloth,
-                Block::web => Material::Web,
-                Block::piston_moving => Material::Piston,
-                Block::slab_double | Block::slab => Material::Rock,
-                Block::torch | Block::torch_redstone_on | Block::repeater_on => Material::Circuits,
-                Block::fire => Material::Fire,
-                Block::mob_spawner | Block::glowstone | Block::ore_redstone_glowing => Material::Rock,
-                Block::stairs_wood | Block::sign_post | Block::door_wood | Block::locked_chest => {
-                    Material::Wood
-                }
-                Block::farmland => Material::Ground,
-                Block::burning_furnace | Block::pressure_plate_stone => Material::Rock,
-                Block::stairs_cobblestone => Material::Rock,
-                Block::ice => Material::Ice,
-                Block::cactus => Material::Cactus,
-                Block::netherrack => Material::Rock,
-                Block::portal => Material::Portal,
-                Block::cake => Material::Cake,
-            }
-        }
-
-        /// `Block.isOpaqueCube`: the definition the light engine actually
-        /// consults (not the material).
-        pub fn is_opaque_cube(self) -> bool {
-            match self {
-                Block::leaves
-                | Block::glass
-                | Block::ice
-                | Block::cactus
-                | Block::door_wood
-                | Block::cake
-                | Block::bed
-                | Block::mob_spawner
-                | Block::sign_post
-                | Block::web
-                | Block::farmland
-                | Block::stairs_wood
-                | Block::stairs_cobblestone
-                | Block::slab
-                | Block::pressure_plate_stone
-                | Block::piston_moving => false,
-                _ => {
-                    let material = self.material();
-                    material.blocks_grass() && !material.is_liquid()
-                }
-            }
-        }
-    }
-
-    /// `block.door_top_bit`.
-    #[allow(non_upper_case_globals)]
-    pub const door_top_bit: u8 = 8;
-}
-
-pub mod chunk {
-    // PORT-STUB: minimal stand-in for `src/world/Chunk.zig` and
-    // `src/world/NibbleArray.zig`.
-    //
-    // The 16x128x16 column with the same block indexing as the original, the
-    // nibble arrays backing metadata and light, and the height map.
-
-    use super::block::Block;
-
-    pub const WIDTH: usize = 16;
-    pub const HEIGHT: usize = 128;
-    pub const VOLUME: usize = WIDTH * HEIGHT * WIDTH;
-
-    /// `NibbleArray`: two 4-bit values per byte, indexed like the block array.
-    pub struct NibbleArray {
-        data: Box<[u8; VOLUME / 2]>,
-    }
-
-    impl Default for NibbleArray {
-        fn default() -> NibbleArray {
-            NibbleArray {
-                data: Box::new([0; VOLUME / 2]),
-            }
-        }
-    }
-
-    impl NibbleArray {
-        fn index(x: usize, y: usize, z: usize) -> usize {
-            (x << 11) | (z << 7) | y
-        }
-
-        pub fn get(&self, x: usize, y: usize, z: usize) -> u8 {
-            let i = Self::index(x, y, z);
-            let byte = self.data[i >> 1];
-            if i & 1 == 0 { byte & 0xF } else { byte >> 4 }
-        }
-
-        pub fn set(&mut self, x: usize, y: usize, z: usize, value: u8) {
-            let i = Self::index(x, y, z);
-            let b = i >> 1;
-            if i & 1 == 0 {
-                self.data[b] = (self.data[b] & 0xF0) | (value & 0xF);
-            } else {
-                self.data[b] = (self.data[b] & 0x0F) | ((value & 0xF) << 4);
-            }
-        }
-    }
-
-    pub struct Chunk {
-        pub x: i32,
-        pub z: i32,
-        blocks: Box<[Block; VOLUME]>,
-        metadata: NibbleArray,
-        pub sky_light: NibbleArray,
-        pub block_light: NibbleArray,
-        height_map: [u8; WIDTH * WIDTH],
-    }
-
-    impl Chunk {
-        pub fn new(x: i32, z: i32) -> Chunk {
-            Chunk {
-                x,
-                z,
-                blocks: Box::new([Block::air; VOLUME]),
-                metadata: NibbleArray::default(),
-                sky_light: NibbleArray::default(),
-                block_light: NibbleArray::default(),
-                height_map: [0; WIDTH * WIDTH],
-            }
-        }
-
-        fn block_index(x: usize, y: usize, z: usize) -> usize {
-            (x << 11) | (z << 7) | y
-        }
-
-        pub fn get_block(&self, x: usize, y: usize, z: usize) -> Block {
-            self.blocks[Self::block_index(x, y, z)]
-        }
-
-        pub fn set_block(&mut self, x: usize, y: usize, z: usize, id: Block) {
-            self.blocks[Self::block_index(x, y, z)] = id;
-        }
-
-        pub fn get_block_metadata(&self, x: usize, y: usize, z: usize) -> u8 {
-            self.metadata.get(x, y, z)
-        }
-
-        pub fn set_block_metadata(&mut self, x: usize, y: usize, z: usize, value: u8) {
-            self.metadata.set(x, y, z, value);
-        }
-
-        fn height_map_index(x: usize, z: usize) -> usize {
-            (z << 4) | x
-        }
-
-        pub fn get_height_value(&self, x: usize, z: usize) -> u8 {
-            self.height_map[Self::height_map_index(x, z)]
-        }
-
-        pub fn set_height_value(&mut self, x: usize, z: usize, value: u8) {
-            self.height_map[Self::height_map_index(x, z)] = value;
-        }
-
-        pub fn get_sky_light(&self, x: usize, y: usize, z: usize) -> u8 {
-            self.sky_light.get(x, y, z)
-        }
-
-        pub fn set_sky_light(&mut self, x: usize, y: usize, z: usize, value: u8) {
-            self.sky_light.set(x, y, z, value);
-        }
-
-        pub fn get_block_light(&self, x: usize, y: usize, z: usize) -> u8 {
-            self.block_light.get(x, y, z)
-        }
-
-        pub fn set_block_light(&mut self, x: usize, y: usize, z: usize, value: u8) {
-            self.block_light.set(x, y, z, value);
-        }
-    }
-}
-
 pub mod world {
-    // PORT-STUB: minimal stand-in for `src/world/World.zig` and
-    // `src/world/gen/TerrainGenerator.zig`.
+    // PORT-STUB: thin world container for the light engine.
     //
-    // Only the accessors `light.zig` calls are ported, with the same
-    // out-of-range light rules, plus just enough chunk generation and
-    // decoration to run the generated-chunk light test.
+    // `src/world/World.zig` is ported as `rosebed-world`, but that `World`
+    // stores `rosebed_world::chunk_shim::Chunk` and
+    // `rosebed_world::block_shim::Block` - its own local stand-ins for
+    // `Chunk.zig` and `block.zig` - so it cannot hold the real
+    // `rosebed-chunk`/`rosebed-block` types this engine relights. Only the
+    // accessors `light.zig` calls are kept here; replace this with the real
+    // World once `rosebed-world` is consolidated onto the foundation crates.
 
     use std::collections::{HashMap, HashSet};
 
+    use rosebed_block::block::Block;
+    use rosebed_chunk::chunk::{Chunk, HEIGHT, WIDTH};
     use rosebed_core::world::block_pos::BlockPos;
-
-    use super::block::Block;
-    use super::chunk::{Chunk, HEIGHT, WIDTH};
+    use rosebed_terrain::shim::chunk::Chunk as GeneratorChunk;
+    use rosebed_terrain::shim::world::World as GeneratorWorld;
+    use rosebed_terrain::terrain_generator::TerrainGenerator;
 
     fn floor_div(value: i32, divisor: i32) -> i32 {
         value.div_euclid(divisor)
@@ -337,7 +76,7 @@ pub mod world {
         pub fn create_chunk(&mut self, chunk_x: i32, chunk_z: i32) -> &mut Chunk {
             self.chunks
                 .entry((chunk_x, chunk_z))
-                .or_insert_with(|| Chunk::new(chunk_x, chunk_z))
+                .or_insert_with(|| Chunk::init(chunk_x, chunk_z))
         }
 
         pub fn get_block(&self, pos: BlockPos) -> Block {
@@ -351,9 +90,9 @@ pub mod world {
                 None => return Block::air,
             };
             chunk.get_block(
-                floor_mod(pos.x, WIDTH as i32) as usize,
-                pos.y as usize,
-                floor_mod(pos.z, WIDTH as i32) as usize,
+                floor_mod(pos.x, WIDTH as i32) as u32,
+                pos.y as u32,
+                floor_mod(pos.z, WIDTH as i32) as u32,
             )
         }
 
@@ -371,9 +110,9 @@ pub mod world {
                 None => return 0,
             };
             chunk.get_sky_light(
-                floor_mod(pos.x, WIDTH as i32) as usize,
-                pos.y as usize,
-                floor_mod(pos.z, WIDTH as i32) as usize,
+                floor_mod(pos.x, WIDTH as i32) as u32,
+                pos.y as u32,
+                floor_mod(pos.z, WIDTH as i32) as u32,
             )
         }
 
@@ -388,9 +127,9 @@ pub mod world {
                 None => return,
             };
             chunk.set_sky_light(
-                floor_mod(pos.x, WIDTH as i32) as usize,
-                pos.y as usize,
-                floor_mod(pos.z, WIDTH as i32) as usize,
+                floor_mod(pos.x, WIDTH as i32) as u32,
+                pos.y as u32,
+                floor_mod(pos.z, WIDTH as i32) as u32,
                 value,
             );
         }
@@ -406,9 +145,9 @@ pub mod world {
                 None => return 0,
             };
             chunk.get_block_light(
-                floor_mod(pos.x, WIDTH as i32) as usize,
-                pos.y as usize,
-                floor_mod(pos.z, WIDTH as i32) as usize,
+                floor_mod(pos.x, WIDTH as i32) as u32,
+                pos.y as u32,
+                floor_mod(pos.z, WIDTH as i32) as u32,
             )
         }
 
@@ -423,9 +162,9 @@ pub mod world {
                 None => return,
             };
             chunk.set_block_light(
-                floor_mod(pos.x, WIDTH as i32) as usize,
-                pos.y as usize,
-                floor_mod(pos.z, WIDTH as i32) as usize,
+                floor_mod(pos.x, WIDTH as i32) as u32,
+                pos.y as u32,
+                floor_mod(pos.z, WIDTH as i32) as u32,
                 value,
             );
         }
@@ -441,9 +180,9 @@ pub mod world {
                 None => return 0,
             };
             chunk.get_block_metadata(
-                floor_mod(pos.x, WIDTH as i32) as usize,
-                pos.y as usize,
-                floor_mod(pos.z, WIDTH as i32) as usize,
+                floor_mod(pos.x, WIDTH as i32) as u32,
+                pos.y as u32,
+                floor_mod(pos.z, WIDTH as i32) as u32,
             )
         }
 
@@ -458,8 +197,8 @@ pub mod world {
             chunk_z: i32,
         ) -> &mut Chunk {
             if !self.chunks.contains_key(&(chunk_x, chunk_z)) {
-                let mut chunk = Chunk::new(chunk_x, chunk_z);
-                generator.generate_shape(&mut chunk);
+                let mut chunk = Chunk::init(chunk_x, chunk_z);
+                generate_shape(generator, &mut chunk);
                 super::generate_skylight_map(&mut chunk);
                 self.chunks.insert((chunk_x, chunk_z), chunk);
             }
@@ -486,7 +225,7 @@ pub mod world {
                 }
             }
 
-            generator.decorate_chunk(self, chunk_x, chunk_z);
+            decorate_chunk(generator, self, chunk_x, chunk_z);
             self.decorated.insert((chunk_x, chunk_z));
             super::relight_chunk(self, chunk_x, chunk_z);
             DecorateStep::Decorated
@@ -514,41 +253,58 @@ pub mod world {
         Done,
     }
 
-    /// PORT-STUB: stands in for `src/world/gen/TerrainGenerator.zig` with a
-    /// deterministic rolling surface, enough for lighting to have a real
-    /// terrain column to work on.
-    pub struct TerrainGenerator {
-        seed: i64,
+    /// Run the real `rosebed-terrain` shape pass on a real [`Chunk`].
+    ///
+    /// `rosebed-terrain`'s `TerrainGenerator` is written against its own
+    /// `PORT-STUB` chunk type (it predates the `rosebed-chunk` port), so this
+    /// generates into that column and copies the blocks and climate over. The
+    /// generator is the real port; only the type bridging is local.
+    pub fn generate_shape(generator: &TerrainGenerator, chunk: &mut Chunk) {
+        let mut generator_chunk = GeneratorChunk::new(chunk.x, chunk.z);
+        generator.generate_shape(&mut generator_chunk);
+        chunk.blocks = generator_chunk.blocks;
+        chunk.temperature = generator_chunk.temperature;
+        chunk.humidity = generator_chunk.humidity;
     }
 
-    impl TerrainGenerator {
-        pub fn init(seed: i64) -> TerrainGenerator {
-            TerrainGenerator { seed }
-        }
-
-        pub fn deinit(&self) {}
-
-        pub fn generate_shape(&self, chunk: &mut Chunk) {
-            for x in 0..WIDTH {
-                for z in 0..WIDTH {
-                    let world_x = chunk.x * WIDTH as i32 + x as i32;
-                    let world_z = chunk.z * WIDTH as i32 + z as i32;
-                    let hill = (world_x * 7 + world_z * 13 + self.seed as i32).rem_euclid(17) as usize;
-                    let surface = 60 + hill;
-                    for y in 0..HEIGHT {
-                        let id = if y < surface { Block::stone } else { Block::air };
-                        chunk.set_block(x, y, z, id);
-                    }
-                }
+    /// Run the real `rosebed-terrain` decoration pass over the chunks of a
+    /// light [`World`].
+    ///
+    /// The generator decorates its own `PORT-STUB` world type, so the 3x3
+    /// neighborhood around the decorated chunk is mirrored into one, decorated,
+    /// and the blocks are copied back. The generator does the actual work.
+    pub fn decorate_chunk(
+        generator: &TerrainGenerator,
+        world_map: &mut World,
+        chunk_x: i32,
+        chunk_z: i32,
+    ) {
+        let mut generator_world = GeneratorWorld::new();
+        for dx in -1..=1 {
+            for dz in -1..=1 {
+                let Some(chunk) = world_map.get_chunk(chunk_x + dx, chunk_z + dz) else {
+                    continue;
+                };
+                let mut generator_chunk = GeneratorChunk::new(chunk.x, chunk.z);
+                generator_chunk.blocks = chunk.blocks;
+                generator_chunk.temperature = chunk.temperature;
+                generator_chunk.humidity = chunk.humidity;
+                generator_world
+                    .chunks
+                    .insert((chunk.x, chunk.z), generator_chunk);
             }
         }
 
-        pub fn decorate_chunk(&self, _world_map: &mut World, _chunk_x: i32, _chunk_z: i32) {}
+        let _ = generator.decorate_chunk(&mut generator_world, chunk_x, chunk_z);
+
+        for ((x, z), generator_chunk) in generator_world.chunks {
+            if let Some(chunk) = world_map.get_chunk_mut(x, z) {
+                chunk.blocks = generator_chunk.blocks;
+            }
+        }
     }
 }
 
-use block::Block;
-use chunk::{Chunk, HEIGHT, WIDTH};
 use world::World;
 
 pub const MAX_LEVEL: u8 = 15;
@@ -655,10 +411,10 @@ pub fn generate_height_map(chunk: &mut Chunk) {
     for x in 0..WIDTH {
         for z in 0..WIDTH {
             let mut y: usize = HEIGHT - 1;
-            while y > 0 && opacity(chunk.get_block(x, y - 1, z)) == 0 {
+            while y > 0 && opacity(chunk.get_block(x as u32, (y - 1) as u32, z as u32)) == 0 {
                 y -= 1;
             }
-            chunk.set_height_value(x, z, y as u8);
+            chunk.set_height_value(x as u32, z as u32, y as u8);
         }
     }
 }
@@ -671,9 +427,9 @@ pub fn generate_skylight_map(chunk: &mut Chunk) {
             let mut level: i32 = MAX_LEVEL as i32;
             let mut y: i32 = HEIGHT as i32 - 1;
             loop {
-                level -= opacity(chunk.get_block(x, y as usize, z)) as i32;
+                level -= opacity(chunk.get_block(x as u32, y as u32, z as u32)) as i32;
                 if level > 0 {
-                    chunk.set_sky_light(x, y as usize, z, level as u8);
+                    chunk.set_sky_light(x as u32, y as u32, z as u32, level as u8);
                 }
                 y -= 1;
                 if y <= 0 || level <= 0 {
@@ -766,16 +522,16 @@ fn sky_can_spread(chunk: &Chunk, lx: usize, ly: usize, lz: usize, sky_floor: u8)
         return true;
     }
     let last = WIDTH - 1;
-    if lx > 0 && chunk.get_height_value(lx - 1, lz) as usize > ly {
+    if lx > 0 && chunk.get_height_value(lx as u32 - 1, lz as u32) as usize > ly {
         return true;
     }
-    if lx < last && chunk.get_height_value(lx + 1, lz) as usize > ly {
+    if lx < last && chunk.get_height_value(lx as u32 + 1, lz as u32) as usize > ly {
         return true;
     }
-    if lz > 0 && chunk.get_height_value(lx, lz - 1) as usize > ly {
+    if lz > 0 && chunk.get_height_value(lx as u32, lz as u32 - 1) as usize > ly {
         return true;
     }
-    if lz < last && chunk.get_height_value(lx, lz + 1) as usize > ly {
+    if lz < last && chunk.get_height_value(lx as u32, lz as u32 + 1) as usize > ly {
         return true;
     }
     false
@@ -789,8 +545,8 @@ pub fn relight_chunk(world_map: &mut World, chunk_x: i32, chunk_z: i32) {
     {
         let chunk = world_map.get_chunk_mut(chunk_x, chunk_z).unwrap();
         generate_height_map(chunk);
-        chunk.sky_light = chunk::NibbleArray::default();
-        chunk.block_light = chunk::NibbleArray::default();
+        chunk.sky_light = NibbleArray::default();
+        chunk.block_light = NibbleArray::default();
     }
 
     let min_x = chunk_x * WIDTH as i32;
@@ -813,21 +569,21 @@ pub fn relight_chunk(world_map: &mut World, chunk_x: i32, chunk_z: i32) {
         let chunk = world_map.get_chunk_mut(chunk_x, chunk_z).unwrap();
         for lx in 0..WIDTH {
             for lz in 0..WIDTH {
-                let sky_floor = chunk.get_height_value(lx, lz);
+                let sky_floor = chunk.get_height_value(lx as u32, lz as u32);
                 let x = min_x + lx as i32;
                 let z = min_z + lz as i32;
 
                 for ly in 0..HEIGHT {
                     let y = ly as i32;
                     if ly >= sky_floor as usize {
-                        chunk.set_sky_light(lx, ly, lz, MAX_LEVEL);
+                        chunk.set_sky_light(lx as u32, ly as u32, lz as u32, MAX_LEVEL);
                         if sky_can_spread(chunk, lx, ly, lz, sky_floor) {
                             sky.seed(BlockPos::new(x, y, z));
                         }
                     }
-                    let emitted = emission(chunk.get_block(lx, ly, lz));
+                    let emitted = emission(chunk.get_block(lx as u32, ly as u32, lz as u32));
                     if emitted > 0 {
-                        chunk.set_block_light(lx, ly, lz, emitted);
+                        chunk.set_block_light(lx as u32, ly as u32, lz as u32, emitted);
                         lamps.seed(BlockPos::new(x, y, z));
                     }
                 }
@@ -896,8 +652,8 @@ fn seed_border(
             let lz = side.local_z.unwrap_or(along);
             for ly in 0..HEIGHT {
                 let level = match propagation.kind {
-                    Kind::Sky => neighbor.get_sky_light(lx, ly, lz),
-                    Kind::Block => neighbor.get_block_light(lx, ly, lz),
+                    Kind::Sky => neighbor.get_sky_light(lx as u32, ly as u32, lz as u32),
+                    Kind::Block => neighbor.get_block_light(lx as u32, ly as u32, lz as u32),
                 };
                 if level > 1 {
                     propagation.seed(BlockPos::new(
@@ -914,7 +670,8 @@ fn seed_border(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use world::TerrainGenerator;
+    use rosebed_block::block::door_top_bit;
+    use rosebed_terrain::terrain_generator::TerrainGenerator;
 
     #[test]
     fn light_opacity_follows_is_opaque_cube_not_the_material() {
@@ -936,7 +693,7 @@ mod tests {
             let chunk = world_map.create_chunk(0, 0);
             for x in 0..WIDTH {
                 for z in 0..WIDTH {
-                    chunk.set_block(x, 0, z, Block::stone);
+                    chunk.set_block(x as u32, 0, z as u32, Block::stone);
                 }
             }
         }
@@ -955,9 +712,9 @@ mod tests {
             let chunk = world_map.create_chunk(0, 0);
             for x in 0..WIDTH {
                 for z in 0..WIDTH {
-                    chunk.set_block(x, 0, z, Block::stone);
+                    chunk.set_block(x as u32, 0, z as u32, Block::stone);
                     if x > 0 {
-                        chunk.set_block(x, 2, z, Block::stone);
+                        chunk.set_block(x as u32, 2, z as u32, Block::stone);
                     }
                 }
             }
@@ -978,9 +735,9 @@ mod tests {
             let chunk = world_map.create_chunk(0, 0);
             for x in 0..WIDTH {
                 for z in 0..WIDTH {
-                    chunk.set_block(x, 0, z, Block::stone);
-                    chunk.set_block(x, 1, z, Block::stationary_water);
-                    chunk.set_block(x, 2, z, Block::stationary_water);
+                    chunk.set_block(x as u32, 0, z as u32, Block::stone);
+                    chunk.set_block(x as u32, 1, z as u32, Block::stationary_water);
+                    chunk.set_block(x as u32, 2, z as u32, Block::stationary_water);
                 }
             }
         }
@@ -1000,7 +757,7 @@ mod tests {
             for x in 0..WIDTH {
                 for z in 0..WIDTH {
                     for y in 0..8 {
-                        chunk.set_block(x, y, z, Block::stone);
+                        chunk.set_block(x as u32, y, z as u32, Block::stone);
                     }
                 }
             }
@@ -1031,7 +788,7 @@ mod tests {
             for x in 0..WIDTH {
                 for z in 0..WIDTH {
                     for y in 0..8 {
-                        chunk.set_block(x, y, z, Block::netherrack);
+                        chunk.set_block(x as u32, y, z as u32, Block::netherrack);
                     }
                 }
             }
@@ -1057,7 +814,7 @@ mod tests {
             for x in 0..WIDTH {
                 for z in 0..WIDTH {
                     for y in 0..2 {
-                        open.set_block(x, y, z, Block::stone);
+                        open.set_block(x as u32, y, z as u32, Block::stone);
                     }
                 }
             }
@@ -1067,9 +824,9 @@ mod tests {
             for x in 0..WIDTH {
                 for z in 0..WIDTH {
                     for y in 0..2 {
-                        roofed.set_block(x, y, z, Block::stone);
+                        roofed.set_block(x as u32, y, z as u32, Block::stone);
                     }
-                    roofed.set_block(x, 3, z, Block::stone);
+                    roofed.set_block(x as u32, 3, z as u32, Block::stone);
                 }
             }
         }
@@ -1084,7 +841,7 @@ mod tests {
 
     #[test]
     fn a_generated_chunk_is_lit_down_to_its_surface_and_dark_at_bedrock() {
-        let generator = TerrainGenerator::init(1);
+        let generator = TerrainGenerator::new(1);
         let mut world_map = World::new();
         world_map.ensure_decorated(&generator, 0, 0);
 
@@ -1092,7 +849,7 @@ mod tests {
         let mut lit_surfaces: u32 = 0;
         for x in 0..WIDTH {
             for z in 0..WIDTH {
-                let surface = chunk.get_height_value(x, z);
+                let surface = chunk.get_height_value(x as u32, z as u32);
                 assert!(surface > 0);
                 if world_map.get_sky_light(BlockPos::new(x as i32, surface as i32, z as i32))
                     == MAX_LEVEL
@@ -1113,7 +870,7 @@ mod tests {
             for x in 0..WIDTH {
                 for z in 0..WIDTH {
                     for y in 0..12 {
-                        chunk.set_block(x, y, z, Block::stone);
+                        chunk.set_block(x as u32, y, z as u32, Block::stone);
                     }
                 }
             }
@@ -1137,12 +894,12 @@ mod tests {
             for x in 0..WIDTH {
                 for z in 0..WIDTH {
                     for y in 0..12 {
-                        chunk.set_block(x, y, z, Block::stone);
+                        chunk.set_block(x as u32, y, z as u32, Block::stone);
                     }
                 }
             }
             chunk.set_block(8, 13, 8, Block::door_wood);
-            chunk.set_block_metadata(8, 13, 8, 1 | block::door_top_bit);
+            chunk.set_block_metadata(8, 13, 8, 1 | door_top_bit);
             chunk.set_block(8, 12, 8, Block::door_wood);
             chunk.set_block_metadata(8, 12, 8, 1);
         }
@@ -1161,7 +918,7 @@ mod tests {
             let chunk = world_map.create_chunk(0, 0);
             for x in 0..WIDTH {
                 for z in 0..WIDTH {
-                    chunk.set_block(x, 0, z, Block::stone);
+                    chunk.set_block(x as u32, 0, z as u32, Block::stone);
                 }
             }
             chunk.set_block(8, 1, 8, Block::stairs_cobblestone);
@@ -1180,7 +937,7 @@ mod tests {
             let chunk = world_map.create_chunk(0, 0);
             for x in 0..WIDTH {
                 for z in 0..WIDTH {
-                    chunk.set_block(x, 0, z, Block::stone);
+                    chunk.set_block(x as u32, 0, z as u32, Block::stone);
                 }
             }
             chunk.set_block(8, 1, 8, Block::slab);
@@ -1200,7 +957,7 @@ mod tests {
             for x in 0..WIDTH {
                 for z in 0..WIDTH {
                     for y in 0..=3 {
-                        chunk.set_block(x, y, z, Block::stone);
+                        chunk.set_block(x as u32, y, z as u32, Block::stone);
                     }
                 }
             }
@@ -1226,7 +983,7 @@ mod tests {
             for x in 0..WIDTH {
                 for z in 0..WIDTH {
                     for y in 0..=4 {
-                        chunk.set_block(x, y, z, Block::stone);
+                        chunk.set_block(x as u32, y, z as u32, Block::stone);
                     }
                 }
             }
@@ -1246,7 +1003,7 @@ mod tests {
             let chunk = world_map.create_chunk(0, 0);
             for x in 0..WIDTH {
                 for z in 0..WIDTH {
-                    chunk.set_block(x, 0, z, Block::stone);
+                    chunk.set_block(x as u32, 0, z as u32, Block::stone);
                 }
             }
             chunk.set_block(8, 1, 8, Block::pressure_plate_stone);
@@ -1262,5 +1019,72 @@ mod tests {
             BRIGHTNESS_TABLE[MAX_LEVEL as usize],
             brightness_at(&world_map, BlockPos::new(8, 1, 8), 0)
         );
+    }
+
+    #[test]
+    fn the_engine_agrees_with_rosebed_worlds_embedded_light_port() {
+        use rosebed_world::block_shim::Block as WorldBlock;
+        use rosebed_world::world::World as WorldCrate;
+
+        let mut ours = World::new();
+        let mut theirs = WorldCrate::new();
+
+        {
+            let chunk = ours.create_chunk(0, 0);
+            for x in 0..WIDTH as u32 {
+                for z in 0..WIDTH as u32 {
+                    chunk.set_block(x, 0, z, Block::stone);
+                    if x > 0 {
+                        chunk.set_block(x, 2, z, Block::stone);
+                    }
+                }
+            }
+            chunk.set_block(8, 1, 8, Block::stationary_water);
+            chunk.set_block(4, 1, 4, Block::torch);
+            chunk.set_block(10, 1, 10, Block::stairs_wood);
+            chunk.set_block(12, 1, 12, Block::glowstone);
+        }
+        {
+            let source = ours.get_chunk(0, 0).unwrap();
+            let target = theirs.create_chunk(0, 0);
+            for x in 0..WIDTH as u32 {
+                for y in 0..HEIGHT as u32 {
+                    for z in 0..WIDTH as u32 {
+                        target.set_block(
+                            x,
+                            y,
+                            z,
+                            WorldBlock::from_u8(source.get_block(x, y, z).id()),
+                        );
+                    }
+                }
+            }
+        }
+
+        relight_chunk(&mut ours, 0, 0);
+        rosebed_world::light_shim::relight_chunk(&mut theirs, 0, 0);
+
+        for x in -(WIDTH as i32)..2 * WIDTH as i32 {
+            for y in 0..HEIGHT as i32 {
+                for z in -(WIDTH as i32)..2 * WIDTH as i32 {
+                    let pos = BlockPos::new(x, y, z);
+                    assert_eq!(
+                        ours.get_sky_light(pos),
+                        theirs.get_sky_light(pos),
+                        "sky light at {pos:?}"
+                    );
+                    assert_eq!(
+                        ours.get_block_light(pos),
+                        theirs.get_block_light(pos),
+                        "block light at {pos:?}"
+                    );
+                    assert_eq!(
+                        level_at(&ours, pos),
+                        rosebed_world::light_shim::level_at(&theirs, pos),
+                        "level at {pos:?}"
+                    );
+                }
+            }
+        }
     }
 }

@@ -426,7 +426,10 @@ dependencies = [
 name = "rosebed-fluid"
 version = "0.1.0"
 dependencies = [
+ "rosebed-block",
+ "rosebed-chunk",
  "rosebed-core",
+ "rosebed-world",
 ]
 
 [[package]]
@@ -523,7 +526,11 @@ dependencies = [
 name = "rosebed-light"
 version = "0.1.0"
 dependencies = [
+ "rosebed-block",
+ "rosebed-chunk",
  "rosebed-core",
+ "rosebed-terrain",
+ "rosebed-world",
 ]
 
 [[package]]
