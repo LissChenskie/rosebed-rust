@@ -2780,7 +2780,7 @@ mod tests {
     }
 
     #[test]
-    fn drain() {
+    fn drain_reads_whole_packets_and_leaves_the_partial_tail() {
         let first = encode_alloc(&Packet::Chat { message: "hello".to_string() }).unwrap();
         let second = encode_alloc(&Packet::BlockItemSwitch { slot: 3 }).unwrap();
 

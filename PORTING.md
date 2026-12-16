@@ -83,7 +83,7 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/math/root.zig` | 0,3 | not started |
 | `src/math/util.zig` | 3,9 | done |
 | `src/math/Vec3.zig` | 9,2 | done |
-| `src/net/packet.zig` | 79,3 | in progress |
+| `src/net/packet.zig` | 79,3 | done |
 | `src/net/root.zig` | 0,1 | not started |
 | `src/net/websocket.zig` | 7 | done |
 | `src/remote/Connection.zig` | 58,5 | not started |
@@ -171,11 +171,11 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/world/farming.zig` | 14,6 | not started |
 | `src/world/fluid.zig` | 23,2 | not started |
 | `src/world/furnace.zig` | 10,3 | not started |
-| `src/world/gen/biome.zig` | 1,8 | not started |
+| `src/world/gen/biome.zig` | 1,8 | done |
 | `src/world/gen/caves.zig` | 13,2 | not started |
-| `src/world/gen/Climate.zig` | 4,5 | not started |
+| `src/world/gen/Climate.zig` | 4,5 | done |
 | `src/world/gen/decorate.zig` | 49,1 | not started |
-| `src/world/gen/density.zig` | 2,6 | not started |
+| `src/world/gen/density.zig` | 2,6 | done |
 | `src/world/gen/dungeons.zig` | 11,3 | not started |
 | `src/world/gen/generator.zig` | 4,2 | not started |
 | `src/world/gen/lakes.zig` | 9,2 | not started |

@@ -4,6 +4,3 @@ description = "Rust port of rosebed's network packet codec."
 version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-only"
-
-# Standalone crate: keep cargo from trying to join the parent workspace.
-[workspace]
