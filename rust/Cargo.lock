@@ -149,6 +149,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rosebed-game-physics"
+version = "0.1.0"
+dependencies = [
+ "rosebed-core",
+]
+
+[[package]]
 name = "rosebed-item"
 version = "0.1.0"
 dependencies = [
