@@ -3,567 +3,109 @@
 //! Port conventions shared with the rest of `rust/`:
 //! - `gpa: std.mem.Allocator` parameters are not carried over; Rust mesh
 //!   memory is a `Vec` and `deinit` is `Drop`.
-//! - The generated `gl` OpenGL bindings are not ported, so the functions that
-//!   call them take a `&mut dyn gl::Gl` (see the shim below).
+//! - The generated `gl` OpenGL bindings are replaced by the workspace
+//!   [`rosebed_gl::Gl`] trait.
 //! - Fonts are passed by reference (`&Font`) because the original struct is a
 //!   256-byte table copied by value in Zig.
 
 use std::f32::consts::PI;
 
+use rosebed_atlas::atlas::{tile_uv, Atlas, Uv};
+use rosebed_block::block::{self, Block, Bounds, FaceTextures, Side};
+use rosebed_chunk_renderer::gpu_mesh::GpuMesh;
+use rosebed_font::font::Font;
+use rosebed_gl::constants::{
+    BLEND, DEPTH_TEST, ONE_MINUS_SRC_ALPHA, SRC_ALPHA, TEXTURE0, TEXTURE_2D,
+};
+use rosebed_gl::Gl;
+use rosebed_inventory::inventory::{self, ItemStack};
+use rosebed_render_core::mesh_builder::MeshBuilder;
+use rosebed_render_gl::colorizer;
+use rosebed_render_gl::shader::{Shader, Uniform};
+use rosebed_textures::textures::Textures;
+
+pub use rosebed_render_core::mesh_builder::Vertex;
+
 // ---------------------------------------------------------------------------
-// Local shims for dependencies that are not ported yet.
+// Bridges to the GL traits the ported render crates still expose.
 // ---------------------------------------------------------------------------
 
-// PORT-STUB: `MeshBuilder` (src/render/MeshBuilder.zig) is ported in
-// rosebed-render-core, but this standalone crate only depends on rosebed-core,
-// so the subset gui.zig uses is repeated here.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Vertex {
-    pub x: f32,
-    pub y: f32,
-    pub z: f32,
-    pub u: f32,
-    pub v: f32,
-    pub color: [u8; 4],
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct MeshBuilder {
-    pub vertices: Vec<Vertex>,
-    pub indices: Vec<u32>,
-}
-
-impl MeshBuilder {
-    pub fn new() -> MeshBuilder {
-        MeshBuilder::default()
-    }
-
-    pub fn quad_shaded(
-        &mut self,
-        positions: [[f32; 3]; 4],
-        uvs: [[f32; 2]; 4],
-        colors: [[u8; 4]; 4],
-    ) {
-        let base = u32::try_from(self.vertices.len()).expect("vertex count exceeds u32");
-        for index in 0..4 {
-            self.vertices.push(Vertex {
-                x: positions[index][0],
-                y: positions[index][1],
-                z: positions[index][2],
-                u: uvs[index][0],
-                v: uvs[index][1],
-                color: colors[index],
-            });
-        }
-        self.indices
-            .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
-    }
-
-    pub fn quad(&mut self, positions: [[f32; 3]; 4], uvs: [[f32; 2]; 4], color: [u8; 4]) {
-        self.quad_shaded(positions, uvs, [color; 4]);
-    }
-
-    /// Mirrors the original's explicit teardown; Rust would drop the buffers.
-    pub fn deinit(&mut self) {
-        self.vertices.clear();
-        self.indices.clear();
-    }
-}
-
-// PORT-STUB: the generated `gl` OpenGL bindings are not ported. Only the entry
-// points gui.zig reaches are declared here, behind a trait.
-pub mod gl {
-    pub const DEPTH_TEST: u32 = 0x0B71;
-    pub const BLEND: u32 = 0x0BE2;
-    pub const SRC_ALPHA: u32 = 0x0302;
-    pub const ONE_MINUS_SRC_ALPHA: u32 = 0x0303;
-    pub const TEXTURE0: u32 = 0x84C0;
-    pub const TEXTURE_2D: u32 = 0x0DE1;
-    pub const FALSE: u8 = 0;
-
-    pub trait Gl {
-        fn disable(&mut self, cap: u32);
-        fn enable(&mut self, cap: u32);
-        fn blend_func(&mut self, sfactor: u32, dfactor: u32);
-        fn active_texture(&mut self, texture: u32);
-        fn bind_texture(&mut self, target: u32, texture: u32);
-        fn use_program(&mut self, program: u32);
-        fn uniform_1i(&mut self, location: i32, value: i32);
-        fn uniform_1f(&mut self, location: i32, value: f32);
-        fn uniform_4f(&mut self, location: i32, v0: f32, v1: f32, v2: f32, v3: f32);
-        fn uniform_matrix_4fv(
-            &mut self,
-            location: i32,
-            count: i32,
-            transpose: u8,
-            value: &[f32; 16],
-        );
-    }
-}
-
-use gl::{BLEND, DEPTH_TEST, FALSE, ONE_MINUS_SRC_ALPHA, SRC_ALPHA, TEXTURE_2D, TEXTURE0};
-
-// PORT-STUB: `Atlas` (src/render/Atlas.zig) is not ported. The tile UV math is
-// pure and mirrored here; the GL texture handle is kept as an id.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Atlas {
-    pub texture: u32,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Uv {
-    pub u0: f32,
-    pub v0: f32,
-    pub u1: f32,
-    pub v1: f32,
-}
-
-impl Atlas {
-    pub const TILES_PER_ROW: u8 = 16;
-    pub const TILE_PIXELS: u8 = 16;
-    pub const TILE_COUNT: usize = 256;
-
-    pub fn tile_uv(index: u8) -> Uv {
-        let tile_size: f32 = 1.0 / f32::from(Self::TILES_PER_ROW);
-        let col = f32::from(index % Self::TILES_PER_ROW);
-        let row = f32::from(index / Self::TILES_PER_ROW);
-        Uv {
-            u0: col * tile_size,
-            v0: row * tile_size,
-            u1: (col + 1.0) * tile_size,
-            v1: (row + 1.0) * tile_size,
-        }
-    }
-
-    pub fn bind(&self, gl: &mut dyn gl::Gl) {
-        gl.bind_texture(TEXTURE_2D, self.texture);
-    }
-
-    pub fn deinit(&self) {}
-}
-
-// PORT-STUB: `Font` (src/render/Font.zig) is not ported. The glyph metrics and
-// UV math are pure and mirrored here; loading the glyph atlas (SDL/GL) is not.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Font {
-    pub texture: u32,
-    pub char_width: [u8; 256],
-}
-
-impl Font {
-    pub const GLYPH_SIZE: f32 = 8.0;
-    pub const GLYPH_DRAW_SIZE: f32 = 7.99;
-    pub const TEXTURE_SIZE: f32 = 128.0;
-    pub const COLS_PER_ROW: u8 = 16;
-
-    pub fn glyph_uv(c: u8) -> Uv {
-        let col = f32::from(c % Self::COLS_PER_ROW);
-        let row = f32::from(c / Self::COLS_PER_ROW);
-        Uv {
-            u0: col * Self::GLYPH_SIZE / Self::TEXTURE_SIZE,
-            v0: row * Self::GLYPH_SIZE / Self::TEXTURE_SIZE,
-            u1: (col * Self::GLYPH_SIZE + Self::GLYPH_DRAW_SIZE) / Self::TEXTURE_SIZE,
-            v1: (row * Self::GLYPH_SIZE + Self::GLYPH_DRAW_SIZE) / Self::TEXTURE_SIZE,
-        }
-    }
-
-    pub fn string_width(&self, text: &[u8]) -> u32 {
-        let mut total: u32 = 0;
-        for &c in text {
-            total += u32::from(self.char_width[c as usize]);
-        }
-        total
-    }
-
-    pub fn bind(&self, gl: &mut dyn gl::Gl) {
-        gl.bind_texture(TEXTURE_2D, self.texture);
-    }
-
-    pub fn deinit(&self) {}
-}
-
-/// Anything `drawTexturedMesh` can bind: an `Atlas` or a `Font`.
+/// Anything `draw_textured_mesh` can bind: an atlas or the font.
 pub trait Texture {
-    fn bind(&self, gl: &mut dyn gl::Gl);
+    fn bind(&self, gl: &mut dyn Gl);
 }
 
 impl Texture for Atlas {
-    fn bind(&self, gl: &mut dyn gl::Gl) {
+    fn bind(&self, gl: &mut dyn Gl) {
         Atlas::bind(self, gl);
     }
 }
 
 impl Texture for Font {
-    fn bind(&self, gl: &mut dyn gl::Gl) {
-        Font::bind(self, gl);
+    fn bind(&self, gl: &mut dyn Gl) {
+        // PORT-STUB: rosebed-font still binds through its own local `Gl` shim
+        // trait; the texture handle is public, so bind it directly.
+        gl.bind_texture(TEXTURE_2D, self.texture);
     }
 }
 
-// PORT-STUB: `Shader` (src/render/Shader.zig) is ported in rosebed-render-gl,
-// but this standalone crate only depends on rosebed-core. The uniform layout is
-// mirrored; the program and its locations are plain data.
-pub const DEFAULT_ALPHA_CUTOFF: f32 = 0.1;
-pub const UNIFORM_COUNT: usize = 13;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(usize)]
-pub enum Uniform {
-    UAlphaCutoff,
-    UAlphaTest,
-    UAtlas,
-    UFogColor,
-    UFogDensity,
-    UFogEnabled,
-    UFogEnd,
-    UFogExponential,
-    UFogStart,
-    UModelOffset,
-    UTextured,
-    UTint,
-    UViewProj,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Shader {
-    pub program: u32,
-    locations: [i32; UNIFORM_COUNT],
-}
-
-impl Shader {
-    pub fn new(program: u32, locations: [i32; UNIFORM_COUNT]) -> Shader {
-        Shader { program, locations }
-    }
-
-    fn location_of(&self, name: Uniform) -> i32 {
-        self.locations[name as usize]
-    }
-
-    pub fn use_(&self, gl: &mut dyn gl::Gl) {
-        gl.use_program(self.program);
-        self.set_float(gl, Uniform::UAlphaCutoff, DEFAULT_ALPHA_CUTOFF);
-    }
-
-    pub fn set_mat4(&self, gl: &mut dyn gl::Gl, name: Uniform, value: [f32; 16]) {
-        let location = self.location_of(name);
-        gl.uniform_matrix_4fv(location, 1, FALSE, &value);
-    }
-
-    pub fn set_int(&self, gl: &mut dyn gl::Gl, name: Uniform, value: i32) {
-        let location = self.location_of(name);
-        gl.uniform_1i(location, value);
-    }
-
-    pub fn set_float(&self, gl: &mut dyn gl::Gl, name: Uniform, value: f32) {
-        let location = self.location_of(name);
-        gl.uniform_1f(location, value);
-    }
-
-    pub fn set_vec4(&self, gl: &mut dyn gl::Gl, name: Uniform, value: [f32; 4]) {
-        let location = self.location_of(name);
-        gl.uniform_4f(location, value[0], value[1], value[2], value[3]);
-    }
-
-    pub fn deinit(&self) {}
-}
-
-// PORT-STUB: `Textures` (src/render/Textures.zig) is not ported. Only the two
-// atlases these three modules touch are modelled.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Textures {
-    pub gui: Atlas,
-    pub dirt: Atlas,
-}
-
-// PORT-STUB: `GpuMesh` (src/render/GpuMesh.zig) is not ported; uploading needs
-// the gl bindings, so the shim only records the draw size.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct GpuMesh {
-    pub index_count: i32,
-}
-
-impl GpuMesh {
-    pub fn upload(mesh: &MeshBuilder) -> GpuMesh {
-        GpuMesh {
-            index_count: i32::try_from(mesh.indices.len()).expect("index count exceeds i32"),
-        }
-    }
-
-    pub fn draw(&self) {}
-
-    pub fn deinit(&self) {}
-}
-
-// PORT-STUB: `world` (rosebed-world) is not ported. Only the block registry
-// surface gui.zig touches is modelled, for the block ids it names; every other
-// id falls back to `Block::Other` with air-like defaults.
-pub mod world {
-    pub mod block {
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub enum Side {
-            Down,
-            Up,
-            North,
-            South,
-            West,
-            East,
-        }
-
-        impl Side {
-            pub fn index(self) -> usize {
-                match self {
-                    Side::Down => 0,
-                    Side::Up => 1,
-                    Side::North => 2,
-                    Side::South => 3,
-                    Side::West => 4,
-                    Side::East => 5,
-                }
-            }
-        }
-
-        #[derive(Clone, Copy, Debug, PartialEq)]
-        pub struct Bounds {
-            pub min: [f32; 3],
-            pub max: [f32; 3],
-        }
-
-        /// `std.EnumArray(Side, u8)`.
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub struct FaceTextures([u8; 6]);
-
-        impl FaceTextures {
-            pub fn init_fill(tile: u8) -> FaceTextures {
-                FaceTextures([tile; 6])
-            }
-
-            pub fn from_tiles(tiles: [u8; 6]) -> FaceTextures {
-                FaceTextures(tiles)
-            }
-
-            pub fn get(self, side: Side) -> u8 {
-                self.0[side.index()]
-            }
-
-            pub fn set(&mut self, side: Side, tile: u8) {
-                self.0[side.index()] = tile;
-            }
-        }
-
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub enum Block {
-            Stone,
-            Leaves,
-            Trapdoor,
-            Log,
-            Wool,
-            Slab,
-            SlabDouble,
-            /// Any block id the shim does not model.
-            Other(u8),
-        }
-
-        pub const FULL_CUBE_BOX: [Bounds; 1] = [Bounds {
-            min: [0.0, 0.0, 0.0],
-            max: [1.0, 1.0, 1.0],
-        }];
-
-        pub const TRAPDOOR_THICKNESS: f32 = 3.0 / 16.0;
-        const TRAPDOOR_TILE: u8 = 84;
-
-        pub const TRAPDOOR_ITEM_BOXES: [Bounds; 1] = [Bounds {
-            min: [0.0, 0.5 - TRAPDOOR_THICKNESS / 2.0, 0.0],
-            max: [1.0, 0.5 + TRAPDOOR_THICKNESS / 2.0, 1.0],
-        }];
-
-        const SLAB_ITEM_BOXES: [Bounds; 1] = [Bounds {
-            min: [0.0, 0.0, 0.0],
-            max: [1.0, 0.5, 1.0],
-        }];
-
-        fn uniform(tile: u8) -> FaceTextures {
-            FaceTextures::init_fill(tile)
-        }
-
-        fn top_and_side(top: u8, bottom: u8, side: u8) -> FaceTextures {
-            FaceTextures::from_tiles([bottom, top, side, side, side, side])
-        }
-
-        impl Block {
-            pub fn side_inset(self) -> f32 {
-                // The modelled ids all have a 0 inset (cactus's 1/16 is not modelled).
-                0.0
-            }
-
-            pub fn item_render_boxes(self) -> &'static [Bounds] {
-                match self {
-                    Block::Trapdoor => &TRAPDOOR_ITEM_BOXES,
-                    Block::Slab => &SLAB_ITEM_BOXES,
-                    _ => &FULL_CUBE_BOX,
-                }
-            }
-
-            pub fn face_textures(self) -> FaceTextures {
-                match self {
-                    Block::Stone => uniform(1),
-                    Block::Leaves => uniform(52),
-                    Block::Log => top_and_side(21, 21, 20),
-                    Block::Wool => uniform(wool_tile(0)),
-                    Block::Trapdoor => uniform(TRAPDOOR_TILE),
-                    Block::Slab | Block::SlabDouble => slab_textures(0),
-                    Block::Other(_) => uniform(0),
-                }
-            }
-
-            pub fn flat_item_tile(self, _metadata: u8) -> Option<u8> {
-                // PORT-STUB: `shape()` is not modelled. Every id this shim
-                // represents is a cube, slab or plate, and none renders flat.
-                None
-            }
-        }
-
-        pub fn wool_tile(metadata: u8) -> u8 {
-            if metadata == 0 {
-                return 64;
-            }
-            let inverted: u8 = !metadata;
-            let extra = u32::from((inverted & 8) >> 3) + u32::from(inverted & 7) * 16;
-            (113 + extra) as u8
-        }
-
-        pub fn log_side_tile(metadata: u8) -> u8 {
-            match metadata {
-                1 => 116,
-                2 => 117,
-                _ => 20,
-            }
-        }
-
-        pub fn slab_textures(metadata: u8) -> FaceTextures {
-            match metadata {
-                1 => top_and_side(176, 208, 192),
-                2 => uniform(4),
-                3 => uniform(16),
-                _ => top_and_side(6, 6, 5),
-            }
-        }
-    }
-
-    pub use block::Block;
-}
-
-// PORT-STUB: `Colorizer` (src/render/Colorizer.zig) is ported in
-// rosebed-render-gl, but this crate only depends on rosebed-core, so the
-// constants `renderColor` reads are repeated here.
-pub mod colorizer {
-    pub const WHITE: [u8; 3] = [255, 255, 255];
-    pub const PINE: [u8; 3] = unpack(6396257);
-    pub const BIRCH: [u8; 3] = unpack(8431445);
-    pub const FOLIAGE_DEFAULT: [u8; 3] = unpack(4764952);
-
-    const fn unpack(color: u32) -> [u8; 3] {
-        [
-            ((color >> 16) & 255) as u8,
-            ((color >> 8) & 255) as u8,
-            (color & 255) as u8,
-        ]
+/// `Font.glyphUv` returns the font crate's own `Uv`; convert it to the atlas
+/// `Uv` the mesh helpers take.
+fn glyph_uv(c: u8) -> Uv {
+    let uv = Font::glyph_uv(c);
+    Uv {
+        u0: uv.u0,
+        v0: uv.v0,
+        u1: uv.u1,
+        v1: uv.v1,
     }
 }
 
-// PORT-STUB: `chunk_mesher` (src/render/chunk_mesher.zig) is not ported; only
-// the two helpers gui.zig calls are extracted.
-pub mod chunk_mesher {
-    use super::colorizer;
-    use super::world::block::{Block, Bounds};
-
-    pub fn render_color(id: Block, metadata: u8) -> [u8; 3] {
-        match id {
-            Block::Leaves => {
-                if (metadata & 1) == 1 {
-                    colorizer::PINE
-                } else if (metadata & 2) == 2 {
-                    colorizer::BIRCH
-                } else {
-                    colorizer::FOLIAGE_DEFAULT
-                }
-            }
-            _ => colorizer::WHITE,
-        }
+/// `chunk_mesher.renderColor`, rebuilt on the real block registry and
+/// colorizer.
+fn render_color(id: Block, metadata: u8) -> [u8; 3] {
+    if id != Block::leaves {
+        return colorizer::WHITE;
     }
-
-    pub fn cropped_uv(edge: f32, opposite: f32, bounds: Bounds, axis: usize, corner: f32) -> f32 {
-        let inset = if corner == 0.0 {
-            bounds.min[axis]
-        } else {
-            1.0 - bounds.max[axis]
-        };
-        edge + inset * (opposite - edge)
+    if metadata & 1 == 1 {
+        colorizer::PINE
+    } else if metadata & 2 == 2 {
+        colorizer::BIRCH
+    } else {
+        colorizer::FOLIAGE_DEFAULT
     }
 }
 
-// PORT-STUB: `game.Inventory` / `world.Stack` / `world.Item` are not ported.
-// Only the stack surface gui.zig touches is modelled.
-pub mod game {
-    pub mod inventory {
-        use super::super::world::block;
-
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub struct ItemStack {
-            pub id: Id,
-            pub count: u8,
-            pub meta: u16,
-        }
-
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub enum Id {
-            Block(block::Block),
-            Item(Item),
-        }
-
-        /// `world.item.Item` is an enum of every item id; the shim is just the
-        /// numeric id.
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub struct Item(pub u16);
-
-        impl Item {
-            pub fn icon_tile(self, _damage: u16) -> Option<u8> {
-                // PORT-STUB: the item registry is not modelled.
-                None
-            }
-
-            pub fn max_damage(self) -> u16 {
-                // PORT-STUB: the item registry is not modelled.
-                0
-            }
-        }
-
-        impl ItemStack {
-            pub fn block_meta(self) -> u8 {
-                (self.meta & 0xF) as u8
-            }
-
-            pub fn max_damage(self) -> u16 {
-                match self.id {
-                    Id::Block(_) => 0,
-                    Id::Item(id) => id.max_damage(),
-                }
-            }
-
-            pub fn is_damaged(self) -> bool {
-                self.max_damage() > 0 && self.meta > 0
-            }
-        }
-    }
-
-    pub use inventory::ItemStack;
+// PORT-STUB: `rosebed-chunk-mesher`'s `cropped_uv` is still typed on its local
+// `world.Bounds` shim, so convert the real block `Bounds` at the call.
+fn cropped_uv(edge: f32, opposite: f32, bounds: Bounds, axis: usize, corner: f32) -> f32 {
+    rosebed_chunk_mesher::chunk_mesher::cropped_uv(
+        edge,
+        opposite,
+        rosebed_chunk_mesher::shims::world::Bounds {
+            min: bounds.min,
+            max: bounds.max,
+        },
+        axis,
+        corner,
+    )
 }
 
-use world::block::{Block, FaceTextures, Side};
+/// `Stack.blockMeta`: the low nibble of the damage field.
+fn block_meta(stack: ItemStack) -> u8 {
+    (stack.meta & 0xF) as u8
+}
+
+/// `Stack.isDamaged`.
+fn is_damaged(stack: ItemStack) -> bool {
+    stack.max_damage() > 0 && stack.meta > 0
+}
 
 // ---------------------------------------------------------------------------
 // The port proper.
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug)]
 pub struct Ui {
     // `gpa: std.mem.Allocator` is not carried over.
     pub shader: Shader,
@@ -724,13 +266,13 @@ pub fn append_dirt(mesh: &mut MeshBuilder, res: Scaled) {
     append_rect_color(mesh, 0.0, 0.0, res.width, res.height, uv, DIRT_TINT, res);
 }
 
-pub fn begin_overlay(gl: &mut dyn gl::Gl) {
+pub fn begin_overlay(gl: &mut dyn Gl) {
     gl.disable(DEPTH_TEST);
     gl.enable(BLEND);
     gl.blend_func(SRC_ALPHA, ONE_MINUS_SRC_ALPHA);
 }
 
-pub fn end_overlay(gl: &mut dyn gl::Gl) {
+pub fn end_overlay(gl: &mut dyn Gl) {
     gl.disable(BLEND);
     gl.enable(DEPTH_TEST);
 }
@@ -755,7 +297,7 @@ pub fn append_centered_text(
     );
 }
 
-pub fn draw_dirt_background(gl: &mut dyn gl::Gl, ui: Ui) {
+pub fn draw_dirt_background(gl: &mut dyn Gl, ui: Ui) {
     let mut mesh = MeshBuilder::default();
     append_dirt(&mut mesh, ui.res);
     draw_textured_mesh(gl, &mesh, &ui.shader, &ui.textures.dirt);
@@ -767,7 +309,7 @@ pub enum Backdrop {
     Veil,
 }
 
-pub fn draw_backdrop(gl: &mut dyn gl::Gl, ui: Ui, backdrop: Backdrop) {
+pub fn draw_backdrop(gl: &mut dyn Gl, ui: Ui, backdrop: Backdrop) {
     match backdrop {
         Backdrop::Dirt => draw_dirt_background(gl, ui),
         Backdrop::Veil => {
@@ -778,7 +320,7 @@ pub fn draw_backdrop(gl: &mut dyn gl::Gl, ui: Ui, backdrop: Backdrop) {
     }
 }
 
-pub fn draw_edge_bands(gl: &mut dyn gl::Gl, ui: Ui, list_top: f32, list_bottom: f32) {
+pub fn draw_edge_bands(gl: &mut dyn Gl, ui: Ui, list_top: f32, list_bottom: f32) {
     let mut mesh = MeshBuilder::default();
     let top_uv = Uv {
         u0: 0.0,
@@ -918,7 +460,7 @@ fn append_glyphs(
             y,
             Font::GLYPH_DRAW_SIZE,
             Font::GLYPH_DRAW_SIZE,
-            Font::glyph_uv(c),
+            glyph_uv(c),
             color,
             res,
         );
@@ -976,7 +518,7 @@ fn append_glyphs_transformed(
     let g = Font::GLYPH_DRAW_SIZE;
     let mut cursor = x;
     for &c in text {
-        let uv = Font::glyph_uv(c);
+        let uv = glyph_uv(c);
         let tl = transform.map(cursor, y);
         let tr = transform.map(cursor + g, y);
         let br = transform.map(cursor + g, y + g);
@@ -1029,7 +571,7 @@ pub fn append_text_transformed(
 }
 
 pub fn draw_textured_mesh(
-    gl: &mut dyn gl::Gl,
+    gl: &mut dyn Gl,
     mesh: &MeshBuilder,
     shader: &Shader,
     texture: &dyn Texture,
@@ -1037,8 +579,8 @@ pub fn draw_textured_mesh(
     if mesh.vertices.is_empty() {
         return;
     }
-    let gpu = GpuMesh::upload(mesh);
-    shader.use_(gl);
+    let gpu = GpuMesh::upload(gl, mesh);
+    shader.use_program(gl);
     gl.active_texture(TEXTURE0);
     texture.bind(gl);
     shader.set_int(gl, Uniform::UAtlas, 0);
@@ -1047,23 +589,23 @@ pub fn draw_textured_mesh(
     shader.set_int(gl, Uniform::UTextured, 1);
     shader.set_vec4(gl, Uniform::UTint, [1.0, 1.0, 1.0, 1.0]);
     shader.set_mat4(gl, Uniform::UViewProj, IDENTITY);
-    gpu.draw();
-    gpu.deinit();
+    gpu.draw(gl);
+    gpu.deinit(gl);
 }
 
-pub fn draw_color_mesh(gl: &mut dyn gl::Gl, mesh: &MeshBuilder, shader: &Shader) {
+pub fn draw_color_mesh(gl: &mut dyn Gl, mesh: &MeshBuilder, shader: &Shader) {
     if mesh.vertices.is_empty() {
         return;
     }
-    let gpu = GpuMesh::upload(mesh);
-    shader.use_(gl);
+    let gpu = GpuMesh::upload(gl, mesh);
+    shader.use_program(gl);
     shader.set_int(gl, Uniform::UFogEnabled, 0);
     shader.set_int(gl, Uniform::UAlphaTest, 0);
     shader.set_int(gl, Uniform::UTextured, 0);
     shader.set_vec4(gl, Uniform::UTint, [1.0, 1.0, 1.0, 1.0]);
     shader.set_mat4(gl, Uniform::UViewProj, IDENTITY);
-    gpu.draw();
-    gpu.deinit();
+    gpu.draw(gl);
+    gpu.deinit(gl);
 }
 
 const ISO_LIGHT_AMBIENT: f32 = 0.4;
@@ -1164,7 +706,7 @@ fn append_iso_face(
     axis: usize,
     axis_u: usize,
     axis_v: usize,
-    bounds: world::block::Bounds,
+    bounds: block::Bounds,
     inset: f32,
     tile: u8,
     brightness: f32,
@@ -1173,7 +715,7 @@ fn append_iso_face(
     y: f32,
     res: Scaled,
 ) {
-    let uv = Atlas::tile_uv(tile);
+    let uv = tile_uv(tile);
     let mut uvs = [[0.0f32; 2]; 4];
     let mut positions = [[0.0f32; 3]; 4];
     for (i, corner) in corners.iter().enumerate() {
@@ -1193,14 +735,14 @@ fn append_iso_face(
         let u_edge = if i < 2 { uv.u0 } else { uv.u1 };
         let v_edge = if i == 0 || i == 3 { uv.v1 } else { uv.v0 };
         uvs[i] = [
-            chunk_mesher::cropped_uv(
+            cropped_uv(
                 u_edge,
                 if i < 2 { uv.u1 } else { uv.u0 },
                 bounds,
                 axis_u,
                 corner[axis_u],
             ),
-            chunk_mesher::cropped_uv(
+            cropped_uv(
                 v_edge,
                 if i == 0 || i == 3 { uv.v0 } else { uv.v1 },
                 bounds,
@@ -1230,17 +772,17 @@ pub fn append_block_icon_3d(
     res: Scaled,
 ) {
     let mut textures = id.face_textures();
-    if id == Block::Log {
-        let side_tile = world::block::log_side_tile(meta);
+    if id == Block::log {
+        let side_tile = block::log_side_tile(meta);
         textures.set(Side::South, side_tile);
         textures.set(Side::East, side_tile);
-    } else if id == Block::Wool {
-        textures = FaceTextures::init_fill(world::block::wool_tile(meta));
-    } else if id == Block::Slab || id == Block::SlabDouble {
-        textures = world::block::slab_textures(meta);
+    } else if id == Block::wool {
+        textures = FaceTextures::init_fill(block::wool_tile(meta));
+    } else if id == Block::slab || id == Block::slab_double {
+        textures = block::slab_textures(meta);
     }
     let inset = id.side_inset();
-    let tint = chunk_mesher::render_color(id, meta);
+    let tint = render_color(id, meta);
     for bounds in id.item_render_boxes() {
         append_iso_face(
             mesh,
@@ -1292,7 +834,7 @@ pub fn append_block_icon_3d(
 
 fn append_durability_bar(
     mesh: &mut MeshBuilder,
-    stack: game::ItemStack,
+    stack: ItemStack,
     x: f32,
     y: f32,
     res: Scaled,
@@ -1342,28 +884,28 @@ pub fn append_stack_icon(
     bar_mesh: &mut MeshBuilder,
     text_mesh: &mut MeshBuilder,
     font: &Font,
-    stack: game::ItemStack,
+    stack: ItemStack,
     x: f32,
     y: f32,
     res: Scaled,
 ) {
     match stack.id {
-        game::inventory::Id::Block(id) => {
-            if let Some(tile) = id.flat_item_tile(stack.block_meta()) {
+        inventory::Id::Block(id) => {
+            if let Some(tile) = id.flat_item_tile(block_meta(stack)) {
                 append_rect(
                     block_mesh,
                     x,
                     y,
                     ICON_SIZE,
                     ICON_SIZE,
-                    Atlas::tile_uv(tile),
+                    tile_uv(tile),
                     res,
                 );
             } else {
-                append_block_icon_3d(block_mesh, id, stack.block_meta(), x, y, res);
+                append_block_icon_3d(block_mesh, id, block_meta(stack), x, y, res);
             }
         }
-        game::inventory::Id::Item(id) => {
+        inventory::Id::Item(id) => {
             if let Some(tile) = id.icon_tile(stack.meta) {
                 append_rect(
                     item_mesh,
@@ -1371,7 +913,7 @@ pub fn append_stack_icon(
                     y,
                     ICON_SIZE,
                     ICON_SIZE,
-                    Atlas::tile_uv(tile),
+                    tile_uv(tile),
                     res,
                 );
             }
@@ -1391,7 +933,7 @@ pub fn append_stack_icon(
         );
     }
 
-    if stack.is_damaged() {
+    if is_damaged(stack) {
         append_durability_bar(bar_mesh, stack, x, y, res);
     }
 }
@@ -1401,21 +943,21 @@ fn an_icon_face_carries_the_blocks_render_color_not_bare_white() {
     let res = scaled_resolution(854.0, 480.0, 2.0);
 
     let mut stone = MeshBuilder::default();
-    append_block_icon_3d(&mut stone, Block::Stone, 0, 0.0, 0.0, res);
+    append_block_icon_3d(&mut stone, Block::stone, 0, 0.0, 0.0, res);
     assert_eq!([255, 255, 255, 255], stone.vertices[0].color);
     assert_eq!([189, 189, 189, 255], stone.vertices[4].color);
     assert_eq!([216, 216, 216, 255], stone.vertices[8].color);
 
     let mut oak = MeshBuilder::default();
-    append_block_icon_3d(&mut oak, Block::Leaves, 0, 0.0, 0.0, res);
+    append_block_icon_3d(&mut oak, Block::leaves, 0, 0.0, 0.0, res);
     assert_eq!([72, 181, 24, 255], oak.vertices[0].color);
 
     let mut pine = MeshBuilder::default();
-    append_block_icon_3d(&mut pine, Block::Leaves, 1, 0.0, 0.0, res);
+    append_block_icon_3d(&mut pine, Block::leaves, 1, 0.0, 0.0, res);
     assert_eq!([97, 153, 97, 255], pine.vertices[0].color);
 
     let mut birch = MeshBuilder::default();
-    append_block_icon_3d(&mut birch, Block::Leaves, 2, 0.0, 0.0, res);
+    append_block_icon_3d(&mut birch, Block::leaves, 2, 0.0, 0.0, res);
     assert_eq!([128, 167, 85, 255], birch.vertices[0].color);
 }
 
@@ -1437,10 +979,10 @@ fn the_trapdoors_inventory_icon_is_a_plate_not_a_cube() {
     let res = scaled_resolution(640.0, 480.0, 1.0);
 
     let mut stone = MeshBuilder::default();
-    append_block_icon_3d(&mut stone, Block::Stone, 0, 0.0, 0.0, res);
+    append_block_icon_3d(&mut stone, Block::stone, 0, 0.0, 0.0, res);
 
     let mut trapdoor = MeshBuilder::default();
-    append_block_icon_3d(&mut trapdoor, Block::Trapdoor, 0, 0.0, 0.0, res);
+    append_block_icon_3d(&mut trapdoor, Block::trapdoor, 0, 0.0, 0.0, res);
 
     assert_eq!(stone.vertices.len(), trapdoor.vertices.len());
     assert!(icon_height(&trapdoor) < icon_height(&stone));

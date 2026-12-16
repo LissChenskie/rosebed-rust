@@ -1,9 +1,11 @@
 //! Port of `src/render/menu.zig`.
 
 use rosebed_core::math::util;
+use rosebed_gl::Gl;
+use rosebed_render_core::mesh_builder::MeshBuilder;
 
 use crate::button::{self, HasButton};
-use crate::gui::{self, MeshBuilder, Scaled, Ui, gl};
+use crate::gui::{self, Scaled, Ui};
 
 const TITLE_COLOR: [u8; 4] = [255, 255, 255, 255];
 const SAVING_LABEL: &str = "Saving level..";
@@ -105,8 +107,9 @@ pub fn saving_color(ticks: u32, partial: f32) -> [u8; 4] {
     [level, level, level, 255]
 }
 
-/// `gl` is threaded through because the OpenGL bindings are not ported yet.
-pub fn draw(gl: &mut dyn gl::Gl, ui: Ui, saving: bool, ticks: u32, partial: f32) {
+/// `gl` is threaded through because the GUI only records the draw calls; the
+/// application owns the live GL context.
+pub fn draw(gl: &mut dyn Gl, ui: Ui, saving: bool, ticks: u32, partial: f32) {
     let gx = ui.mouse_x / ui.res.factor;
     let gy = ui.mouse_y / ui.res.factor;
 

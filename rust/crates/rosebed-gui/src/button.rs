@@ -1,6 +1,9 @@
 //! Port of `src/render/button.zig`.
 
-use crate::gui::{self, Font, MeshBuilder, Scaled};
+use rosebed_font::font::Font;
+use rosebed_render_core::mesh_builder::MeshBuilder;
+
+use crate::gui::{self, Scaled};
 
 const GUI_TEXTURE_SIZE: f32 = 256.0;
 const TEX_ROW: f32 = 46.0;
