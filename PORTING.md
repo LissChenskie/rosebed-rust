@@ -190,7 +190,7 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/world/JavaRandom.zig` | 5,2 | done |
 | `src/world/jukebox.zig` | 5,3 | not started |
 | `src/world/leaf_decay.zig` | 7,8 | not started |
-| `src/world/light.zig` | 21,6 | not started |
+| `src/world/light.zig` | 21,6 | done |
 | `src/world/map.zig` | 16,7 | not started |
 | `src/world/mob_spawner.zig` | 5 | not started |
 | `src/world/nbt.zig` | 8,9 | done |
