@@ -356,6 +356,7 @@ dependencies = [
 name = "rosebed-client-app"
 version = "0.1.0"
 dependencies = [
+ "rosebed-block",
  "rosebed-chunk",
  "rosebed-core",
  "rosebed-gl",
@@ -557,7 +558,12 @@ dependencies = [
 name = "rosebed-handshake-test"
 version = "0.1.0"
 dependencies = [
+ "rosebed-block",
  "rosebed-core",
+ "rosebed-entity",
+ "rosebed-inventory",
+ "rosebed-item",
+ "rosebed-map",
  "rosebed-net",
 ]
 
@@ -899,8 +905,13 @@ version = "0.1.0"
 dependencies = [
  "rosebed-chunk",
  "rosebed-core",
+ "rosebed-entities",
+ "rosebed-light",
  "rosebed-net",
+ "rosebed-save",
  "rosebed-server",
+ "rosebed-terrain",
+ "rosebed-world",
 ]
 
 [[package]]

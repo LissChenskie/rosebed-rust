@@ -9,6 +9,11 @@ autobins = false
 [dependencies]
 rosebed-chunk = { path = "../rosebed-chunk" }
 rosebed-core = { path = "../rosebed-core" }
+rosebed-entities = { path = "../rosebed-entities" }
+rosebed-light = { path = "../rosebed-light" }
 rosebed-net = { path = "../rosebed-net" }
+rosebed-save = { path = "../rosebed-save" }
 rosebed-server = { path = "../rosebed-server" }
+rosebed-terrain = { path = "../rosebed-terrain" }
+rosebed-world = { path = "../rosebed-world" }
 

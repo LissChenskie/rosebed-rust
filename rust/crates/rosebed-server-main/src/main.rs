@@ -1,9 +1,9 @@
 //! Rust port of `src/server/main.zig`: the dedicated server entry point.
 //!
 //! The CLI parsing, defaults, constants, batching logic and tick order follow
-//! the Zig original operation for operation. The game and world layers it
-//! drives are only available as shims today (see [`crate::shims`] and
-//! `rosebed_server::shims`), so a few structures are adapted:
+//! the Zig original operation for operation. The world layers it drives are
+//! the ported crates plus `rosebed_server::shims`; [`crate::shims`] keeps only
+//! the adapters that have no real API yet. A few structures are adapted:
 //!
 //! * Zig threads and its single server mutex become `Arc<Mutex<..>>` buffers
 //!   plus atomics; the reader/writer loops keep the same blocking order.
@@ -19,21 +19,22 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use rosebed_chunk::chunk_payload;
 use rosebed_core::core::timer::Timer;
-use rosebed_core::math::Vec3;
 use rosebed_core::net::websocket;
 use rosebed_core::world::region_file;
+use rosebed_entities::entities::{Blast, Collected, Struck};
+use rosebed_light::light;
 use rosebed_net::packet::{self, Packet};
+use rosebed_save::save;
 use rosebed_server::session::{self, Session, SleepChange};
 use rosebed_server::shims::game;
 use rosebed_server::shims::world;
 use rosebed_server::shims::world::BlockPos;
+use rosebed_terrain::generator;
+use rosebed_world::world::{Access, AuxSfx, Difficulty};
 
-use crate::shims::chunk_payload;
-use crate::shims::dimension::{ambient_light, coordinate_scale};
-use crate::shims::light;
-use crate::shims::save;
-use crate::shims::{AuxSfx, Difficulty, WorldSaveExt, block_is_solid};
+use crate::shims::WorldSaveExt;
 
 pub const DEFAULT_PORT: u16 = 25565;
 pub const TICKS_PER_SECOND: u32 = 20;
@@ -159,7 +160,7 @@ pub fn parse_args(args: &[String]) -> std::result::Result<Options, ArgsError> {
         } else if arg == "--difficulty" && index + 1 < args.len() {
             index += 1;
             options.difficulty =
-                Difficulty::from_name(&args[index]).ok_or(ArgsError::UnknownArgument)?;
+                difficulty_from_name(&args[index]).ok_or(ArgsError::UnknownArgument)?;
         } else if arg == "--pvp" && index + 1 < args.len() {
             index += 1;
             if args[index] == "true" {
@@ -181,6 +182,27 @@ fn monotonic_ns() -> u64 {
     static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
     let start = START.get_or_init(Instant::now);
     start.elapsed().as_nanos() as u64
+}
+
+/// The name parser next to `Difficulty` in the Zig enum; the real
+/// `rosebed_world::world::Difficulty` keeps the labels but not the parser.
+fn difficulty_from_name(name: &str) -> Option<Difficulty> {
+    match name {
+        "peaceful" => Some(Difficulty::Peaceful),
+        "easy" => Some(Difficulty::Easy),
+        "normal" => Some(Difficulty::Normal),
+        "hard" => Some(Difficulty::Hard),
+        _ => None,
+    }
+}
+
+/// The server's `Dimension` is `rosebed-map`'s (backing int and sky); the
+/// generator helpers live on `rosebed-terrain`'s enum.
+fn generator_dimension(which: world::Dimension) -> generator::Dimension {
+    match which {
+        world::Dimension::Overworld => generator::Dimension::Overworld,
+        world::Dimension::Nether => generator::Dimension::Nether,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -325,43 +347,11 @@ impl ChunkUpdates {
 // Server and dimensions
 // ---------------------------------------------------------------------------
 
-/// PORT-STUB: `game.Entities.Struck` (`src/game/Entities.zig`) - the entity
-/// shim has no lightning queue, so the server keeps it on the dimension.
-#[derive(Clone, Copy, Debug)]
-pub struct Struck {
-    pub id: game::EntityId,
-    pub at: Vec3,
-}
-
-/// PORT-STUB: `game.Entities.Collected` (`src/game/Entities.zig`).
-#[derive(Clone, Copy, Debug)]
-pub struct Collected {
-    pub item: game::EntityId,
-    pub by: game::EntityId,
-}
-
-/// PORT-STUB: `game.Entities.Blast` (`src/game/Entities.zig`). The entity
-/// shim's `Blast` only carries the position and size, so the block range is
-/// kept here as well.
-#[derive(Clone, Copy, Debug)]
-pub struct Blast {
-    pub at: Vec3,
-    pub size: f32,
-    pub first: usize,
-    pub count: usize,
-}
-
-/// PORT-STUB: `world.World.Access`. The `rosebed-server` World shim has no
-/// `access` hook, so the callbacks are kept on the dimension. The Zig
-/// `context: *anyopaque` becomes the explicit `&mut Dim` argument.
-#[derive(Clone, Copy)]
-pub struct WorldAccess {
-    pub mark_block_needs_update: fn(&mut Dim, BlockPos),
-    pub update_all_renderers: fn(&mut Dim),
-}
-
-/// PORT-STUB: `world.World.NoteSink`. Stored on the dimension because the World
-/// shim has no sink field; the callback is invoked with the server explicitly.
+/// PORT-STUB: `world.World.NoteSink`. The real sink's callback receives only a
+/// `*mut ()` context and a `rosebed-world` tile-shim `Instrument`, while the
+/// server's note path needs the `Server` (connections) and the `rosebed-tiles`
+/// `Instrument` that `Session::send_note` takes; `Dim` has no back-pointer to
+/// the server. Stored on the dimension and invoked with the server explicitly.
 #[derive(Clone, Copy)]
 pub struct NoteSink {
     pub dimension: world::Dimension,
@@ -379,7 +369,9 @@ impl NoteSink {
     }
 }
 
-/// PORT-STUB: `world.World.AuxSfxSink`, same story as [`NoteSink`].
+/// PORT-STUB: `world.World.AuxSfxSink`, same story as [`NoteSink`]: the real
+/// callback gets a raw context, but the server's sink needs the `Server` to
+/// reach the connections.
 #[derive(Clone, Copy)]
 pub struct AuxSfxSink {
     pub dimension: world::Dimension,
@@ -401,7 +393,9 @@ pub struct Dim {
     // `rosebed-server` shim. They are kept beside the level so the setup code
     // and tick order still mirror `main.zig`.
     pub persistence: bool,
-    pub access: Option<WorldAccess>,
+    /// `world.World.Access`: the real `rosebed-world` type, with this `Dim` as
+    /// its context (the server shim World has no access hook to store it on).
+    pub access: Option<Access>,
     pub note_sink: Option<NoteSink>,
     pub aux_sfx_sink: Option<AuxSfxSink>,
     pub brightness: [f32; 16],
@@ -423,7 +417,7 @@ impl Dim {
             access: None,
             note_sink: None,
             aux_sfx_sink: None,
-            brightness: light::brightness_table(ambient_light(dimension)),
+            brightness: light::brightness_table(generator_dimension(dimension).ambient_light()),
             difficulty: DEFAULT_DIFFICULTY,
             blasts: Vec::new(),
             blast_blocks: Vec::new(),
@@ -482,11 +476,26 @@ impl Server {
 // World access callbacks
 // ---------------------------------------------------------------------------
 
-pub fn world_access() -> WorldAccess {
-    WorldAccess {
-        mark_block_needs_update,
-        update_all_renderers,
+pub fn world_access(dim: &mut Dim) -> Access {
+    Access {
+        context: dim as *mut Dim as *mut (),
+        mark_block_needs_update: mark_block_needs_update_context,
+        update_all_renderers: update_all_renderers_context,
     }
+}
+
+fn mark_block_needs_update_context(context: *mut (), pos: BlockPos) {
+    // SAFETY: `world_access` stores the address of a `Dim` owned by the
+    // server's fixed `[Dim; 2]`; the array is never moved while the server
+    // runs, and the callback can only be invoked by that server.
+    let dim = unsafe { &mut *(context as *mut Dim) };
+    mark_block_needs_update(dim, pos);
+}
+
+fn update_all_renderers_context(context: *mut ()) {
+    // SAFETY: as in `mark_block_needs_update_context`.
+    let dim = unsafe { &mut *(context as *mut Dim) };
+    update_all_renderers(dim);
 }
 
 pub fn note_sink(dimension: world::Dimension) -> NoteSink {
@@ -690,7 +699,7 @@ fn broadcast_aux_sfx(
     except: Option<usize>,
 ) {
     let message = Packet::DoorChange {
-        effect: effect.backing_int(),
+        effect: effect as i32,
         x: pos.x,
         y: pos.y as i8,
         z: pos.z,
@@ -963,7 +972,12 @@ fn find_spawn(level: &mut game::Level) -> Result<[i32; 3]> {
 
     let mut y: i32 = rosebed_chunk::chunk::HEIGHT as i32 - 2;
     while y > 0 {
-        if block_is_solid(level.world_map.get_block(BlockPos::new(8, y, 8))) {
+        if level
+            .world_map
+            .get_block(BlockPos::new(8, y, 8))
+            .material()
+            .is_solid()
+        {
             return Ok([8, y + 1, 8]);
         }
         y -= 1;
@@ -985,6 +999,7 @@ fn save_world(server: &mut Server, name: &str) -> Result<()> {
             last_played: region_file::RegionFile::unix_milliseconds(),
             size_on_disk: home.handle.disk_size() as i64,
             name: name.as_bytes().to_vec(),
+            player: None,
         }
     };
     dim_of_mut(&mut server.dims, world::Dimension::Overworld)
@@ -1162,7 +1177,7 @@ fn send_through_portal(dims: &mut [Dim; 2], connection: &mut Connection) -> Resu
         world::Dimension::Overworld => world::Dimension::Nether,
         world::Dimension::Nether => world::Dimension::Overworld,
     };
-    let scale = coordinate_scale(world::Dimension::Nether);
+    let scale = generator_dimension(world::Dimension::Nether).coordinate_scale();
 
     let Some(player) = connection.session.player.clone() else {
         return Ok(());
@@ -1285,39 +1300,43 @@ fn tick(server: &mut Server) -> Result<()> {
         }
 
         for blast_index in 0..server.dims[index].blasts.len() {
-            let blast = server.dims[index].blasts[blast_index];
-            let broken =
-                &server.dims[index].blast_blocks[blast.first..][..blast.count];
+            let at = server.dims[index].blasts[blast_index].at;
+            let size = server.dims[index].blasts[blast_index].size;
+            let first = server.dims[index].blasts[blast_index].first;
+            let count = server.dims[index].blasts[blast_index].count;
+            let broken = &server.dims[index].blast_blocks[first..][..count];
             for connection in &mut server.connections {
                 if connection.session.dimension != dimension {
                     continue;
                 }
                 let _ = connection
                     .session
-                    .send_blast(game::Blast { at: blast.at, size: blast.size }, broken);
+                    .send_blast(game::Blast { at, size }, broken);
             }
         }
         server.dims[index].blasts.clear();
         server.dims[index].blast_blocks.clear();
 
         for bolt_index in 0..server.dims[index].struck.len() {
-            let bolt = server.dims[index].struck[bolt_index];
+            let id = server.dims[index].struck[bolt_index].id;
+            let at = server.dims[index].struck[bolt_index].at;
             for connection in &mut server.connections {
                 if connection.session.dimension != dimension {
                     continue;
                 }
-                let _ = connection.session.send_lightning(bolt.id, bolt.at);
+                let _ = connection.session.send_lightning(id, at);
             }
         }
         server.dims[index].struck.clear();
 
         for taken_index in 0..server.dims[index].collected.len() {
-            let taken = server.dims[index].collected[taken_index];
+            let item = server.dims[index].collected[taken_index].item;
+            let by = server.dims[index].collected[taken_index].by;
             for connection in &mut server.connections {
                 if connection.session.dimension != dimension {
                     continue;
                 }
-                let _ = connection.session.send_collect(taken.item, taken.by);
+                let _ = connection.session.send_collect(item, by);
             }
         }
         server.dims[index].collected.clear();
@@ -1367,9 +1386,12 @@ pub fn run_with_args(args: &[String]) -> Result<()> {
 
     let saves_dir = save::open_saves_dir(Path::new("."))?;
 
-    let overworld_handle = save::open(&saves_dir, &options.folder)?;
+    let mut overworld_handle = save::open(&saves_dir, &options.folder)?;
     let mut nether_handle = save::open(&saves_dir, &options.folder)?;
-    nether_handle.use_dimension(world::Dimension::Nether)?;
+    nether_handle.use_dimension(generator_dimension(world::Dimension::Nether))?;
+    // Both handles share one world folder and one session lock; the second
+    // `open` rewrites the lock stamp, so keep the first handle's copy in step.
+    overworld_handle.lock_stamp = nether_handle.lock_stamp;
 
     let stored: Option<save::LevelInfo> = overworld_handle.read_level().ok();
 
@@ -1405,10 +1427,11 @@ pub fn run_with_args(args: &[String]) -> Result<()> {
         // PORT-STUB: the World shim has no persistence hook; the save handle is
         // `Dim::handle`.
         dim.persistence = true;
-        dim.access = Some(world_access());
+        let access = world_access(dim);
+        dim.access = Some(access);
         dim.note_sink = Some(note_sink(dim.dimension));
         dim.aux_sfx_sink = Some(aux_sfx_sink(dim.dimension));
-        dim.brightness = light::brightness_table(ambient_light(dim.dimension));
+        dim.brightness = light::brightness_table(generator_dimension(dim.dimension).ambient_light());
         dim.level.world_map.has_sky = dim.dimension.has_sky();
         dim.difficulty = options.difficulty;
         dim.level.world_map.pvp = options.pvp;
