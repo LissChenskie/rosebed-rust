@@ -169,7 +169,7 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/world/dispenser.zig` | 4,9 | not started |
 | `src/world/entity_nbt.zig` | 37,2 | done |
 | `src/world/farming.zig` | 14,6 | not started |
-| `src/world/fluid.zig` | 23,2 | not started |
+| `src/world/fluid.zig` | 23,2 | done |
 | `src/world/furnace.zig` | 10,3 | not started |
 | `src/world/gen/biome.zig` | 1,8 | done |
 | `src/world/gen/caves.zig` | 13,2 | not started |
