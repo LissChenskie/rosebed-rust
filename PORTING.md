@@ -196,7 +196,7 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/world/nbt.zig` | 8,9 | done |
 | `src/world/NibbleArray.zig` | 0,7 | done |
 | `src/world/note.zig` | 6,5 | not started |
-| `src/world/pathfinder.zig` | 17 | not started |
+| `src/world/pathfinder.zig` | 17 | done |
 | `src/world/piston.zig` | 24,9 | not started |
 | `src/world/portal.zig` | 19,6 | not started |
 | `src/world/rail.zig` | 13,4 | not started |
