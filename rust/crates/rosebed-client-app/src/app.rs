@@ -14,13 +14,14 @@
 //!
 //! The app is the client's outer shell: window/GL bring-up, the world
 //! lifecycle (create/load/save/quit), the tick loop, input dispatch and the
-//! whole UI state machine. It sits on top of every other module of the game,
-//! so the modules that have not been ported yet are represented here by local
-//! shims (marked `PORT-STUB`) that mirror the Zig API surface used by this
-//! file. `rosebed-core` is a real dependency: math, the Java RNG, `Timer`,
-//! `BlockPos` and `Weather` come from it.
+//! whole UI state machine. It sits on top of every other module of the game:
+//! SDL3, OpenGL, network packets and process/runtime pieces come from the real
+//! ports (`rosebed-sdl3`, `rosebed-gl`, `rosebed-net`, `rosebed-runtime`), and
+//! `rosebed-core` provides math, the Java RNG, `Timer`, `BlockPos` and
+//! `Weather`. The modules that have no usable real port yet are represented by
+//! local shims (marked `PORT-STUB`) that mirror the Zig API surface used by
+//! this file.
 
-use std::ffi::CStr;
 use std::sync::OnceLock;
 
 use rosebed_core::core::timer::Timer;
@@ -70,6 +71,12 @@ pub mod shim {
     }
 
     pub type Result<T> = std::result::Result<T, Error>;
+
+    impl From<rosebed_sdl3::Error> for Error {
+        fn from(_: rosebed_sdl3::Error) -> Error {
+            Error::Other
+        }
+    }
 
     /// Stand-in for `std.mem.Allocator`. Rust manages memory itself, so the
     /// ported code only carries the handle around for signature fidelity.
@@ -125,868 +132,82 @@ pub mod shim {
         }
     }
 
-    /// PORT-STUB: `sdl3` (the SDL3 wrapper module).
-    pub mod sdl3 {
-        use super::*;
-        use crate::app::shim::*;
-
-        #[derive(Clone, Copy, Default)]
-        pub struct InitFlags {
-            pub video: bool,
-            pub audio: bool,
-            pub gamepad: bool,
-        }
-
-        /// The init options handed to `app.init`.
-        #[derive(Default)]
-        pub struct Init;
-
-        #[derive(Clone, Copy, PartialEq, Eq)]
-        pub enum AppResult {
-            Run,
-            Success,
-        }
-
-        pub fn init(_flags: InitFlags) -> Result<()> {
-            Ok(())
-        }
-
-        pub fn quit(_flags: InitFlags) {}
-
-        pub fn shutdown() {}
-
-        pub fn free<T>(_value: T) {}
-
-        pub fn openURL(_url: &str) -> Result<()> {
-            Ok(())
-        }
-
-        pub mod hints {
-            use super::*;
-            use crate::app::shim::*;
-
-            #[derive(Clone, Copy)]
-            pub enum Hint {
-                joystick_hidapi,
-                orientations,
-                android_trap_back_button,
-            }
-
-            pub fn set(_hint: Hint, _value: &str) -> Result<()> {
-                Ok(())
-            }
-        }
-
-        pub mod timer {
-            use super::*;
-            use std::time::Instant;
-
-            fn start() -> Instant {
-                static START: OnceLock<Instant> = OnceLock::new();
-                *START.get_or_init(Instant::now)
-            }
-
-            pub fn getNanosecondsSinceInit() -> u64 {
-                start().elapsed().as_nanos() as u64
-            }
-
-            pub fn getMillisecondsSinceInit() -> u64 {
-                getNanosecondsSinceInit() / 1_000_000
-            }
-        }
-
-        pub mod time {
-            use super::*;
-            use std::time::{SystemTime, UNIX_EPOCH};
-
-            #[derive(Clone, Copy)]
-            pub struct Time {
-                millis: u128,
-            }
-
-            #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-            #[allow(non_camel_case_types)]
-            pub enum Month {
-                January = 1,
-                February = 2,
-                March = 3,
-                April = 4,
-                May = 5,
-                June = 6,
-                July = 7,
-                August = 8,
-                September = 9,
-                October = 10,
-                November = 11,
-                December = 12,
-            }
-
-            impl Month {
-                fn fromNumber(number: u32) -> Month {
-                    match number {
-                        1 => Month::January,
-                        2 => Month::February,
-                        3 => Month::March,
-                        4 => Month::April,
-                        5 => Month::May,
-                        6 => Month::June,
-                        7 => Month::July,
-                        8 => Month::August,
-                        9 => Month::September,
-                        10 => Month::October,
-                        11 => Month::November,
-                        _ => Month::December,
-                    }
-                }
-            }
-
-            pub struct DateTime {
-                pub month: Month,
-                pub day: u8,
-                pub year: i64,
-            }
-
-            impl Time {
-                pub fn getCurrent() -> Result<Time> {
-                    let elapsed = SystemTime::now()
-                        .duration_since(UNIX_EPOCH)
-                        .map_err(|_| Error::Other)?;
-                    Ok(Time {
-                        millis: elapsed.as_millis(),
-                    })
-                }
-            }
-
-            impl DateTime {
-                /// Converts the instant to a civil date (Howard Hinnant's
-                /// days-from-civil inverse), either UTC or local time.
-                pub fn fromTime(time: Time, utc: bool) -> Result<DateTime> {
-                    let _ = utc; // the shim has no timezone database; use UTC
-                    let secs = (time.millis / 1000) as i64;
-                    let days = secs.div_euclid(86_400);
-                    let z = days + 719_468;
-                    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-                    let doe = z - era * 146_097;
-                    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-                    let y = yoe + era * 400;
-                    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-                    let mp = (5 * doy + 2) / 153;
-                    let d = doy - (153 * mp + 2) / 5 + 1;
-                    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-                    let year = if m <= 2 { y + 1 } else { y };
-                    Ok(DateTime {
-                        month: Month::fromNumber(m as u32),
-                        day: d as u8,
-                        year,
-                    })
-                }
-            }
-        }
-
-        pub mod video {
-            use super::*;
-            use crate::app::shim::*;
-
-            #[derive(Clone, Copy)]
-            pub struct WindowOptions {
-                pub open_gl: bool,
-                pub resizable: bool,
-                pub fill_document: bool,
-                pub fullscreen: bool,
-            }
-
-            impl Default for WindowOptions {
-                fn default() -> WindowOptions {
-                    WindowOptions {
-                        open_gl: false,
-                        resizable: false,
-                        fill_document: false,
-                        fullscreen: false,
-                    }
-                }
-            }
-
-            pub struct Window {
-                width: i32,
-                height: i32,
-            }
-
-            impl Window {
-                pub fn init(
-                    _title: &str,
-                    width: i32,
-                    height: i32,
-                    _options: WindowOptions,
-                ) -> Result<Window> {
-                    Ok(Window { width, height })
-                }
-
-                pub fn deinit(&mut self) {}
-
-                pub fn setIcon(&mut self, _icon: &surface::Surface) -> Result<()> {
-                    Ok(())
-                }
-
-                pub fn setFullscreen(&mut self, _fullscreen: bool) -> Result<()> {
-                    Ok(())
-                }
-
-                pub fn getSizeInPixels(&self) -> Result<[i32; 2]> {
-                    Ok([self.width, self.height])
-                }
-
-                pub fn getDisplayForWindow(&self) -> Result<Display> {
-                    Ok(Display)
-                }
-            }
-
-            pub struct Display;
-
-            pub struct DisplayMode {
-                pub refresh_rate: Option<f32>,
-            }
-
-            impl Display {
-                pub fn getCurrentMode(&self) -> Result<DisplayMode> {
-                    Ok(DisplayMode {
-                        refresh_rate: None,
-                    })
-                }
-            }
-
-            pub mod gl {
-                use super::*;
-                use crate::app::shim::*;
-
-                pub struct Context;
-
-                impl Context {
-                    pub fn init(_window: &Window) -> Result<Context> {
-                        Ok(Context)
-                    }
-
-                    pub fn deinit(&mut self) -> Result<()> {
-                        Ok(())
-                    }
-                }
-
-                #[derive(Clone, Copy)]
-                pub enum Attr {
-                    depth_size,
-                    context_major_version,
-                    context_minor_version,
-                    context_profile_mask,
-                }
-
-                pub fn setAttribute(_attr: Attr, _value: i32) -> Result<()> {
-                    Ok(())
-                }
-
-                #[derive(Clone, Copy)]
-                pub enum Profile {
-                    core,
-                    es,
-                }
-
-                impl Profile {
-                    pub fn backingInt(self) -> i32 {
-                        match self {
-                            Profile::core => 0,
-                            Profile::es => 1,
-                        }
-                    }
-                }
-
-                pub fn swapWindow(_window: &mut Window) -> Result<()> {
-                    Ok(())
-                }
-            }
-        }
-
-        pub mod mouse {
-            use super::*;
-            use crate::app::shim::*;
-
-            #[derive(Clone, Copy, PartialEq, Eq)]
-            pub struct Id {
-                pub value: u32,
-            }
-
-            impl Id {
-                pub const touch: Id = Id { value: u32::MAX };
-            }
-
-            #[derive(Clone, Copy, PartialEq, Eq)]
-            pub enum Button {
-                left,
-                middle,
-                right,
-                side1,
-                side2,
-            }
-
-            pub fn setWindowRelativeMode(_window: &mut video::Window, _enabled: bool) -> Result<()> {
-                Ok(())
-            }
-
-            pub fn hide() -> Result<()> {
-                Ok(())
-            }
-
-            pub fn show() -> Result<()> {
-                Ok(())
-            }
-        }
-
-        pub mod keyboard {
-            use super::*;
-            use crate::app::shim::*;
-
-            #[derive(Clone, Copy, Default)]
-            pub struct ModState {
-                pub left_shift: bool,
-                pub right_shift: bool,
-                pub left_control: bool,
-                pub right_control: bool,
-            }
-
-            pub fn getModState() -> ModState {
-                ModState::default()
-            }
-
-            pub fn startTextInput(_window: &mut video::Window) -> Result<()> {
-                Ok(())
-            }
-
-            pub fn stopTextInput(_window: &mut video::Window) -> Result<()> {
-                Ok(())
-            }
-        }
-
-        pub mod clipboard {
-            use super::*;
-            use crate::app::shim::*;
-
-            pub fn getText() -> Result<String> {
-                Ok(String::new())
-            }
-
-            pub fn setText(_text: &str) -> Result<()> {
-                Ok(())
-            }
-        }
-
-        pub mod joystick {
-            #[derive(Clone, Copy, PartialEq, Eq)]
-            pub struct Id {
-                pub value: u32,
-            }
-        }
-
-        pub mod gamepad {
-            use super::*;
-            use crate::app::shim::*;
-
-            #[derive(Clone, Copy)]
-            pub struct Gamepad {
-                id: joystick::Id,
-            }
-
-            impl Gamepad {
-                pub fn init(id: joystick::Id) -> Result<Gamepad> {
-                    Ok(Gamepad { id })
-                }
-
-                pub fn deinit(self) {}
-
-                pub fn getAxis(&self, _axis: Axis) -> i16 {
-                    0
-                }
-
-                pub fn getJoystickId(&self) -> Result<joystick::Id> {
-                    Ok(self.id)
-                }
-            }
-
-            #[derive(Clone, Copy)]
-            pub enum Axis {
-                left_x,
-                left_y,
-                right_x,
-                right_y,
-                left_trigger,
-                right_trigger,
-            }
-
-            #[derive(Clone, Copy, PartialEq, Eq)]
-            pub enum Button {
-                south,
-                east,
-                west,
-                north,
-                dpad_up,
-                dpad_down,
-                dpad_left,
-                dpad_right,
-                start,
-                back,
-                left_shoulder,
-                right_shoulder,
-            }
-        }
-
-        pub mod keycode {
-            #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-            pub enum Keycode {
-                unknown,
-                escape,
-                backspace,
-                tab,
-                return_key,
-                kp_enter,
-                up,
-                down,
-                left,
-                right,
-                one,
-                two,
-                three,
-                four,
-                five,
-                six,
-                seven,
-                eight,
-                nine,
-                a,
-                d,
-                e,
-                f,
-                q,
-                s,
-                t,
-                v,
-                w,
-                space,
-                left_shift,
-                func1,
-                func2,
-                func3,
-                func5,
-                func11,
-                ac_back,
-            }
-
-            const SCANCODE_MASK: u32 = 1 << 30;
-
-            impl Keycode {
-                pub fn backingInt(self) -> u32 {
-                    match self {
-                        Keycode::unknown => 0,
-                        Keycode::escape => 27,
-                        Keycode::backspace => 8,
-                        Keycode::tab => 9,
-                        Keycode::return_key => 13,
-                        Keycode::kp_enter => SCANCODE_MASK | 10,
-                        Keycode::up => SCANCODE_MASK | 52,
-                        Keycode::down => SCANCODE_MASK | 51,
-                        Keycode::left => SCANCODE_MASK | 50,
-                        Keycode::right => SCANCODE_MASK | 49,
-                        Keycode::one => b'1' as u32,
-                        Keycode::two => b'2' as u32,
-                        Keycode::three => b'3' as u32,
-                        Keycode::four => b'4' as u32,
-                        Keycode::five => b'5' as u32,
-                        Keycode::six => b'6' as u32,
-                        Keycode::seven => b'7' as u32,
-                        Keycode::eight => b'8' as u32,
-                        Keycode::nine => b'9' as u32,
-                        Keycode::a => b'a' as u32,
-                        Keycode::d => b'd' as u32,
-                        Keycode::e => b'e' as u32,
-                        Keycode::f => b'f' as u32,
-                        Keycode::q => b'q' as u32,
-                        Keycode::s => b's' as u32,
-                        Keycode::t => b't' as u32,
-                        Keycode::v => b'v' as u32,
-                        Keycode::w => b'w' as u32,
-                        Keycode::space => b' ' as u32,
-                        Keycode::left_shift => SCANCODE_MASK | 225,
-                        Keycode::func1 => SCANCODE_MASK | 58,
-                        Keycode::func2 => SCANCODE_MASK | 59,
-                        Keycode::func3 => SCANCODE_MASK | 60,
-                        Keycode::func5 => SCANCODE_MASK | 62,
-                        Keycode::func11 => SCANCODE_MASK | 68,
-                        Keycode::ac_back => SCANCODE_MASK | 4,
-                    }
-                }
-
-                pub fn fromBackingInt(value: u32) -> Keycode {
-                    const ALL: [Keycode; 36] = [
-                        Keycode::unknown,
-                        Keycode::escape,
-                        Keycode::backspace,
-                        Keycode::tab,
-                        Keycode::return_key,
-                        Keycode::kp_enter,
-                        Keycode::up,
-                        Keycode::down,
-                        Keycode::left,
-                        Keycode::right,
-                        Keycode::one,
-                        Keycode::two,
-                        Keycode::three,
-                        Keycode::four,
-                        Keycode::five,
-                        Keycode::six,
-                        Keycode::seven,
-                        Keycode::eight,
-                        Keycode::nine,
-                        Keycode::a,
-                        Keycode::d,
-                        Keycode::e,
-                        Keycode::f,
-                        Keycode::q,
-                        Keycode::s,
-                        Keycode::t,
-                        Keycode::v,
-                        Keycode::w,
-                        Keycode::space,
-                        Keycode::left_shift,
-                        Keycode::func1,
-                        Keycode::func2,
-                        Keycode::func3,
-                        Keycode::func5,
-                        Keycode::func11,
-                        Keycode::ac_back,
-                    ];
-                    for key in ALL {
-                        if key.backingInt() == value {
-                            return key;
-                        }
-                    }
-                    Keycode::unknown
-                }
-
-                pub fn name(self) -> &'static str {
-                    match self {
-                        Keycode::unknown => "???",
-                        Keycode::escape => "Escape",
-                        Keycode::backspace => "Backspace",
-                        Keycode::tab => "Tab",
-                        Keycode::return_key => "Enter",
-                        Keycode::kp_enter => "Numpad Enter",
-                        Keycode::up => "Up",
-                        Keycode::down => "Down",
-                        Keycode::left => "Left",
-                        Keycode::right => "Right",
-                        Keycode::one => "1",
-                        Keycode::two => "2",
-                        Keycode::three => "3",
-                        Keycode::four => "4",
-                        Keycode::five => "5",
-                        Keycode::six => "6",
-                        Keycode::seven => "7",
-                        Keycode::eight => "8",
-                        Keycode::nine => "9",
-                        Keycode::a => "A",
-                        Keycode::d => "D",
-                        Keycode::e => "E",
-                        Keycode::f => "F",
-                        Keycode::q => "Q",
-                        Keycode::s => "S",
-                        Keycode::t => "T",
-                        Keycode::v => "V",
-                        Keycode::w => "W",
-                        Keycode::space => "Space",
-                        Keycode::left_shift => "LShift",
-                        Keycode::func1 => "F1",
-                        Keycode::func2 => "F2",
-                        Keycode::func3 => "F3",
-                        Keycode::func5 => "F5",
-                        Keycode::func11 => "F11",
-                        Keycode::ac_back => "Back",
-                    }
-                }
-            }
-        }
-
-        pub mod events {
-            use super::*;
-            use crate::app::shim::*;
-
-            #[derive(Clone, Copy, Default)]
-            pub struct CommonEvent {
-                pub timestamp: u64,
-            }
-
-            #[derive(Clone, Copy, Default)]
-            pub struct Keymod {
-                pub left_shift: bool,
-                pub right_shift: bool,
-                pub left_control: bool,
-                pub right_control: bool,
-            }
-
-            #[derive(Clone, Copy)]
-            pub struct Keyboard {
-                pub common: CommonEvent,
-                pub id: Option<joystick::Id>,
-                pub scancode: Option<u32>,
-                pub key: Option<keycode::Keycode>,
-                pub mod_: Keymod,
-                pub raw: u32,
-                pub down: bool,
-                pub repeat: bool,
-            }
-
-            #[derive(Clone, Copy, Default)]
-            pub struct MouseButtonState {
-                pub left: bool,
-                pub middle: bool,
-                pub right: bool,
-                pub side1: bool,
-                pub side2: bool,
-            }
-
-            #[derive(Clone, Copy)]
-            pub struct MouseMotion {
-                pub common: CommonEvent,
-                pub id: Option<mouse::Id>,
-                pub state: MouseButtonState,
-                pub x: f32,
-                pub y: f32,
-                pub x_rel: f32,
-                pub y_rel: f32,
-            }
-
-            #[derive(Clone, Copy)]
-            pub struct MouseButton {
-                pub common: CommonEvent,
-                pub id: Option<mouse::Id>,
-                pub button: mouse::Button,
-                pub down: bool,
-                pub clicks: u8,
-                pub x: f32,
-                pub y: f32,
-            }
-
-            #[derive(Clone, Copy)]
-            pub enum WheelDirection {
-                normal,
-                flipped,
-            }
-
-            #[derive(Clone, Copy)]
-            pub struct MouseWheel {
-                pub common: CommonEvent,
-                pub scroll_x: f32,
-                pub scroll_y: f32,
-                pub direction: WheelDirection,
-                pub x: f32,
-                pub y: f32,
-            }
-
-            #[derive(Clone, Copy)]
-            pub struct TextInput {
-                pub text: [u8; 32],
-                pub len: usize,
-            }
-
-            impl TextInput {
-                pub fn fromStr(value: &str) -> TextInput {
-                    let mut text = [0u8; 32];
-                    let bytes = value.as_bytes();
-                    let len = bytes.len().min(text.len());
-                    text[..len].copy_from_slice(&bytes[..len]);
-                    TextInput { text, len }
-                }
-
-                pub fn text(&self) -> &[u8] {
-                    &self.text[..self.len]
-                }
-            }
-
-            #[derive(Clone, Copy)]
-            pub struct FingerId {
-                pub value: u64,
-            }
-
-            #[derive(Clone, Copy)]
-            pub struct TouchFinger {
-                pub finger_id: FingerId,
-                pub x: f32,
-                pub y: f32,
-                pub dx: f32,
-                pub dy: f32,
-            }
-
-            #[derive(Clone, Copy)]
-            pub struct GamepadDevice {
-                pub id: joystick::Id,
-            }
-
-            #[derive(Clone, Copy)]
-            pub struct GamepadButtonEvent {
-                pub id: joystick::Id,
-                pub button: gamepad::Button,
-            }
-
-            #[derive(Clone, Copy)]
-            pub struct GamepadAxisEvent {
-                pub id: joystick::Id,
-                pub axis: gamepad::Axis,
-                pub value: i16,
-            }
-
-            #[derive(Clone, Copy)]
-            pub enum Event {
-                quit,
-                terminating,
-                finger_down(TouchFinger),
-                finger_motion(TouchFinger),
-                finger_up(TouchFinger),
-                finger_canceled(TouchFinger),
-                key_down(Keyboard),
-                key_up(Keyboard),
-                mouse_motion(MouseMotion),
-                mouse_button_down(MouseButton),
-                mouse_button_up(MouseButton),
-                mouse_wheel(MouseWheel),
-                text_input(TextInput),
-                gamepad_added(GamepadDevice),
-                gamepad_removed(GamepadDevice),
-                gamepad_button_down(GamepadButtonEvent),
-                gamepad_button_up(GamepadButtonEvent),
-                gamepad_axis_motion(GamepadAxisEvent),
-            }
-
-            impl Event {
-                /// Whether this is a down event for `key`.
-                pub fn isKeyDown(&self, key: keycode::Keycode) -> bool {
-                    matches!(self, Event::key_down(k) if k.key == Some(key))
-                }
-            }
-        }
-
-        pub mod extras {
-            #[derive(Clone, Copy)]
-            pub enum Mode {
-                unlimited,
-                limited(f32),
-            }
-
-            pub struct FramerateCapper {
-                pub mode: Mode,
-            }
-
-            impl FramerateCapper {
-                pub fn init(mode: Mode) -> FramerateCapper {
-                    FramerateCapper { mode }
-                }
-
-                pub fn delay(&mut self) -> f32 {
-                    match self.mode {
-                        Mode::unlimited => 0.0,
-                        Mode::limited(cap) if cap > 0.0 => 1.0 / cap,
-                        Mode::limited(_) => 0.0,
-                    }
-                }
-            }
-        }
-
-        pub mod filesystem {
-            use super::*;
-            use crate::app::shim::*;
-
-            pub fn getBasePath() -> Result<String> {
-                std::env::current_dir()
-                    .map(|path| path.to_string_lossy().into_owned())
-                    .map_err(|_| Error::Io)
-            }
-
-            pub fn getPrefPath(_org: &str, _app: &str) -> Result<String> {
-                getBasePath()
-            }
-        }
-
-        pub mod surface {
-            use super::*;
-            use crate::app::shim::*;
-
-            pub struct Surface;
-
-            impl Surface {
-                pub fn initFromPngIo(_data: Io, _close: bool) -> Result<Surface> {
-                    Ok(Surface)
-                }
-
-                pub fn deinit(&mut self) {}
-            }
-        }
-
-        pub mod c {
-            use std::ffi::{c_char, c_void, CStr};
-
-            pub fn SDL_GL_GetProcAddress(_name: &CStr) -> Option<*mut c_void> {
-                None
-            }
-
-            pub fn SDL_GetAndroidInternalStoragePath() -> Option<*const c_char> {
-                None
-            }
-        }
-    }
-
-    /// PORT-STUB: `gl` (OpenGL bindings).
+    /// The real SDL3 layer from `rosebed-sdl3`.
+    pub use rosebed_sdl3 as sdl3;
+
+    /// owned implementation ([`rosebed_gl::GlowGl`]), while the ported app
+    /// calls the Zig bindings' free functions (`gl.Enable(..)`, `gl.Clear(..)`).
+    /// This module keeps that call shape and forwards every call to the real
+    /// backend; there is no local GL implementation left.
     pub mod gl {
-        use super::*;
-        use crate::app::shim::*;
+        pub use rosebed_gl::constants::*;
+        pub use rosebed_gl::{Gl, GLbitfield, GLboolean, GLenum, GLfloat, GLint, GLsizei, GLuint};
 
-        pub type sizei = i32;
-        pub type Proc = *const std::ffi::c_void;
+        /// Zig bindings' `gl.sizei`.
+        pub type sizei = GLsizei;
 
-        pub const LEQUAL: i32 = 0x0203;
-        pub const TEXTURE0: i32 = 0x84C0;
-        pub const CULL_FACE: i32 = 0x0B44;
-        pub const BLEND: i32 = 0x0BE2;
-        pub const DEPTH_TEST: i32 = 0x0B71;
-        pub const POLYGON_OFFSET_FILL: i32 = 0x8037;
-        pub const SRC_ALPHA: i32 = 0x0302;
-        pub const ONE_MINUS_SRC_ALPHA: i32 = 0x0303;
-        pub const DST_ALPHA: i32 = 0x0304;
-        pub const SRC_COLOR: i32 = 0x0300;
-        pub const DST_COLOR: i32 = 0x0306;
-        pub const ONE: i32 = 1;
-        pub const FALSE: u8 = 0;
-        pub const TRUE: u8 = 1;
-        pub const COLOR_BUFFER_BIT: i32 = 0x4000;
-        pub const DEPTH_BUFFER_BIT: i32 = 0x0100;
+        #[cfg(not(target_family = "wasm"))]
+        type Backend = rosebed_gl::GlowGl;
+        #[cfg(target_family = "wasm")]
+        type Backend = rosebed_gl::NullGl;
 
-        #[derive(Default)]
-        pub struct ProcTable {
-            loaded: bool,
+        thread_local! {
+            static BACKEND: std::cell::RefCell<Option<Backend>> =
+                const { std::cell::RefCell::new(None) };
         }
 
-        impl ProcTable {
-            pub fn init(&mut self, loader: fn(&CStr) -> Option<Proc>) -> bool {
-                self.loaded = true;
-                true
-            }
+        /// Load the real GL entry points. A GL context must be current on the
+        /// calling thread; the app does this right after creating its context.
+        pub fn load() -> Result<(), String> {
+            #[cfg(not(target_family = "wasm"))]
+            let backend = rosebed_gl::GlowGl::load().map_err(|err| err.to_string())?;
+            #[cfg(target_family = "wasm")]
+            let backend = rosebed_gl::NullGl;
+            BACKEND.with(|slot| *slot.borrow_mut() = Some(backend));
+            Ok(())
         }
 
-        pub fn makeProcTableCurrent(_table: &ProcTable) {}
+        fn call(f: impl FnOnce(&mut dyn Gl)) {
+            BACKEND.with(|slot| {
+                if let Some(backend) = slot.borrow_mut().as_mut() {
+                    f(backend);
+                }
+            });
+        }
 
-        pub fn DepthFunc(_func: i32) {}
-        pub fn ActiveTexture(_texture: i32) {}
-        pub fn Enable(_cap: i32) {}
-        pub fn Disable(_cap: i32) {}
-        pub fn DepthMask(_flag: u8) {}
-        pub fn BlendFunc(_src: i32, _dst: i32) {}
-        pub fn PolygonOffset(_factor: f32, _units: f32) {}
-        pub fn Clear(_mask: i32) {}
-        pub fn Viewport(_x: i32, _y: i32, _w: sizei, _h: sizei) {}
-        pub fn LineWidth(_width: f32) {}
-        pub fn ClearColor(_r: f32, _g: f32, _b: f32, _a: f32) {}
+        pub fn DepthFunc(func: GLenum) {
+            call(|gl| gl.depth_func(func))
+        }
+        pub fn ActiveTexture(texture: GLenum) {
+            call(|gl| gl.active_texture(texture))
+        }
+        pub fn Enable(cap: GLenum) {
+            call(|gl| gl.enable(cap))
+        }
+        pub fn Disable(cap: GLenum) {
+            call(|gl| gl.disable(cap))
+        }
+        pub fn DepthMask(flag: GLboolean) {
+            call(|gl| gl.depth_mask(flag))
+        }
+        pub fn BlendFunc(src: GLenum, dst: GLenum) {
+            call(|gl| gl.blend_func(src, dst))
+        }
+        pub fn PolygonOffset(factor: GLfloat, units: GLfloat) {
+            call(|gl| gl.polygon_offset(factor, units))
+        }
+        pub fn Clear(mask: GLbitfield) {
+            call(|gl| gl.clear(mask))
+        }
+        pub fn Viewport(x: GLint, y: GLint, w: GLsizei, h: GLsizei) {
+            call(|gl| gl.viewport(x, y, w, h))
+        }
+        pub fn LineWidth(width: GLfloat) {
+            call(|gl| gl.line_width(width))
+        }
+        pub fn ClearColor(r: GLfloat, g: GLfloat, b: GLfloat, a: GLfloat) {
+            call(|gl| gl.clear_color(r, g, b, a))
+        }
     }
 
     /// PORT-STUB: `assets` (the embedded game assets).
@@ -1128,16 +349,9 @@ pub mod shim {
         }
     }
 
-    /// PORT-STUB: `net` (network protocol types).
+    /// The real network protocol types from `rosebed-net`.
     pub mod net {
-        pub mod packet {
-            #[derive(Clone, Copy, Default, PartialEq, Eq)]
-            pub struct Stack {
-                pub id: i32,
-                pub count: i32,
-                pub damage: u16,
-            }
-        }
+        pub use rosebed_net::packet;
     }
 
     /// PORT-STUB: `remote` (the remote server connection).
@@ -1349,22 +563,9 @@ pub mod shim {
         }
     }
 
-    /// PORT-STUB: `core` (only the pieces app.zig uses; `Timer` is real).
     pub mod core {
         pub use rosebed_core::core::timer::Timer;
-
-        pub mod process {
-            #[derive(Clone, Copy, Default)]
-            pub struct Memory {
-                pub used: u64,
-                pub allocated: u64,
-                pub max: u64,
-            }
-
-            pub fn sample() -> Memory {
-                Memory::default()
-            }
-        }
+        pub use rosebed_runtime::process;
     }
 
     /// PORT-STUB: `world` (blocks, chunks, the world, items, saves, maps,
@@ -3746,7 +2947,8 @@ pub mod shim {
                 true
             }
 
-            // PORT-STUB: the Zig version also takes and; the shim reads it
+            // PORT-STUB: the Zig version also takes
+            // and; the shim reads it
             // from world.rand to stay borrowable from Rust.
             pub fn hurtTarget(
                 &mut self,
@@ -7025,7 +6227,14 @@ pub mod shim {
                 }
 
                 pub fn keyName(key: u32) -> &'static str {
-                    sdl3::keycode::Keycode::fromBackingInt(key).name()
+                    match sdl3::keycode::Keycode::from_sdl(key) {
+                        Some(code) => sdl3::keycode::Keycode::NAMED
+                            .iter()
+                            .find(|(named, _)| *named == code)
+                            .map(|(_, name)| *name)
+                            .unwrap_or("Unknown"),
+                        None => "Unknown",
+                    }
                 }
 
                 pub fn draw(
@@ -7970,11 +7179,11 @@ fn splashes() -> &'static [String] {
 fn pick_splash(rand: &mut JavaRandom) -> &'static str {
     let list = splashes();
     let chosen = list[rand.next_int_bound(list.len() as i32) as usize].as_str();
-    let now = match sdl3::time::Time::getCurrent() {
+    let now = match sdl3::time::Time::get_current() {
         Ok(now) => now,
         Err(_) => return chosen,
     };
-    let date = match sdl3::time::DateTime::fromTime(now, true) {
+    let date = match sdl3::time::DateTime::from_time(now, true) {
         Ok(date) => date,
         Err(_) => return chosen,
     };
@@ -8138,7 +7347,6 @@ pub struct AppState {
     fps_capper: sdl3::extras::FramerateCapper,
     window: sdl3::video::Window,
     gl_context: sdl3::video::gl::Context,
-    gl_procs: gl::ProcTable,
     textures: render::Textures,
     map_surface: render::map_render::Surface,
     texture_fx: render::TextureFx,
@@ -8357,7 +7565,7 @@ fn ensure_chunks_around_player(app_state: &mut AppState) -> Result<()> {
 
     for entry in pending {
         loop {
-            let started = sdl3::timer::getNanosecondsSinceInit();
+            let started = sdl3::timer::get_nanoseconds_since_init();
             if app_state.chunk_streamed_this_frame
                 && started.wrapping_add(app_state.chunk_stream_cost_ns)
                     > app_state.chunk_stream_deadline_ns
@@ -8372,7 +7580,7 @@ fn ensure_chunks_around_player(app_state: &mut AppState) -> Result<()> {
             )?;
 
             app_state.chunk_stream_cost_ns =
-                sdl3::timer::getNanosecondsSinceInit().wrapping_sub(started);
+                sdl3::timer::get_nanoseconds_since_init().wrapping_sub(started);
             app_state.chunk_streamed_this_frame = true;
             if step != world::DecorateStep::generated {
                 break;
@@ -8424,65 +7632,56 @@ fn persist() {
     }
 }
 
-fn gl_get_proc_address(name: &CStr) -> Option<gl::Proc> {
-    let proc = match sdl3::c::SDL_GL_GetProcAddress(name) {
-        Some(proc) => proc,
-        None => {
-            eprintln!("GL proc unavailable: {}", name.to_string_lossy());
-            return None;
-        }
-    };
-    Some(proc as gl::Proc)
-}
-
 fn internal_storage_path() -> Result<String> {
-    let path = match sdl3::c::SDL_GetAndroidInternalStoragePath() {
-        Some(path) => path,
-        None => return Err(Error::NoInternalStorage),
+    let path = match sdl3::platform::android_internal_storage_path() {
+        Ok(Some(path)) => path,
+        _ => return Err(Error::NoInternalStorage),
     };
-    Ok(unsafe { CStr::from_ptr(path) }.to_string_lossy().into_owned())
+    Ok(path.to_string_lossy().into_owned())
 }
 
 fn set_icon(window: &mut sdl3::video::Window) -> Result<()> {
-    let icon = sdl3::surface::Surface::initFromPngIo(Io::from_const_mem(icon_png), true)?;
-    window.setIcon(&icon)
+    let stream = sdl3::iostream::Stream::from_const_mem(icon_png)?;
+    let icon = sdl3::surface::Surface::from_png_io(stream, true)?;
+    window.set_icon(&icon)?;
+    Ok(())
 }
 
 pub fn init(_init_data: sdl3::Init) -> Result<(AppState, sdl3::AppResult)> {
     if ANDROID {
-        sdl3::hints::set(sdl3::hints::Hint::joystick_hidapi, "0")?;
+        sdl3::hints::set(sdl3::hints::Hint::JoystickHidapi, "0")?;
     }
-    sdl3::init(init_flags)?;
+    sdl3::init::init(init_flags)?;
 
     if ANDROID || IOS {
         sdl3::hints::set(
-            sdl3::hints::Hint::orientations,
+            sdl3::hints::Hint::Orientations,
             "LandscapeLeft LandscapeRight",
         )?;
     }
     if ANDROID {
-        sdl3::hints::set(sdl3::hints::Hint::android_trap_back_button, "1")?;
+        sdl3::hints::set(sdl3::hints::Hint::AndroidTrapBackButton, "1")?;
     }
 
-    sdl3::video::gl::setAttribute(sdl3::video::gl::Attr::depth_size, 24)?;
-    sdl3::video::gl::setAttribute(sdl3::video::gl::Attr::context_major_version, 3)?;
-    sdl3::video::gl::setAttribute(
-        sdl3::video::gl::Attr::context_minor_version,
+    sdl3::video::gl::set_attribute(sdl3::video::gl::Attr::DepthSize, 24)?;
+    sdl3::video::gl::set_attribute(sdl3::video::gl::Attr::ContextMajorVersion, 3)?;
+    sdl3::video::gl::set_attribute(
+        sdl3::video::gl::Attr::ContextMinorVersion,
         if GLES { 0 } else { 3 },
     )?;
-    sdl3::video::gl::setAttribute(
-        sdl3::video::gl::Attr::context_profile_mask,
+    sdl3::video::gl::set_attribute(
+        sdl3::video::gl::Attr::ContextProfileMask,
         if GLES {
-            sdl3::video::gl::Profile::es.backingInt()
+            sdl3::video::gl::Profile::Es.value()
         } else {
-            sdl3::video::gl::Profile::core.backingInt()
+            sdl3::video::gl::Profile::Core.value()
         },
     )?;
 
-    let mut window = sdl3::video::Window::init(
+    let mut window = sdl3::video::Window::new(
         "Rosebed",
-        screen_width,
-        screen_height,
+        screen_width as u32,
+        screen_height as u32,
         sdl3::video::WindowOptions {
             open_gl: true,
             resizable: true,
@@ -8498,8 +7697,9 @@ pub fn init(_init_data: sdl3::Init) -> Result<(AppState, sdl3::AppResult)> {
     }
 
     let mut gl_context = sdl3::video::gl::Context::init(&window)?;
+    gl::load().map_err(|_| Error::GlInitFailed)?;
 
-    sdl3::mouse::setWindowRelativeMode(&mut window, false)?;
+    sdl3::mouse::set_window_relative_mode(&mut window, false)?;
 
     let gpa = Gpa;
     let frame_arena = Arena::init(gpa);
@@ -8510,9 +7710,11 @@ pub fn init(_init_data: sdl3::Init) -> Result<(AppState, sdl3::AppResult)> {
     } else if ANDROID {
         internal_storage_path()?
     } else if IOS {
-        sdl3::filesystem::getPrefPath("mdmrk", "rosebed")?
+        sdl3::filesystem::get_pref_path("mdmrk", "rosebed")?
+            .to_string_lossy()
+            .into_owned()
     } else {
-        sdl3::filesystem::getBasePath()?
+        sdl3::filesystem::get_base_path()?.to_string_lossy().into_owned()
     };
     let base_dir = Dir;
     let saves_dir = world::save::openSavesDir(io, base_dir)?;
@@ -8521,13 +7723,12 @@ pub fn init(_init_data: sdl3::Init) -> Result<(AppState, sdl3::AppResult)> {
     let mut app_state = AppState {
         gpa,
         frame: frame_arena.allocator(),
-        fps_capper: sdl3::extras::FramerateCapper::init(sdl3::extras::Mode::unlimited),
+        fps_capper: sdl3::extras::FramerateCapper::new(sdl3::extras::Mode::Unlimited),
         window,
         gl_context,
-        gl_procs: gl::ProcTable::default(),
         textures: render::Textures::default(),
         map_surface: render::map_render::Surface::default(),
-        texture_fx: render::TextureFx::init(sdl3::timer::getNanosecondsSinceInit()),
+        texture_fx: render::TextureFx::init(sdl3::timer::get_nanoseconds_since_init()),
         sound: None,
         colorizer: render::Colorizer,
         sky: render::SkyRenderer,
@@ -8538,7 +7739,7 @@ pub fn init(_init_data: sdl3::Init) -> Result<(AppState, sdl3::AppResult)> {
             ..Default::default()
         },
         chunks: render::ChunkRenderer,
-        timer: Timer::new(ticks_per_second, sdl3::timer::getNanosecondsSinceInit()),
+        timer: Timer::new(ticks_per_second, sdl3::timer::get_nanoseconds_since_init()),
         frame_started_ns: 0,
         chunk_stream_deadline_ns: 0,
         chunk_stream_cost_ns: 0,
@@ -8640,10 +7841,6 @@ pub fn init(_init_data: sdl3::Init) -> Result<(AppState, sdl3::AppResult)> {
     if app_state.settings.fullscreen {
         apply_fullscreen(&mut app_state);
     }
-    if !app_state.gl_procs.init(gl_get_proc_address) {
-        return Err(Error::GlInitFailed);
-    }
-    gl::makeProcTableCurrent(&app_state.gl_procs);
     gl::DepthFunc(gl::LEQUAL);
 
     app_state.stats =
@@ -8653,7 +7850,7 @@ pub fn init(_init_data: sdl3::Init) -> Result<(AppState, sdl3::AppResult)> {
         .level
         .world_map
         .rand
-        .set_seed(sdl3::timer::getNanosecondsSinceInit() as i64);
+        .set_seed(sdl3::timer::get_nanoseconds_since_init() as i64);
     app_state.splash = pick_splash(&mut app_state.level.world_map.rand);
 
     let startup_pack = render::Textures::openArchive(
@@ -8693,14 +7890,14 @@ pub fn init(_init_data: sdl3::Init) -> Result<(AppState, sdl3::AppResult)> {
     app_state.shader = render::terrain_shader::init()?;
 
     render::screen::mojang::draw(ui_context(&app_state, gui_size(&app_state)))?;
-    sdl3::video::gl::swapWindow(&mut app_state.window)?;
+    sdl3::video::gl::swap_window(&mut app_state.window)?;
     app_state.mojang_until_ms =
-        sdl3::timer::getMillisecondsSinceInit() + render::screen::mojang::hold_ms;
+        sdl3::timer::get_milliseconds_since_init() + render::screen::mojang::hold_ms;
 
     app_state.sky = render::SkyRenderer::init(gpa)?;
 
     app_state.sound =
-        audio::Manager::init(gpa, sdl3::timer::getNanosecondsSinceInit()).ok();
+        audio::Manager::init(gpa, sdl3::timer::get_nanoseconds_since_init()).ok();
     if let Some(sound) = &mut app_state.sound {
         let resources = format!("{}/{}", app_state.base_path, audio::Manager::folder_name);
         sound.loadResources(gpa, io, &resources)?;
@@ -9413,8 +8610,8 @@ fn container_click_at(
 }
 
 fn shift_held() -> bool {
-    let mods = sdl3::keyboard::getModState();
-    mods.left_shift || mods.right_shift
+    let mods = sdl3::keyboard::get_mod_state();
+    mods.left_shift() || mods.right_shift()
 }
 
 fn open_container_click_at(app_state: &mut AppState, click_type: game::Click) -> Result<()> {
@@ -9555,7 +8752,7 @@ fn open_sign_editor(app_state: &mut AppState, pos: BlockPos) {
         pos,
         ..Default::default()
     });
-    let _ = sdl3::keyboard::startTextInput(&mut app_state.window);
+    let _ = sdl3::keyboard::start_text_input(&mut app_state.window);
     let _ = update_mouse_mode(app_state);
 }
 
@@ -9571,7 +8768,7 @@ fn close_sign_editor(app_state: &mut AppState) -> Result<()> {
         }
     }
     app_state.sign_edit = None;
-    sdl3::keyboard::stopTextInput(&mut app_state.window)?;
+    sdl3::keyboard::stop_text_input(&mut app_state.window)?;
     update_mouse_mode(app_state)
 }
 
@@ -9594,7 +8791,8 @@ fn world_focused(app_state: &AppState) -> bool {
 
 fn update_mouse_mode(app_state: &mut AppState) -> Result<()> {
     let relative = !TOUCH_UI && world_focused(app_state);
-    sdl3::mouse::setWindowRelativeMode(&mut app_state.window, relative)
+    sdl3::mouse::set_window_relative_mode(&mut app_state.window, relative)?;
+    Ok(())
 }
 
 fn close_container(app_state: &mut AppState) -> Result<()> {
@@ -9857,13 +9055,13 @@ fn death_screen_click(app_state: &mut AppState) -> Result<()> {
 fn open_chat(app_state: &mut AppState) -> Result<()> {
     app_state.chat.openInput();
     app_state.keys = Keys::default();
-    sdl3::keyboard::startTextInput(&mut app_state.window)?;
+    sdl3::keyboard::start_text_input(&mut app_state.window)?;
     update_mouse_mode(app_state)
 }
 
 fn close_chat(app_state: &mut AppState) -> Result<()> {
     app_state.chat.closeInput();
-    sdl3::keyboard::stopTextInput(&mut app_state.window)?;
+    sdl3::keyboard::stop_text_input(&mut app_state.window)?;
     update_mouse_mode(app_state)
 }
 
@@ -10059,7 +9257,7 @@ fn run_command(app_state: &mut AppState, line: &[u8]) -> Result<()> {
             let copy_msg = if seed.copy { " (Copied to clipboard)" } else { "" };
 
             if seed.copy {
-                sdl3::clipboard::setText(&world_seed)?;
+                sdl3::clipboard::set_text(&world_seed)?;
             }
             reply(app_state, format!("{world_seed}{copy_msg}"));
         }
@@ -10263,7 +9461,7 @@ fn free_texture_packs(app_state: &mut AppState) {
 }
 
 fn open_repository() {
-    if let Err(err) = sdl3::openURL(repository_url) {
+    if let Err(err) = sdl3::platform::open_url(repository_url) {
         eprintln!("could not open {repository_url}: {err:?}");
     }
 }
@@ -10272,11 +9470,12 @@ fn open_multiplayer(app_state: &mut AppState) -> Result<()> {
     let last_server = app_state.settings.last_server.text().to_vec();
     app_state.multiplayer_state = render::screen::multiplayer::init(&last_server);
     app_state.screen = Screen::multiplayer;
-    sdl3::keyboard::startTextInput(&mut app_state.window)
+    sdl3::keyboard::start_text_input(&mut app_state.window)?;
+    Ok(())
 }
 
 fn close_multiplayer(app_state: &mut AppState) -> Result<()> {
-    sdl3::keyboard::stopTextInput(&mut app_state.window)?;
+    sdl3::keyboard::stop_text_input(&mut app_state.window)?;
     app_state.screen = Screen::title;
     Ok(())
 }
@@ -10324,7 +9523,7 @@ fn connect_to_server(app_state: &mut AppState) -> Result<()> {
     app_state.dead = false;
     app_state.needs_spawn = false;
     app_state.ticks_since_save = 0;
-    sdl3::keyboard::stopTextInput(&mut app_state.window)?;
+    sdl3::keyboard::stop_text_input(&mut app_state.window)?;
     app_state.screen = Screen::playing;
     update_mouse_mode(app_state)
 }
@@ -10391,7 +9590,7 @@ fn open_texture_packs(app_state: &mut AppState) -> Result<()> {
 fn apply_fullscreen(app_state: &mut AppState) {
     if let Err(err) = app_state
         .window
-        .setFullscreen(app_state.settings.fullscreen)
+        .set_fullscreen(app_state.settings.fullscreen)
     {
         eprintln!("could not change the fullscreen state: {err:?}");
         app_state.settings.fullscreen = !app_state.settings.fullscreen;
@@ -10519,7 +9718,7 @@ fn open_texture_pack_folder(app_state: &mut AppState) {
         app_state.base_path,
         render::texture_pack::folder_name
     );
-    let _ = sdl3::openURL(&url);
+    let _ = sdl3::platform::open_url(&url);
 }
 
 fn open_create_world(app_state: &mut AppState) -> Result<()> {
@@ -10528,7 +9727,7 @@ fn open_create_world(app_state: &mut AppState) -> Result<()> {
     app_state.create_state.name.setText("New World");
     update_create_folder(app_state);
     app_state.screen = Screen::create_world;
-    sdl3::keyboard::startTextInput(&mut app_state.window)?;
+    sdl3::keyboard::start_text_input(&mut app_state.window)?;
     update_mouse_mode(app_state)
 }
 
@@ -10804,7 +10003,7 @@ fn loading_chunk_coord(app_state: &AppState, index: i32) -> world::ChunkCoord {
 }
 
 fn step_loading(app_state: &mut AppState) -> Result<()> {
-    let started = sdl3::timer::getNanosecondsSinceInit();
+    let started = sdl3::timer::get_nanoseconds_since_init();
 
     while app_state.loading.done < app_state.loading.total {
         let coord = loading_chunk_coord(app_state, app_state.loading.next);
@@ -10814,7 +10013,7 @@ fn step_loading(app_state: &mut AppState) -> Result<()> {
             .ensureDecorated(&mut app_state.level.generator, coord.x, coord.z)?;
         app_state.loading.next += 1;
         app_state.loading.done += 1;
-        if sdl3::timer::getNanosecondsSinceInit().wrapping_sub(started) >= chunk_load_budget_ns {
+        if sdl3::timer::get_nanoseconds_since_init().wrapping_sub(started) >= chunk_load_budget_ns {
             return Ok(());
         }
     }
@@ -11041,7 +10240,7 @@ fn select_world_click(app_state: &mut AppState) -> Result<()> {
 
     match hit {
         render::screen::select_world::Hit::entry(index) => {
-            let now = sdl3::timer::getMillisecondsSinceInit();
+            let now = sdl3::timer::get_milliseconds_since_init();
             let double = render::screen::select_world::isDoubleClick(
                 app_state.selected_world,
                 index,
@@ -11086,7 +10285,8 @@ fn open_rename_world(app_state: &mut AppState) -> Result<()> {
     let name = app_state.summaries[index].name.clone();
     app_state.create_state.name.setText(&name);
     app_state.screen = Screen::create_world;
-    sdl3::keyboard::startTextInput(&mut app_state.window)
+    sdl3::keyboard::start_text_input(&mut app_state.window)?;
+    Ok(())
 }
 
 fn create_world_click(app_state: &mut AppState) -> Result<()> {
@@ -11111,7 +10311,7 @@ fn create_world_click(app_state: &mut AppState) -> Result<()> {
         | render::screen::create_world::Hit::seed_field => app_state.create_state.focus(hit),
         render::screen::create_world::Hit::confirm => confirm_create_world(app_state)?,
         render::screen::create_world::Hit::cancel => {
-            sdl3::keyboard::stopTextInput(&mut app_state.window)?;
+            sdl3::keyboard::stop_text_input(&mut app_state.window)?;
             open_select_world(app_state)?;
         }
     }
@@ -11123,7 +10323,7 @@ fn confirm_create_world(app_state: &mut AppState) -> Result<()> {
     if name.is_empty() {
         return Ok(());
     }
-    sdl3::keyboard::stopTextInput(&mut app_state.window)?;
+    sdl3::keyboard::stop_text_input(&mut app_state.window)?;
 
     match app_state.create_state.mode {
         render::screen::create_world::Mode::create => {
@@ -11805,9 +11005,9 @@ fn use_block_remote(app_state: &mut AppState) -> Result<bool> {
     let held: Option<net::packet::Stack> =
         match app_state.player.inventory.selectedStack() {
             Some(stack) => Some(net::packet::Stack {
-                id: stack.id.numeric(),
-                count: stack.count as i32,
-                damage: stack.meta as u16,
+                id: stack.id.numeric() as i16,
+                count: stack.count as i8,
+                damage: stack.meta as i16,
             }),
             None => None,
         };
@@ -12016,9 +11216,9 @@ fn place_block_at_target(app_state: &mut AppState) -> Result<bool> {
 
     if app_state.link.is_some() {
         let packet = net::packet::Stack {
-            id: stack.id.numeric(),
-            count: stack.count as i32,
-            damage: stack.meta as u16,
+            id: stack.id.numeric() as i16,
+            count: stack.count as i8,
+            damage: stack.meta as i16,
         };
         if let Some(link) = app_state.link.as_mut() {
             link.connection
@@ -12165,7 +11365,7 @@ fn award_achievement(app_state: &mut AppState, id: game::achievements::Id) -> Re
     }
     app_state
         .achievement_toast
-        .announce(id, sdl3::timer::getMillisecondsSinceInit() as f32);
+        .announce(id, sdl3::timer::get_milliseconds_since_init() as f32);
     Ok(())
 }
 
@@ -12334,7 +11534,7 @@ fn record_player_tick(app_state: &mut AppState, before: Vec3) -> Result<()> {
     {
         app_state
             .achievement_toast
-            .hint(game::achievements::Id::open_inventory, sdl3::timer::getMillisecondsSinceInit() as f32);
+            .hint(game::achievements::Id::open_inventory, sdl3::timer::get_milliseconds_since_init() as f32);
     }
     Ok(())
 }
@@ -12940,7 +12140,7 @@ struct Drawable {
 }
 
 fn drawable_size(app_state: &AppState) -> Drawable {
-    let s = match app_state.window.getSizeInPixels() {
+    let s = match app_state.window.size_in_pixels() {
         Ok(s) => s,
         Err(_) => {
             return Drawable {
@@ -12950,17 +12150,17 @@ fn drawable_size(app_state: &AppState) -> Drawable {
         }
     };
     Drawable {
-        w: s[0].max(1) as gl::sizei,
-        h: s[1].max(1) as gl::sizei,
+        w: (s.0 as i32).max(1) as gl::sizei,
+        h: (s.1 as i32).max(1) as gl::sizei,
     }
 }
 
 fn refresh_rate(app_state: &AppState) -> Option<f32> {
-    let display = match app_state.window.getDisplayForWindow() {
+    let display = match app_state.window.display_for_window() {
         Ok(display) => display,
         Err(_) => return None,
     };
-    let mode = match display.getCurrentMode() {
+    let mode = match display.current_mode() {
         Ok(mode) => mode,
         Err(_) => return None,
     };
@@ -14783,20 +13983,19 @@ fn draw_selection_outline(app_state: &mut AppState, origin: Vec3) -> Result<()> 
 }
 
 pub fn iterate(app_state: &mut AppState) -> Result<sdl3::AppResult> {
-    gl::makeProcTableCurrent(&app_state.gl_procs);
     app_state.frame.reset();
     let px = drawable_size(app_state);
     gl::Viewport(0, 0, px.w, px.h);
     let gui = gui_size(app_state);
 
-    app_state.fps_capper.mode = match app_state
+    app_state.fps_capper.set_mode(match app_state
         .settings
         .framerate_limit
         .fpsCap(refresh_rate(app_state))
     {
-        Some(cap) => sdl3::extras::Mode::limited(cap),
-        None => sdl3::extras::Mode::unlimited,
-    };
+        Some(cap) => sdl3::extras::Mode::Limited(cap),
+        None => sdl3::extras::Mode::Unlimited,
+    });
     let dt = app_state.fps_capper.delay();
     let _ = dt;
 
@@ -14807,20 +14006,20 @@ pub fn iterate(app_state: &mut AppState) -> Result<sdl3::AppResult> {
         slot_press_frame(app_state)?;
     }
 
-    app_state.frame_started_ns = sdl3::timer::getNanosecondsSinceInit();
+    app_state.frame_started_ns = sdl3::timer::get_nanoseconds_since_init();
     app_state.chunk_stream_deadline_ns = app_state
         .frame_started_ns
         .wrapping_add(chunk_stream_budget_ns);
     app_state.chunk_streamed_this_frame = false;
 
-    if sdl3::timer::getMillisecondsSinceInit() < app_state.mojang_until_ms {
+    if sdl3::timer::get_milliseconds_since_init() < app_state.mojang_until_ms {
         render::screen::mojang::draw(ui_context(app_state, gui))?;
-        sdl3::video::gl::swapWindow(&mut app_state.window)?;
+        sdl3::video::gl::swap_window(&mut app_state.window)?;
         return Ok(sdl3::AppResult::Run);
     }
 
     app_state.frames_this_second += 1;
-    let now_ms = sdl3::timer::getMillisecondsSinceInit();
+    let now_ms = sdl3::timer::get_milliseconds_since_init();
     if now_ms.wrapping_sub(app_state.debug_latched_ms) >= 1000 {
         app_state.debug_fps = app_state.frames_this_second;
         app_state.debug_chunk_updates = app_state.chunk_updates_this_second;
@@ -14833,14 +14032,14 @@ pub fn iterate(app_state: &mut AppState) -> Result<sdl3::AppResult> {
     if world_ticking {
         app_state
             .timer
-            .advance(sdl3::timer::getNanosecondsSinceInit());
+            .advance(sdl3::timer::get_nanoseconds_since_init());
     } else {
         app_state
             .timer
-            .advance_holding_partial(sdl3::timer::getNanosecondsSinceInit());
+            .advance_holding_partial(sdl3::timer::get_nanoseconds_since_init());
     }
 
-    let ticks_started_ns = sdl3::timer::getNanosecondsSinceInit();
+    let ticks_started_ns = sdl3::timer::get_nanoseconds_since_init();
     for _ in 0..app_state.timer.elapsed_ticks {
         sync_stats(app_state);
     }
@@ -14881,7 +14080,7 @@ pub fn iterate(app_state: &mut AppState) -> Result<sdl3::AppResult> {
             app_state.settings.anaglyph,
         );
     }
-    let tick_ns = sdl3::timer::getNanosecondsSinceInit().wrapping_sub(ticks_started_ns);
+    let tick_ns = sdl3::timer::get_nanoseconds_since_init().wrapping_sub(ticks_started_ns);
 
     if app_state.screen == Screen::loading {
         step_loading(app_state)?;
@@ -15022,14 +14221,14 @@ pub fn iterate(app_state: &mut AppState) -> Result<sdl3::AppResult> {
             &app_state.achievements_view,
             &app_state.stats,
             1.0,
-            sdl3::timer::getMillisecondsSinceInit() as f32,
+            sdl3::timer::get_milliseconds_since_init() as f32,
             key,
         )?;
     } else if app_state.screen == Screen::title {
         render::screen::title::draw(
             ui,
             app_state.splash,
-            sdl3::timer::getMillisecondsSinceInit(),
+            sdl3::timer::get_milliseconds_since_init(),
             app_state.github_icon,
         )?;
     } else if app_state.screen == Screen::select_world {
@@ -15149,7 +14348,7 @@ pub fn iterate(app_state: &mut AppState) -> Result<sdl3::AppResult> {
         )?;
     }
 
-    let now_ns = sdl3::timer::getNanosecondsSinceInit();
+    let now_ns = sdl3::timer::get_nanoseconds_since_init();
     if app_state.show_debug {
         app_state.debug_graph.record(now_ns, tick_ns);
         render::debug_graph::draw(
@@ -15166,7 +14365,7 @@ pub fn iterate(app_state: &mut AppState) -> Result<sdl3::AppResult> {
     render::achievement_toast::draw(
         ui_context(app_state, gui),
         app_state.achievement_toast,
-        sdl3::timer::getMillisecondsSinceInit() as f32,
+        sdl3::timer::get_milliseconds_since_init() as f32,
         inventory_key_name(app_state),
     )?;
 
@@ -15179,7 +14378,7 @@ pub fn iterate(app_state: &mut AppState) -> Result<sdl3::AppResult> {
         take_screenshot(app_state, px.w, px.h);
     }
 
-    sdl3::video::gl::swapWindow(&mut app_state.window)?;
+    sdl3::video::gl::swap_window(&mut app_state.window)?;
 
     Ok(sdl3::AppResult::Run)
 }
@@ -15212,34 +14411,29 @@ fn typing_somewhere(app_state: &AppState) -> bool {
 }
 
 fn paste_requested(key: &sdl3::events::Keyboard) -> bool {
-    key.key == Some(sdl3::keycode::Keycode::v)
-        && (key.mod_.left_control || key.mod_.right_control)
+    key.key == sdl3::keycode::Keycode::v
+        && (key.keymod.left_control() || key.keymod.right_control())
 }
 
 fn paste_clipboard(app_state: &mut AppState) {
-    let clipped = match sdl3::clipboard::getText() {
+    let clipped = match sdl3::clipboard::get_text() {
         Ok(text) => text,
         Err(_) => return,
     };
     type_text(app_state, clipped.as_bytes());
-    sdl3::free(clipped);
 }
 
 fn bound_to(
     app_state: &AppState,
     binding: game::Binding,
-    key: Option<sdl3::keycode::Keycode>,
+    key: sdl3::keycode::Keycode,
 ) -> bool {
-    let key = match key {
-        Some(key) => key,
-        None => return false,
-    };
-    app_state.settings.keys.get(binding) == key.backingInt()
+    app_state.settings.keys.get(binding) == key.to_sdl()
 }
 
 fn set_key_state(
     app_state: &mut AppState,
-    key: Option<sdl3::keycode::Keycode>,
+    key: sdl3::keycode::Keycode,
     down: bool,
 ) {
     if bound_to(app_state, game::Binding::forward, key) {
@@ -15262,17 +14456,17 @@ fn set_key_state(
     }
 }
 
-fn select_hotbar_from_key(app_state: &mut AppState, key: Option<sdl3::keycode::Keycode>) {
+fn select_hotbar_from_key(app_state: &mut AppState, key: sdl3::keycode::Keycode) {
     let index: u8 = match key {
-        Some(sdl3::keycode::Keycode::one) => 0,
-        Some(sdl3::keycode::Keycode::two) => 1,
-        Some(sdl3::keycode::Keycode::three) => 2,
-        Some(sdl3::keycode::Keycode::four) => 3,
-        Some(sdl3::keycode::Keycode::five) => 4,
-        Some(sdl3::keycode::Keycode::six) => 5,
-        Some(sdl3::keycode::Keycode::seven) => 6,
-        Some(sdl3::keycode::Keycode::eight) => 7,
-        Some(sdl3::keycode::Keycode::nine) => 8,
+        sdl3::keycode::Keycode::num1 => 0,
+        sdl3::keycode::Keycode::num2 => 1,
+        sdl3::keycode::Keycode::num3 => 2,
+        sdl3::keycode::Keycode::num4 => 3,
+        sdl3::keycode::Keycode::num5 => 4,
+        sdl3::keycode::Keycode::num6 => 5,
+        sdl3::keycode::Keycode::num7 => 6,
+        sdl3::keycode::Keycode::num8 => 7,
+        sdl3::keycode::Keycode::num9 => 8,
         _ => return,
     };
     app_state.player.inventory.selectHotbar(index);
@@ -15395,7 +14589,7 @@ fn touch_down(app_state: &mut AppState, finger: sdl3::events::TouchFinger) -> Re
             None => return Ok(()),
         };
         *slot = Touch {
-            id: finger.finger_id.value,
+            id: finger.finger_id as u64,
             role: if control == render::touch::Control::r#move {
                 TouchRole::r#move
             } else {
@@ -15417,9 +14611,9 @@ fn touch_down(app_state: &mut AppState, finger: sdl3::events::TouchFinger) -> Re
         None => return Ok(()),
     };
     *slot = Touch {
-        id: finger.finger_id.value,
+        id: finger.finger_id as u64,
         role: TouchRole::world,
-        still_since_ms: sdl3::timer::getMillisecondsSinceInit(),
+        still_since_ms: sdl3::timer::get_milliseconds_since_init(),
         ..Touch::default()
     };
     Ok(())
@@ -15436,7 +14630,7 @@ fn free_touch(app_state: &mut AppState) -> Option<&mut Touch> {
 
 fn touch_motion(app_state: &mut AppState, finger: sdl3::events::TouchFinger) -> Result<()> {
     let res = gui_size(app_state);
-    let role = match touch_slot(app_state, finger.finger_id.value) {
+    let role = match touch_slot(app_state, finger.finger_id as u64) {
         Some(slot) => slot.role,
         None => return Ok(()),
     };
@@ -15454,10 +14648,10 @@ fn touch_motion(app_state: &mut AppState, finger: sdl3::events::TouchFinger) -> 
             let px = drawable_size(app_state);
             let dx = finger.dx * px.w as f32;
             let dy = finger.dy * px.h as f32;
-            if let Some(slot) = touch_slot(app_state, finger.finger_id.value) {
+            if let Some(slot) = touch_slot(app_state, finger.finger_id as u64) {
                 slot.travel += dx.abs() + dy.abs();
                 if dx.abs() + dy.abs() > 0.0 {
-                    slot.still_since_ms = sdl3::timer::getMillisecondsSinceInit();
+                    slot.still_since_ms = sdl3::timer::get_milliseconds_since_init();
                 }
             }
             if app_state.freecam.active {
@@ -15482,7 +14676,7 @@ fn touch_motion(app_state: &mut AppState, finger: sdl3::events::TouchFinger) -> 
 }
 
 fn touch_up(app_state: &mut AppState, finger: sdl3::events::TouchFinger) -> Result<()> {
-    let (role, control, tapped) = match touch_slot(app_state, finger.finger_id.value) {
+    let (role, control, tapped) = match touch_slot(app_state, finger.finger_id as u64) {
         Some(slot) => (
             slot.role,
             slot.control,
@@ -15490,7 +14684,7 @@ fn touch_up(app_state: &mut AppState, finger: sdl3::events::TouchFinger) -> Resu
         ),
         None => return Ok(()),
     };
-    if let Some(slot) = touch_slot(app_state, finger.finger_id.value) {
+    if let Some(slot) = touch_slot(app_state, finger.finger_id as u64) {
         *slot = Touch::default();
     }
 
@@ -15553,7 +14747,7 @@ fn touch_tick(app_state: &mut AppState) -> Result<()> {
     if !world_focused(app_state) {
         return Ok(());
     }
-    let now = sdl3::timer::getMillisecondsSinceInit();
+    let now = sdl3::timer::get_milliseconds_since_init();
     for index in 0..app_state.touches.len() {
         let touch = app_state.touches[index];
         if touch.role != TouchRole::world || touch.digging {
@@ -15584,9 +14778,9 @@ struct PadMove {
 const max_pads: usize = 8;
 
 struct Pad {
-    opened: [Option<sdl3::gamepad::Gamepad>; max_pads],
+    opened: [Option<std::rc::Rc<sdl3::gamepad::Gamepad>>; max_pads],
     count: usize,
-    device: Option<sdl3::gamepad::Gamepad>,
+    device: Option<std::rc::Rc<sdl3::gamepad::Gamepad>>,
     active: bool,
     move_: PadMove,
     attacking: bool,
@@ -15599,7 +14793,7 @@ struct Pad {
 impl Default for Pad {
     fn default() -> Pad {
         Pad {
-            opened: [None; max_pads],
+            opened: std::array::from_fn(|_| None),
             count: 0,
             device: None,
             active: false,
@@ -15613,8 +14807,8 @@ impl Default for Pad {
     }
 }
 
-fn pad_axis(device: sdl3::gamepad::Gamepad, axis: sdl3::gamepad::Axis) -> f32 {
-    (device.getAxis(axis) as f32 / 32767.0).clamp(-1.0, 1.0)
+fn pad_axis(device: &sdl3::gamepad::Gamepad, axis: sdl3::gamepad::Axis) -> f32 {
+    (device.axis(axis) as f32 / 32767.0).clamp(-1.0, 1.0)
 }
 
 fn pad_stick(value: f32) -> f32 {
@@ -15642,15 +14836,11 @@ fn set_pad_active(app_state: &mut AppState, active: bool) {
 }
 
 fn is_active_pad(app_state: &AppState, id: sdl3::joystick::Id) -> bool {
-    let device = match app_state.pad.device {
+    let device = match app_state.pad.device.clone() {
         Some(device) => device,
         None => return false,
     };
-    let active_id = match device.getJoystickId() {
-        Ok(id) => id,
-        Err(_) => return false,
-    };
-    active_id.value == id.value
+    device.joystick_id() == id
 }
 
 fn pad_index(app_state: &AppState, id: sdl3::joystick::Id) -> Option<usize> {
@@ -15659,11 +14849,7 @@ fn pad_index(app_state: &AppState, id: sdl3::joystick::Id) -> Option<usize> {
             Some(device) => device,
             None => continue,
         };
-        let device_id = match device.getJoystickId() {
-            Ok(id) => id,
-            Err(_) => continue,
-        };
-        if device_id.value == id.value {
+        if device.joystick_id() == id {
             return Some(index);
         }
     }
@@ -15674,14 +14860,14 @@ fn pad_added(app_state: &mut AppState, id: sdl3::joystick::Id) {
     if pad_index(app_state, id).is_some() || app_state.pad.count == max_pads {
         return;
     }
-    let device = match sdl3::gamepad::Gamepad::init(id) {
-        Ok(device) => device,
+    let device = match sdl3::gamepad::Gamepad::open(id) {
+        Ok(device) => std::rc::Rc::new(device),
         Err(err) => {
             eprintln!("could not open the gamepad: {err:?}");
             return;
         }
     };
-    app_state.pad.opened[app_state.pad.count] = Some(device);
+    app_state.pad.opened[app_state.pad.count] = Some(device.clone());
     app_state.pad.count += 1;
     if app_state.pad.device.is_none() {
         app_state.pad.device = Some(device);
@@ -15698,13 +14884,12 @@ fn pad_removed(app_state: &mut AppState, id: sdl3::joystick::Id) -> Result<()> {
         app_state.pad.device = None;
         set_pad_active(app_state, false);
     }
-    if let Some(device) = app_state.pad.opened[index] {
-        device.deinit();
-    }
+    // Dropping the last handle closes the gamepad in the real SDL3 layer.
+    app_state.pad.opened[index] = None;
     app_state.pad.count -= 1;
-    app_state.pad.opened[index] = app_state.pad.opened[app_state.pad.count];
+    app_state.pad.opened[index] = app_state.pad.opened[app_state.pad.count].take();
     if app_state.pad.device.is_none() && app_state.pad.count > 0 {
-        app_state.pad.device = app_state.pad.opened[0];
+        app_state.pad.device = app_state.pad.opened[0].clone();
     }
     Ok(())
 }
@@ -15718,7 +14903,7 @@ fn pad_select(app_state: &mut AppState, id: sdl3::joystick::Id) -> Result<bool> 
         None => return Ok(false),
     };
     release_pad(app_state)?;
-    app_state.pad.device = app_state.pad.opened[index];
+    app_state.pad.device = app_state.pad.opened[index].clone();
     Ok(true)
 }
 
@@ -15727,7 +14912,7 @@ fn release_pad(app_state: &mut AppState) -> Result<()> {
     app_state.keys.jump = false;
     app_state.keys.sneak = false;
     if app_state.pad.attacking {
-        let _ = pad_click(app_state, sdl3::mouse::Button::left, false)?;
+        let _ = pad_click(app_state, sdl3::mouse::Button::Left, false)?;
     }
     if let Some(button) = app_state.pad.clicking {
         let _ = pad_click(app_state, button, false)?;
@@ -15762,25 +14947,18 @@ fn pad_move(app_state: &mut AppState, x: f32, y: f32) {
 }
 
 fn bound_key(app_state: &AppState, binding: game::Binding) -> sdl3::keycode::Keycode {
-    sdl3::keycode::Keycode::fromBackingInt(app_state.settings.keys.get(binding))
+    sdl3::keycode::Keycode::from_sdl(app_state.settings.keys.get(binding))
+        .unwrap_or(sdl3::keycode::Keycode::unknown)
 }
 
 fn pad_key(app_state: &mut AppState, key: sdl3::keycode::Keycode) -> Result<sdl3::AppResult> {
-    let mut press: sdl3::events::Keyboard = sdl3::events::Keyboard {
-        common: sdl3::events::CommonEvent {
-            timestamp: sdl3::timer::getNanosecondsSinceInit(),
-        },
-        id: None,
-        scancode: None,
-        key: Some(key),
-        mod_: sdl3::events::Keymod::default(),
-        raw: 0,
-        down: true,
-        repeat: false,
-    };
-    let result = dispatch(app_state, sdl3::events::Event::key_down(press))?;
+    let mut press = sdl3::events::Keyboard::default_for(
+        key,
+        sdl3::timer::get_nanoseconds_since_init(),
+    );
+    let result = dispatch(app_state, sdl3::events::Event::KeyDown(press))?;
     press.down = false;
-    let _ = dispatch(app_state, sdl3::events::Event::key_up(press))?;
+    let _ = dispatch(app_state, sdl3::events::Event::KeyUp(press))?;
     Ok(result)
 }
 
@@ -15790,8 +14968,8 @@ fn pad_click(
     down: bool,
 ) -> Result<sdl3::AppResult> {
     let click: sdl3::events::MouseButton = sdl3::events::MouseButton {
-        common: sdl3::events::CommonEvent {
-            timestamp: sdl3::timer::getNanosecondsSinceInit(),
+        common: sdl3::events::Common {
+            timestamp: sdl3::timer::get_nanoseconds_since_init(),
         },
         id: None,
         button,
@@ -15803,9 +14981,9 @@ fn pad_click(
     dispatch(
         app_state,
         if down {
-            sdl3::events::Event::mouse_button_down(click)
+            sdl3::events::Event::MouseButtonDown(click)
         } else {
-            sdl3::events::Event::mouse_button_up(click)
+            sdl3::events::Event::MouseButtonUp(click)
         },
     )
 }
@@ -15825,45 +15003,45 @@ fn pad_button_down(
     use sdl3::gamepad::Button;
     if world_focused(app_state) {
         return match button {
-            Button::south => {
+            Button::South => {
                 app_state.keys.jump = true;
                 Ok(sdl3::AppResult::Run)
             }
-            Button::east => {
+            Button::East => {
                 app_state.keys.sneak = true;
                 Ok(sdl3::AppResult::Run)
             }
-            Button::west => pad_key(app_state, bound_key(app_state, game::Binding::drop)),
-            Button::north => pad_key(app_state, bound_key(app_state, game::Binding::inventory)),
-            Button::dpad_up => pad_key(app_state, bound_key(app_state, game::Binding::chat)),
-            Button::left_shoulder | Button::dpad_left => {
+            Button::West => pad_key(app_state, bound_key(app_state, game::Binding::drop)),
+            Button::North => pad_key(app_state, bound_key(app_state, game::Binding::inventory)),
+            Button::DPadUp => pad_key(app_state, bound_key(app_state, game::Binding::chat)),
+            Button::LeftShoulder | Button::DPadLeft => {
                 app_state.player.inventory.cycleHotbar(1);
                 Ok(sdl3::AppResult::Run)
             }
-            Button::right_shoulder | Button::dpad_right => {
+            Button::RightShoulder | Button::DPadRight => {
                 app_state.player.inventory.cycleHotbar(-1);
                 Ok(sdl3::AppResult::Run)
             }
-            Button::back => pad_key(app_state, sdl3::keycode::Keycode::func5),
-            Button::start => pad_key(app_state, sdl3::keycode::Keycode::escape),
+            Button::Back => pad_key(app_state, sdl3::keycode::Keycode::func5),
+            Button::Start => pad_key(app_state, sdl3::keycode::Keycode::escape),
             _ => Ok(sdl3::AppResult::Run),
         };
     }
     match button {
-        Button::south | Button::west => {
+        Button::South | Button::West => {
             if app_state.pad.clicking.is_some() {
                 return Ok(sdl3::AppResult::Run);
             }
-            let mouse_button = if button == Button::south {
-                sdl3::mouse::Button::left
+            let mouse_button = if button == Button::South {
+                sdl3::mouse::Button::Left
             } else {
-                sdl3::mouse::Button::right
+                sdl3::mouse::Button::Right
             };
             app_state.pad.clicking = Some(mouse_button);
             pad_click(app_state, mouse_button, true)
         }
-        Button::east | Button::start => pad_escape(app_state),
-        Button::north => pad_key(app_state, bound_key(app_state, game::Binding::inventory)),
+        Button::East | Button::Start => pad_escape(app_state),
+        Button::North => pad_key(app_state, bound_key(app_state, game::Binding::inventory)),
         _ => Ok(sdl3::AppResult::Run),
     }
 }
@@ -15874,21 +15052,21 @@ fn pad_button_up(
 ) -> Result<sdl3::AppResult> {
     use sdl3::gamepad::Button;
     match button {
-        Button::south | Button::west => {
-            if button == Button::south {
+        Button::South | Button::West => {
+            if button == Button::South {
                 app_state.keys.jump = false;
             }
-            let mouse_button = if button == Button::south {
-                sdl3::mouse::Button::left
+            let mouse_button = if button == Button::South {
+                sdl3::mouse::Button::Left
             } else {
-                sdl3::mouse::Button::right
+                sdl3::mouse::Button::Right
             };
             if app_state.pad.clicking == Some(mouse_button) {
                 app_state.pad.clicking = None;
                 return pad_click(app_state, mouse_button, false);
             }
         }
-        Button::east => app_state.keys.sneak = false,
+        Button::East => app_state.keys.sneak = false,
         _ => {}
     }
     Ok(sdl3::AppResult::Run)
@@ -15918,15 +15096,15 @@ fn pad_cursor(app_state: &mut AppState, dx: f32, dy: f32) -> Result<sdl3::AppRes
     let y = (app_state.mouse_y + dy).clamp(0.0, (px.h - 1) as f32);
     dispatch(
         app_state,
-        sdl3::events::Event::mouse_motion(sdl3::events::MouseMotion {
-            common: sdl3::events::CommonEvent {
-                timestamp: sdl3::timer::getNanosecondsSinceInit(),
+        sdl3::events::Event::MouseMotion(sdl3::events::MouseMotion {
+            common: sdl3::events::Common {
+                timestamp: sdl3::timer::get_nanoseconds_since_init(),
             },
             id: None,
-            state: sdl3::events::MouseButtonState {
-                left: app_state.pad.clicking == Some(sdl3::mouse::Button::left),
+            state: sdl3::mouse::ButtonState {
+                left: app_state.pad.clicking == Some(sdl3::mouse::Button::Left),
                 middle: false,
-                right: app_state.pad.clicking == Some(sdl3::mouse::Button::right),
+                right: app_state.pad.clicking == Some(sdl3::mouse::Button::Right),
                 side1: false,
                 side2: false,
             },
@@ -15939,19 +15117,19 @@ fn pad_cursor(app_state: &mut AppState, dx: f32, dy: f32) -> Result<sdl3::AppRes
 }
 
 fn pad_frame(app_state: &mut AppState) -> Result<sdl3::AppResult> {
-    let now = sdl3::timer::getNanosecondsSinceInit();
+    let now = sdl3::timer::get_nanoseconds_since_init();
     let seconds = ((now.wrapping_sub(app_state.pad.last_frame_ns) as f32) / 1_000_000_000.0)
         .min(0.1);
     app_state.pad.last_frame_ns = now;
-    let device = match app_state.pad.device {
+    let device = match app_state.pad.device.clone() {
         Some(device) => device,
         None => return Ok(sdl3::AppResult::Run),
     };
 
-    let lx = pad_stick(pad_axis(device, sdl3::gamepad::Axis::left_x));
-    let ly = pad_stick(pad_axis(device, sdl3::gamepad::Axis::left_y));
-    let rx = pad_stick(pad_axis(device, sdl3::gamepad::Axis::right_x));
-    let ry = pad_stick(pad_axis(device, sdl3::gamepad::Axis::right_y));
+    let lx = pad_stick(pad_axis(&device, sdl3::gamepad::Axis::LeftX));
+    let ly = pad_stick(pad_axis(&device, sdl3::gamepad::Axis::LeftY));
+    let rx = pad_stick(pad_axis(&device, sdl3::gamepad::Axis::RightX));
+    let ry = pad_stick(pad_axis(&device, sdl3::gamepad::Axis::RightY));
     if lx != 0.0 || ly != 0.0 || rx != 0.0 || ry != 0.0 {
         set_pad_active(app_state, true);
     }
@@ -15960,8 +15138,8 @@ fn pad_frame(app_state: &mut AppState) -> Result<sdl3::AppResult> {
     let result = pad_trigger(
         app_state,
         &mut attacking,
-        sdl3::mouse::Button::left,
-        pad_axis(device, sdl3::gamepad::Axis::right_trigger),
+        sdl3::mouse::Button::Left,
+        pad_axis(&device, sdl3::gamepad::Axis::RightTrigger),
     )?;
     app_state.pad.attacking = attacking;
     if result == sdl3::AppResult::Success {
@@ -15971,8 +15149,8 @@ fn pad_frame(app_state: &mut AppState) -> Result<sdl3::AppResult> {
     let result = pad_trigger(
         app_state,
         &mut using,
-        sdl3::mouse::Button::right,
-        pad_axis(device, sdl3::gamepad::Axis::left_trigger),
+        sdl3::mouse::Button::Right,
+        pad_axis(&device, sdl3::gamepad::Axis::LeftTrigger),
     )?;
     app_state.pad.using = using;
     if result == sdl3::AppResult::Success {
@@ -16024,11 +15202,12 @@ fn pad_frame(app_state: &mut AppState) -> Result<sdl3::AppResult> {
     app_state.pad.scroll -= notches;
     dispatch(
         app_state,
-        sdl3::events::Event::mouse_wheel(sdl3::events::MouseWheel {
-            common: sdl3::events::CommonEvent { timestamp: now },
+        sdl3::events::Event::MouseWheel(sdl3::events::MouseWheel {
+            common: sdl3::events::Common { timestamp: now },
+            id: None,
             scroll_x: 0.0,
             scroll_y: notches,
-            direction: sdl3::events::WheelDirection::normal,
+            direction: sdl3::events::MouseWheelDirection::Normal,
             x: app_state.mouse_x,
             y: app_state.mouse_y,
         }),
@@ -16037,9 +15216,9 @@ fn pad_frame(app_state: &mut AppState) -> Result<sdl3::AppResult> {
 
 fn back_as_escape(current: &mut sdl3::events::Event) {
     match current {
-        sdl3::events::Event::key_down(k) | sdl3::events::Event::key_up(k) => {
-            if k.key == Some(sdl3::keycode::Keycode::ac_back) {
-                k.key = Some(sdl3::keycode::Keycode::escape);
+        sdl3::events::Event::KeyDown(k) | sdl3::events::Event::KeyUp(k) => {
+            if k.key == sdl3::keycode::Keycode::ac_back {
+                k.key = sdl3::keycode::Keycode::escape;
             }
         }
         _ => {}
@@ -16048,54 +15227,53 @@ fn back_as_escape(current: &mut sdl3::events::Event) {
 
 fn from_touch_mouse(curr_event: &sdl3::events::Event) -> bool {
     let id = match curr_event {
-        sdl3::events::Event::mouse_motion(m) => m.id,
-        sdl3::events::Event::mouse_button_down(m) | sdl3::events::Event::mouse_button_up(m) => m.id,
+        sdl3::events::Event::MouseMotion(m) => m.id,
+        sdl3::events::Event::MouseButtonDown(m) | sdl3::events::Event::MouseButtonUp(m) => m.id,
         _ => return false,
     };
     let id = match id {
         Some(id) => id,
         None => return false,
     };
-    id.value == sdl3::mouse::Id::touch.value
+    id.value() == sdl3::mouse::Id::TOUCH.value()
 }
 
 pub fn event(
     app_state: &mut AppState,
     curr_event: sdl3::events::Event,
 ) -> Result<sdl3::AppResult> {
-    gl::makeProcTableCurrent(&app_state.gl_procs);
     match curr_event {
-        sdl3::events::Event::gamepad_added(d) => pad_added(app_state, d.id),
-        sdl3::events::Event::gamepad_removed(d) => pad_removed(app_state, d.id)?,
-        sdl3::events::Event::gamepad_button_down(b) => {
+        sdl3::events::Event::GamepadAdded(d) => pad_added(app_state, d.id),
+        sdl3::events::Event::GamepadRemoved(d) => pad_removed(app_state, d.id)?,
+        sdl3::events::Event::GamepadButtonDown(b) => {
             if pad_select(app_state, b.id)? {
                 set_pad_active(app_state, true);
                 return pad_button_down(app_state, b.button);
             }
         }
-        sdl3::events::Event::gamepad_button_up(b) => {
+        sdl3::events::Event::GamepadButtonUp(b) => {
             if is_active_pad(app_state, b.id) {
                 return pad_button_up(app_state, b.button);
             }
         }
-        sdl3::events::Event::gamepad_axis_motion(a) => {
+        sdl3::events::Event::GamepadAxisMotion(a) => {
             if (a.value as f32 / 32767.0).abs() >= pad_dead_zone {
                 let _ = pad_select(app_state, a.id)?;
             }
         }
-        sdl3::events::Event::mouse_motion(m) => {
+        sdl3::events::Event::MouseMotion(m) => {
             if m.x_rel != 0.0 || m.y_rel != 0.0 {
                 set_pad_active(app_state, false);
             }
         }
-        sdl3::events::Event::finger_down(_) => set_pad_active(app_state, false),
+        sdl3::events::Event::FingerDown(_) => set_pad_active(app_state, false),
         _ => {}
     }
     if TOUCH_UI && world_focused(app_state) && from_touch_mouse(&curr_event) {
         return Ok(sdl3::AppResult::Run);
     }
     if TOUCH_UI && from_touch_mouse(&curr_event) {
-        if let Some(result) = slot_press_event(app_state, curr_event)? {
+        if let Some(result) = slot_press_event(app_state, curr_event.clone())? {
             return Ok(result);
         }
     }
@@ -16120,18 +15298,18 @@ fn slot_press_event(
     curr_event: sdl3::events::Event,
 ) -> Result<Option<sdl3::AppResult>> {
     match curr_event {
-        sdl3::events::Event::mouse_button_down(m) => {
-            if m.button != sdl3::mouse::Button::left || !slot_touch_active(app_state) {
+        sdl3::events::Event::MouseButtonDown(m) => {
+            if m.button != sdl3::mouse::Button::Left || !slot_touch_active(app_state) {
                 return Ok(None);
             }
             app_state.mouse_x = m.x;
             app_state.mouse_y = m.y;
             app_state.slot_paint = None;
-            app_state.slot_press_since_ms = Some(sdl3::timer::getMillisecondsSinceInit());
+            app_state.slot_press_since_ms = Some(sdl3::timer::get_milliseconds_since_init());
             Ok(Some(sdl3::AppResult::Run))
         }
-        sdl3::events::Event::mouse_button_up(m) => {
-            if m.button != sdl3::mouse::Button::left {
+        sdl3::events::Event::MouseButtonUp(m) => {
+            if m.button != sdl3::mouse::Button::Left {
                 return Ok(None);
             }
             app_state.slot_paint = None;
@@ -16145,7 +15323,7 @@ fn slot_press_event(
             let mut press = m;
             press.down = true;
             let result =
-                dispatch(app_state, sdl3::events::Event::mouse_button_down(press))?;
+                dispatch(app_state, sdl3::events::Event::MouseButtonDown(press))?;
             if result != sdl3::AppResult::Run {
                 return Ok(Some(result));
             }
@@ -16169,7 +15347,7 @@ fn slot_press_frame(app_state: &mut AppState) -> Result<()> {
         Some(since) => since,
         None => return Ok(()),
     };
-    if sdl3::timer::getMillisecondsSinceInit().wrapping_sub(since) < touch_split_hold_ms {
+    if sdl3::timer::get_milliseconds_since_init().wrapping_sub(since) < touch_split_hold_ms {
         return Ok(());
     }
     app_state.slot_press_since_ms = None;
@@ -16235,75 +15413,74 @@ fn dispatch(
         back_as_escape(&mut current);
     }
     match current {
-        sdl3::events::Event::quit | sdl3::events::Event::terminating => {
+        sdl3::events::Event::Quit | sdl3::events::Event::Terminating => {
             return Ok(sdl3::AppResult::Success)
         }
-        sdl3::events::Event::finger_down(f) => {
+        sdl3::events::Event::FingerDown(f) => {
             if TOUCH_UI {
                 touch_down(app_state, f)?;
             }
         }
-        sdl3::events::Event::finger_motion(f) => {
+        sdl3::events::Event::FingerMotion(f) => {
             if TOUCH_UI {
                 touch_motion(app_state, f)?;
             }
         }
-        sdl3::events::Event::finger_up(f) | sdl3::events::Event::finger_canceled(f) => {
+        sdl3::events::Event::FingerUp(f) | sdl3::events::Event::FingerCanceled(f) => {
             if TOUCH_UI {
                 touch_up(app_state, f)?;
             }
         }
-        sdl3::events::Event::key_down(k) => {
-            if !WASM && !ANDROID && !IOS && k.key == Some(sdl3::keycode::Keycode::func11) && !k.repeat {
+        sdl3::events::Event::KeyDown(k) => {
+            if !WASM && !ANDROID && !IOS && k.key == sdl3::keycode::Keycode::func11 && !k.repeat {
                 app_state.settings.fullscreen = !app_state.settings.fullscreen;
                 apply_fullscreen(app_state);
                 save_options(app_state);
-            } else if k.key == Some(sdl3::keycode::Keycode::func2) && !k.repeat {
+            } else if k.key == sdl3::keycode::Keycode::func2 && !k.repeat {
                 app_state.screenshot_pending = true;
             } else if paste_requested(&k) && typing_somewhere(app_state) {
                 paste_clipboard(app_state);
             } else if app_state.controls_open {
                 if let Some(binding) = app_state.rebinding {
-                    if let Some(key) = k.key {
-                        app_state.settings.keys.set(binding, key.backingInt());
-                        save_options(app_state);
-                        app_state.rebinding = None;
-                    }
-                } else if k.key == Some(sdl3::keycode::Keycode::escape) {
+                    let key = k.key;
+                    app_state.settings.keys.set(binding, key.to_sdl());
+                    save_options(app_state);
+                    app_state.rebinding = None;
+                } else if k.key == sdl3::keycode::Keycode::escape {
                     app_state.controls_open = false;
                 }
             } else if app_state.video_open {
-                if k.key == Some(sdl3::keycode::Keycode::escape) {
+                if k.key == sdl3::keycode::Keycode::escape {
                     app_state.video_open = false;
                 }
             } else if app_state.options_open {
-                if k.key == Some(sdl3::keycode::Keycode::escape) {
+                if k.key == sdl3::keycode::Keycode::escape {
                     close_options(app_state)?;
                 }
             } else if app_state.stats_open {
-                if k.key == Some(sdl3::keycode::Keycode::escape) {
+                if k.key == sdl3::keycode::Keycode::escape {
                     close_stats(app_state);
                     toggle_pause(app_state)?;
                 }
             } else if app_state.achievements_open {
-                if k.key == Some(sdl3::keycode::Keycode::escape)
+                if k.key == sdl3::keycode::Keycode::escape
                     || bound_to(app_state, game::Binding::inventory, k.key)
                 {
                     close_achievements(app_state);
                     toggle_pause(app_state)?;
                 }
             } else if app_state.screen == Screen::select_world {
-                if k.key == Some(sdl3::keycode::Keycode::escape) {
+                if k.key == sdl3::keycode::Keycode::escape {
                     app_state.screen = Screen::title;
                 }
             } else if app_state.screen == Screen::create_world {
-                if k.key == Some(sdl3::keycode::Keycode::escape) {
-                    sdl3::keyboard::stopTextInput(&mut app_state.window)?;
+                if k.key == sdl3::keycode::Keycode::escape {
+                    sdl3::keyboard::stop_text_input(&mut app_state.window)?;
                     open_select_world(app_state)?;
-                } else if k.key == Some(sdl3::keycode::Keycode::backspace) {
+                } else if k.key == sdl3::keycode::Keycode::backspace {
                     app_state.create_state.backspace();
                     update_create_folder(app_state);
-                } else if k.key == Some(sdl3::keycode::Keycode::tab) {
+                } else if k.key == sdl3::keycode::Keycode::tab {
                     app_state.create_state.focus(
                         if app_state.create_state.name.focused {
                             render::screen::create_world::Hit::seed_field
@@ -16311,44 +15488,44 @@ fn dispatch(
                             render::screen::create_world::Hit::name_field
                         },
                     );
-                } else if k.key == Some(sdl3::keycode::Keycode::return_key)
-                    || k.key == Some(sdl3::keycode::Keycode::kp_enter)
+                } else if k.key == sdl3::keycode::Keycode::return_key
+                    || k.key == sdl3::keycode::Keycode::kp_enter
                 {
                     confirm_create_world(app_state)?;
                 }
             } else if app_state.screen == Screen::multiplayer {
-                if k.key == Some(sdl3::keycode::Keycode::escape) {
+                if k.key == sdl3::keycode::Keycode::escape {
                     close_multiplayer(app_state)?;
-                } else if k.key == Some(sdl3::keycode::Keycode::backspace) {
+                } else if k.key == sdl3::keycode::Keycode::backspace {
                     app_state.multiplayer_state.backspace();
-                } else if k.key == Some(sdl3::keycode::Keycode::return_key)
-                    || k.key == Some(sdl3::keycode::Keycode::kp_enter)
+                } else if k.key == sdl3::keycode::Keycode::return_key
+                    || k.key == sdl3::keycode::Keycode::kp_enter
                 {
                     connect_to_server(app_state)?;
                 }
             } else if app_state.screen == Screen::texture_packs {
-                if k.key == Some(sdl3::keycode::Keycode::escape) {
+                if k.key == sdl3::keycode::Keycode::escape {
                     free_texture_packs(app_state);
                     app_state.screen = Screen::title;
                     update_mouse_mode(app_state)?;
                 }
             } else if app_state.screen == Screen::confirm_delete {
-                if k.key == Some(sdl3::keycode::Keycode::escape) {
+                if k.key == sdl3::keycode::Keycode::escape {
                     app_state.screen = Screen::select_world;
                 }
             } else if app_state.sign_edit.is_some() {
-                if k.key == Some(sdl3::keycode::Keycode::up) {
+                if k.key == sdl3::keycode::Keycode::up {
                     if let Some(open) = &mut app_state.sign_edit {
                         open.previousLine();
                     }
-                } else if k.key == Some(sdl3::keycode::Keycode::down)
-                    || k.key == Some(sdl3::keycode::Keycode::return_key)
-                    || k.key == Some(sdl3::keycode::Keycode::kp_enter)
+                } else if k.key == sdl3::keycode::Keycode::down
+                    || k.key == sdl3::keycode::Keycode::return_key
+                    || k.key == sdl3::keycode::Keycode::kp_enter
                 {
                     if let Some(open) = &mut app_state.sign_edit {
                         open.nextLine();
                     }
-                } else if k.key == Some(sdl3::keycode::Keycode::backspace) {
+                } else if k.key == sdl3::keycode::Keycode::backspace {
                     let line = app_state.sign_edit.map(|open| open.line).unwrap_or(0);
                     if let Some(state) = edited_sign(app_state) {
                         state.backspace(line);
@@ -16357,30 +15534,30 @@ fn dispatch(
             } else if app_state.screen == Screen::playing {
                 if app_state.dead {
                 } else if app_state.chat.open {
-                    if k.key == Some(sdl3::keycode::Keycode::escape) {
+                    if k.key == sdl3::keycode::Keycode::escape {
                         close_chat(app_state)?;
-                    } else if k.key == Some(sdl3::keycode::Keycode::return_key)
-                        || k.key == Some(sdl3::keycode::Keycode::kp_enter)
+                    } else if k.key == sdl3::keycode::Keycode::return_key
+                        || k.key == sdl3::keycode::Keycode::kp_enter
                     {
                         send_chat(app_state)?;
-                    } else if k.key == Some(sdl3::keycode::Keycode::backspace) {
-                        app_state.chat.backspace(k.mod_.left_control);
-                    } else if k.key == Some(sdl3::keycode::Keycode::up) {
+                    } else if k.key == sdl3::keycode::Keycode::backspace {
+                        app_state.chat.backspace(k.keymod.left_control());
+                    } else if k.key == sdl3::keycode::Keycode::up {
                         app_state.chat.setTextFromHistory(-1);
-                    } else if k.key == Some(sdl3::keycode::Keycode::down) {
+                    } else if k.key == sdl3::keycode::Keycode::down {
                         app_state.chat.setTextFromHistory(1);
                     }
-                } else if k.key == Some(sdl3::keycode::Keycode::escape) {
+                } else if k.key == sdl3::keycode::Keycode::escape {
                     if container_open(app_state) {
                         close_container(app_state)?;
                     } else {
                         toggle_pause(app_state)?;
                     }
-                } else if k.key == Some(sdl3::keycode::Keycode::func1) && !k.repeat {
+                } else if k.key == sdl3::keycode::Keycode::func1 && !k.repeat {
                     app_state.hide_gui = !app_state.hide_gui;
-                } else if k.key == Some(sdl3::keycode::Keycode::func3) {
+                } else if k.key == sdl3::keycode::Keycode::func3 {
                     app_state.show_debug = !app_state.show_debug;
-                } else if k.key == Some(sdl3::keycode::Keycode::func5) && !k.repeat {
+                } else if k.key == sdl3::keycode::Keycode::func5 && !k.repeat {
                     app_state.third_person = !app_state.third_person;
                 } else if bound_to(app_state, game::Binding::inventory, k.key)
                     && !app_state.paused
@@ -16402,8 +15579,8 @@ fn dispatch(
                 }
             }
         }
-        sdl3::events::Event::key_up(k) => set_key_state(app_state, k.key, false),
-        sdl3::events::Event::mouse_motion(m) => {
+        sdl3::events::Event::KeyUp(k) => set_key_state(app_state, k.key, false),
+        sdl3::events::Event::MouseMotion(m) => {
             app_state.mouse_x = m.x;
             app_state.mouse_y = m.y;
             if app_state.dragging_scrollbar {
@@ -16430,7 +15607,7 @@ fn dispatch(
                 }
             }
         }
-        sdl3::events::Event::mouse_wheel(w) => {
+        sdl3::events::Event::MouseWheel(w) => {
             if world_focused(app_state) {
                 app_state.player.inventory.cycleHotbar(
                     if w.scroll_y > 0.0 {
@@ -16471,9 +15648,9 @@ fn dispatch(
                 );
             }
         }
-        sdl3::events::Event::text_input(t) => type_text(app_state, t.text()),
-        sdl3::events::Event::mouse_button_down(m) => match m.button {
-            sdl3::mouse::Button::left => {
+        sdl3::events::Event::TextInput(t) => type_text(app_state, t.text.as_bytes()),
+        sdl3::events::Event::MouseButtonDown(m) => match m.button {
+            sdl3::mouse::Button::Left => {
                 if app_state.controls_open {
                     controls_click(app_state);
                 } else if app_state.video_open {
@@ -16548,7 +15725,7 @@ fn dispatch(
                     click_left(app_state)?;
                 }
             }
-            sdl3::mouse::Button::right => {
+            sdl3::mouse::Button::Right => {
                 if app_state.controls_open
                     || app_state.video_open
                     || app_state.options_open
@@ -16570,8 +15747,8 @@ fn dispatch(
             }
             _ => {}
         },
-        sdl3::events::Event::mouse_button_up(m) => match m.button {
-            sdl3::mouse::Button::left => {
+        sdl3::events::Event::MouseButtonUp(m) => match m.button {
+            sdl3::mouse::Button::Left => {
                 app_state.mouse_left_down = false;
                 app_state.missed_click_cooldown = 0;
                 if app_state.dragging_slider.is_some() {
@@ -16591,7 +15768,6 @@ fn dispatch(
 
 pub fn quit(app_state: Option<&mut AppState>, _result: sdl3::AppResult) {
     if let Some(state) = app_state {
-        gl::makeProcTableCurrent(&state.gl_procs);
         let _ = game::stats_file::save(
             state.gpa,
             state.io,
@@ -16620,26 +15796,22 @@ pub fn quit(app_state: Option<&mut AppState>, _result: sdl3::AppResult) {
             sound.deinit(state.gpa);
         }
         for device in &state.pad.opened[..state.pad.count] {
-            if let Some(device) = device {
-                device.deinit();
-            }
+            let _ = device;
         }
         state.sky.deinit();
         state.colorizer.deinit(state.gpa);
         state.shader.deinit();
         state.textures.deinit();
         if let Some(icon) = state.github_icon {
-            icon.deinit();
+            let _ = icon;
         }
         if let Some(atlas) = state.touch_atlas {
             atlas.deinit();
         }
         state.font.deinit();
-        let _ = state.gl_context.deinit();
-        state.window.deinit();
     }
-    sdl3::quit(init_flags);
-    sdl3::shutdown();
+    sdl3::init::quit(init_flags);
+    sdl3::init::shutdown();
 }
 
 #[cfg(test)]
