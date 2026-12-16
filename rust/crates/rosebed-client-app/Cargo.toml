@@ -5,9 +5,14 @@ edition = "2024"
 
 [dependencies]
 rosebed-core = { path = "../rosebed-core" }
+rosebed-block = { path = "../rosebed-block" }
+rosebed-chunk = { path = "../rosebed-chunk" }
 rosebed-gl = { path = "../rosebed-gl" }
+rosebed-inventory = { path = "../rosebed-inventory" }
+rosebed-item = { path = "../rosebed-item" }
 rosebed-net = { path = "../rosebed-net" }
 rosebed-runtime = { path = "../rosebed-runtime" }
+rosebed-world = { path = "../rosebed-world" }
 # `runtime` compiles the SDL3-calling wrappers the app uses. `no-link` (the
 # default) is kept because this machine has no SDL3 library to link against;
 # a final game binary must add one of the link-* features.

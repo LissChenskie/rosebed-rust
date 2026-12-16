@@ -365,6 +365,7 @@ dependencies = [
  "rosebed-net",
  "rosebed-runtime",
  "rosebed-sdl3",
+ "rosebed-world",
 ]
 
 [[package]]

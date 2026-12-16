@@ -18,9 +18,12 @@
 //! SDL3, OpenGL, network packets and process/runtime pieces come from the real
 //! ports (`rosebed-sdl3`, `rosebed-gl`, `rosebed-net`, `rosebed-runtime`), and
 //! `rosebed-core` provides math, the Java RNG, `Timer`, `BlockPos` and
-//! `Weather`. The modules that have no usable real port yet are represented by
-//! local shims (marked `PORT-STUB`) that mirror the Zig API surface used by
-//! this file.
+//! `Weather`. The world container's leaves are real ports too: `Block` and
+//! `Side` (`rosebed-block`), `Chunk` (`rosebed-chunk`), `Item`
+//! (`rosebed-item`), `Stack`/`StackId` (`rosebed-inventory`); `rosebed-world`
+//! supplies `Difficulty`. The modules that have no usable real port yet are
+//! represented by local shims (marked `PORT-STUB`) that mirror the Zig API
+//! surface used by this file.
 
 use std::sync::OnceLock;
 
@@ -53,7 +56,7 @@ pub mod shim {
     pub use rosebed_core::world::weather::Weather;
     // Frequently used world leaves, hoisted so nested shim modules can reach
     // them through `use crate::app::shim::*;`.
-    pub use world::{Block, Dimension, Generator, Item, Side, Stack, StackId, World};
+    pub use world::{ArmorSlotExt, Block, BlockExt, BlockIds, Chunk, ChunkExt, Dimension, Generator, Item, ItemExt, ItemIds, MaterialExt, Side, SideExt, Stack, StackExt, StackId, World};
 
     /// Error set used in place of the Zig error sets the original propagates.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -563,13 +566,36 @@ pub mod shim {
         }
     }
 
+    pub use game::InventoryExt;
+
     pub mod core {
         pub use rosebed_core::core::timer::Timer;
         pub use rosebed_runtime::process;
     }
 
-    /// PORT-STUB: `world` (blocks, chunks, the world, items, saves, maps,
-    /// containers, generators...).
+    /// World facade.
+    ///
+    /// Real ports: `Block`/`Side` (`rosebed-block`), `Chunk`
+    /// (`rosebed-chunk`), `Item` (`rosebed-item`) and `Stack`/`StackId`
+    /// (`rosebed-inventory`). The Zig-era names those modules used are kept by
+    /// small extension traits (`BlockIds`, `BlockExt`, `SideExt`, `ChunkExt`,
+    /// `ItemIds`, `ItemExt`, `StackExt`), so the ported app code reads the same
+    /// as the Zig original.
+    ///
+    /// PORT-STUB: the `World` container itself. `rosebed-world`'s `World` is
+    /// chunk-storage based and owns raw-pointer sink/persistence fields
+    /// (`Access`, `SoundSink`, `NoteSink`, `AuxSfxSink`, `Persistence`) whose
+    /// callbacks cannot capture `&mut AppState` in safe Rust; this app world is
+    /// an in-memory block overlay with inert sinks. Replacing it would also
+    /// force migrating the map/save/tile/behavior shims below in the same
+    /// step, so it stays an adapter for now.
+    ///
+    /// PORT-STUB: `save`, `map`, `furnace`, `chest`, `dispenser`, `sign`,
+    /// `note`, `tnt`, `block_update`, `redstone`, `portal`, `light`,
+    /// `Generator` and `Dimension` - each still a local mirror of the Zig
+    /// module, kept because they are written against this app world (and the
+    /// workspace has no single shared `Dimension` type: every crate has its
+    /// own).
     pub mod world {
         use super::*;
         use crate::app::shim::*;
@@ -578,471 +604,504 @@ pub mod shim {
         pub use rosebed_core::world::java_random::JavaRandom;
         pub use rosebed_core::world::weather::Weather;
 
-        #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-        pub enum Side {
-            down,
-            up,
-            north,
-            south,
-            west,
-            east,
-        }
+        pub mod side {
+            //! Adapter over `rosebed-block`'s `Side`. The enum is the real
+            //! port; only the Zig-era `backingInt` helper is kept.
+            pub use rosebed_block::block::Side;
 
-        impl Side {
-            pub fn backingInt(self) -> u8 {
-                match self {
-                    Side::down => 0,
-                    Side::up => 1,
-                    Side::north => 2,
-                    Side::south => 3,
-                    Side::west => 4,
-                    Side::east => 5,
+            pub trait SideExt {
+                fn backingInt(self) -> u8;
+            }
+
+            impl SideExt for Side {
+                fn backingInt(self) -> u8 {
+                    self as u8
                 }
             }
         }
 
-        /// Stack of an item/block id, a count and metadata.
-        #[derive(Clone, Copy, PartialEq, Eq)]
-        pub struct Stack {
-            pub id: StackId,
-            pub count: u8,
-            pub meta: u8,
-        }
+        pub use side::{Side, SideExt};
 
-        impl Default for Stack {
-            fn default() -> Stack {
-                Stack {
-                    id: StackId::default(),
-                    count: 0,
-                    meta: 0,
+        pub mod stack {
+            //! Adapter over `rosebed-inventory`'s `Id`/`Stack`: the real
+            //! carried-stack pair over `rosebed-block`'s `Block` and
+            //! `rosebed-item`'s `Item`. The Zig-era helper names the app uses
+            //! are kept by `StackExt`.
+            pub use rosebed_inventory::inventory::{Id as StackId, ItemStack, Stack};
+
+            pub trait StackExt {
+                fn withMeta(id: StackId, count: u8, meta: u16) -> Stack;
+                fn displayName(&self) -> &'static str;
+                fn block_meta(&self) -> u8;
+            }
+
+            impl StackExt for Stack {
+                fn withMeta(id: StackId, count: u8, meta: u16) -> Stack {
+                    Stack { id, count, meta }
+                }
+
+                fn displayName(&self) -> &'static str {
+                    self.id.key()
+                }
+
+                fn block_meta(&self) -> u8 {
+                    (self.meta & 0xF) as u8
                 }
             }
         }
 
-        impl Stack {
-            pub fn new(id: StackId, count: u8) -> Stack {
-                Stack {
-                    id,
-                    count,
-                    meta: 0,
-                }
-            }
+        pub use stack::{Stack, StackExt, StackId};
 
-            pub fn withMeta(id: StackId, count: u8, meta: u8) -> Stack {
-                Stack { id, count, meta }
-            }
-
-            pub fn displayName(&self) -> &'static str {
-                self.id.tagName()
-            }
-
-            pub fn blockMeta(&self) -> u8 {
-                self.meta
-            }
+        /// The item ids the app names, spelled as the Zig port had them.
+        pub trait ItemIds {
+            const FLINT_AND_STEEL: Item;
+            const COAL: Item;
+            const DYE: Item;
+            const BOAT: Item;
+            const BED: Item;
+            const MAP: Item;
+            const SIGN: Item;
+            const SEEDS: Item;
+            const FISHING_ROD: Item;
+            const PAINTING: Item;
+            const BUCKET: Item;
+            const FISH: Item;
         }
 
-        #[derive(Clone, Copy, PartialEq, Eq)]
-        pub enum StackId {
-            Block(block::Block),
-            Item(Item),
+        impl ItemIds for Item {
+            const FLINT_AND_STEEL: Item = Item::flint_and_steel;
+            const COAL: Item = Item::coal;
+            const DYE: Item = Item::dye;
+            const BOAT: Item = Item::boat;
+            const BED: Item = Item::bed;
+            const MAP: Item = Item::map;
+            const SIGN: Item = Item::sign;
+            const SEEDS: Item = Item::seeds;
+            const FISHING_ROD: Item = Item::fishing_rod;
+            const PAINTING: Item = Item::painting;
+            const BUCKET: Item = Item::bucket;
+            const FISH: Item = Item::fish_raw;
         }
 
-        impl Default for StackId {
-            fn default() -> StackId {
-                StackId::Item(Item(0))
+        /// Zig-era camelCase helpers over the real item registry.
+        pub trait ItemExt {
+            fn name(self) -> &'static str;
+            fn damageVsEntity(self) -> i32;
+            fn bucketFill(self) -> Option<u8>;
+            fn recordName(self) -> Option<&'static str>;
+            fn minecartKind(self) -> Option<game::MinecartKind>;
+            fn placedBlock(self) -> Option<block::Block>;
+            fn eql(self, other: Item) -> bool;
+            fn backingInt(self) -> u16;
+        }
+
+        impl ItemExt for Item {
+            fn name(self) -> &'static str {
+                self.def().key
             }
-        }
 
-        impl StackId {
-            pub fn eql(self, other: StackId) -> bool {
+            fn damageVsEntity(self) -> i32 {
+                self.damage_vs_entity()
+            }
+
+            fn bucketFill(self) -> Option<u8> {
+                self.bucket_fill().map(|fill| match fill {
+                    Fill::Empty => 0,
+                    Fill::Water => 8,
+                    Fill::Lava => 10,
+                    Fill::Milk => 0,
+                })
+            }
+
+            fn recordName(self) -> Option<&'static str> {
+                self.record_name()
+            }
+
+            fn minecartKind(self) -> Option<game::MinecartKind> {
+                self.minecart_kind().map(|kind| match kind {
+                    MinecartKind::Empty => game::MinecartKind::empty,
+                    MinecartKind::Chest => game::MinecartKind::chest,
+                    MinecartKind::Furnace => game::MinecartKind::furnace,
+                })
+            }
+
+            fn placedBlock(self) -> Option<block::Block> {
+                self.placed_block().map(|id| block::Block::fromId(id.raw()))
+            }
+
+            fn eql(self, other: Item) -> bool {
                 self == other
             }
 
-            pub fn numeric(self) -> i32 {
-                match self {
-                    StackId::Block(id) => id.0 as i32,
-                    StackId::Item(id) => 256 + id.0 as i32,
-                }
+            fn backingInt(self) -> u16 {
+                self.raw()
             }
-
-            pub fn tagName(self) -> &'static str {
-                match self {
-                    StackId::Block(id) => id.name(),
-                    StackId::Item(id) => id.name(),
-                }
-            }
-        }
-
-        /// Item ids.
-        #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-        pub struct Item(pub u8);
-
-        impl Item {
-            pub const FLINT_AND_STEEL: Item = Item(1);
-            pub const COAL: Item = Item(2);
-            pub const DYE: Item = Item(3);
-            pub const BOAT: Item = Item(4);
-            pub const BED: Item = Item(5);
-            pub const MAP: Item = Item(6);
-            pub const SIGN: Item = Item(7);
-            pub const SEEDS: Item = Item(8);
-            pub const FISHING_ROD: Item = Item(9);
-            pub const PAINTING: Item = Item(10);
-            pub const BUCKET: Item = Item(11);
-            pub const FISH: Item = Item(12);
-
-            pub fn name(self) -> &'static str {
-                match self {
-                    Item::FLINT_AND_STEEL => "flint_and_steel",
-                    Item::COAL => "coal",
-                    Item::DYE => "dye",
-                    Item::BOAT => "boat",
-                    Item::BED => "bed",
-                    Item::MAP => "map",
-                    Item::SIGN => "sign",
-                    Item::SEEDS => "seeds",
-                    Item::FISHING_ROD => "fishing_rod",
-                    Item::PAINTING => "painting",
-                    Item::BUCKET => "bucket",
-                    _ => "item",
-                }
-            }
-
-            pub fn damageVsEntity(self) -> i32 {
-                match self {
-                    Item::FLINT_AND_STEEL => 4,
-                    _ => 1,
-                }
-            }
-
-            /// PORT-STUB: bucket fills are part of the unported interact code.
-            pub fn bucketFill(self) -> Option<u8> {
-                None
-            }
-
-            pub fn tool(self) -> Option<Tool> {
-                None
-            }
-
-            pub fn recordName(self) -> Option<&'static str> {
-                None
-            }
-
-            pub fn minecartKind(self) -> Option<game::MinecartKind> {
-                None
-            }
-
-            pub fn placedBlock(self) -> Option<block::Block> {
-                None
-            }
-
-            pub fn def(self) -> ItemDef {
-                ItemDef::default()
-            }
-
-            pub fn armor(self) -> Option<Armor> {
-                None
-            }
-
-            pub fn eql(self, other: Item) -> bool {
-                self == other
-            }
-
-            pub fn backingInt(self) -> u16 {
-                self.0 as u16
-            }
-        }
-
-        #[derive(Default)]
-        pub struct ItemDef {
-            pub on_use: Option<fn(&mut World, BlockPos, Side, Item, u8) -> Result<bool>>,
-        }
-
-        pub struct Tool {
-            pub kind: ToolKind,
-        }
-
-        #[derive(PartialEq, Eq)]
-        pub enum ToolKind {
-            pickaxe,
-            axe,
-            shovel,
-            hoe,
-            sword,
-        }
-
-        pub struct Armor {
-            pub slot: item::ArmorSlot,
-            pub material: u8,
         }
 
         pub mod item {
-            #[derive(Clone, Copy, PartialEq, Eq)]
-            pub enum ArmorSlot {
-                helmet,
-                chestplate,
-                leggings,
-                boots,
+            //! Adapter over `rosebed-item`'s registry. The item type, tools,
+            //! armor, buckets and definitions come from the real port; the
+            //! Zig-era names the app uses are kept by `ItemIds`, `ItemExt`
+            //! and `ArmorSlotExt`.
+            pub use rosebed_item::item::{
+                Armor, ArmorMaterial, ArmorSlot, Def, Fill, Item, MinecartKind, Tool, ToolKind,
+                ToolMaterial,
+            };
+
+            pub const dye_meta_bone: u16 = rosebed_item::item::DYE_META_BONE;
+
+            /// `rosebed-item` has its own `Side` stub; map the real block side
+            /// onto it for the `on_use` hook signature.
+            pub fn side_from_block(side: super::Side) -> rosebed_item::item::Side {
+                match side {
+                    super::Side::Down => rosebed_item::item::Side::Down,
+                    super::Side::Up => rosebed_item::item::Side::Up,
+                    super::Side::North => rosebed_item::item::Side::North,
+                    super::Side::South => rosebed_item::item::Side::South,
+                    super::Side::West => rosebed_item::item::Side::West,
+                    super::Side::East => rosebed_item::item::Side::East,
+                }
             }
 
-            impl ArmorSlot {
-                pub fn fromBackingInt(value: u8) -> ArmorSlot {
+            /// Zig-era armor slot names over the real enum.
+            pub trait ArmorSlotExt {
+                fn fromBackingInt(value: u8) -> ArmorSlot;
+                fn backingInt(self) -> u8;
+            }
+
+            impl ArmorSlotExt for ArmorSlot {
+                fn fromBackingInt(value: u8) -> ArmorSlot {
                     match value {
-                        1 => ArmorSlot::chestplate,
-                        2 => ArmorSlot::leggings,
-                        3 => ArmorSlot::boots,
-                        _ => ArmorSlot::helmet,
+                        1 => ArmorSlot::Chestplate,
+                        2 => ArmorSlot::Leggings,
+                        3 => ArmorSlot::Boots,
+                        _ => ArmorSlot::Helmet,
                     }
                 }
 
-                pub fn backingInt(self) -> u8 {
+                fn backingInt(self) -> u8 {
                     match self {
-                        ArmorSlot::helmet => 0,
-                        ArmorSlot::chestplate => 1,
-                        ArmorSlot::leggings => 2,
-                        ArmorSlot::boots => 3,
+                        ArmorSlot::Helmet => 0,
+                        ArmorSlot::Chestplate => 1,
+                        ArmorSlot::Leggings => 2,
+                        ArmorSlot::Boots => 3,
                     }
                 }
             }
-
-            pub const dye_meta_bone: u8 = 15;
         }
 
-        pub mod block {
-            use super::*;
-            use crate::app::shim::*;
+        pub use item::{
+            Armor, ArmorMaterial, ArmorSlot, ArmorSlotExt, Fill, Item, MinecartKind, Tool, ToolKind,
+            ToolMaterial,
+        };
 
-            pub use super::Side;
+        pub mod block {
+            //! Adapter over `rosebed-block`'s registry. `Block`, `Side`,
+            //! `Material` and `Def` are the real port; the Zig-era constant and
+            //! camelCase names the app uses stay available through `BlockIds`,
+            //! `BlockExt` and `MaterialExt`.
+            use super::*;
+
+            pub use rosebed_block::block::{Block, Def, Material, Side};
+
             pub type Stack = super::Stack;
             pub type Bounds = rosebed_core::math::Aabb;
 
-            /// Block ids. A newtype keeps the shim small while still allowing
-            /// `match` on the constants like the Zig enum.
-            #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-            pub struct Block(pub u8);
+            /// Zig-era constant names for the real block ids.
+            pub trait BlockIds {
+                const AIR: Block;
+                const GRASS: Block;
+                const SAND: Block;
+                const FLOWING_WATER: Block;
+                const STATIONARY_WATER: Block;
+                const FLOWING_LAVA: Block;
+                const STATIONARY_LAVA: Block;
+                const DISPENSER: Block;
+                const NOTE_BLOCK: Block;
+                const BED: Block;
+                const CHEST: Block;
+                const FURNACE: Block;
+                const BURNING_FURNACE: Block;
+                const WORKBENCH: Block;
+                const TNT: Block;
+                const DOOR_WOOD: Block;
+                const DOOR_IRON: Block;
+                const TRAPDOOR: Block;
+                const CAKE: Block;
+                const LEVER: Block;
+                const BUTTON: Block;
+                const ORE_REDSTONE: Block;
+                const ORE_REDSTONE_GLOWING: Block;
+                const JUKEBOX: Block;
+                const SIGN_POST: Block;
+                const WALL_SIGN: Block;
+                const REPEATER_OFF: Block;
+                const REPEATER_ON: Block;
+                const PORTAL: Block;
+                const FIRE: Block;
+                const TORCH: Block;
+                const REDSTONE_WIRE: Block;
+                const TORCH_REDSTONE_ON: Block;
+                const PUMPKIN: Block;
+                const JACK_O_LANTERN: Block;
+            }
 
-            impl Block {
-                pub const AIR: Block = Block(0);
-                pub const GRASS: Block = Block(2);
-                pub const SAND: Block = Block(12);
-                pub const FLOWING_WATER: Block = Block(8);
-                pub const STATIONARY_WATER: Block = Block(9);
-                pub const FLOWING_LAVA: Block = Block(10);
-                pub const STATIONARY_LAVA: Block = Block(11);
-                pub const DISPENSER: Block = Block(23);
-                pub const NOTE_BLOCK: Block = Block(25);
-                pub const BED: Block = Block(26);
-                pub const CHEST: Block = Block(54);
-                pub const FURNACE: Block = Block(61);
-                pub const BURNING_FURNACE: Block = Block(62);
-                pub const WORKBENCH: Block = Block(58);
-                pub const TNT: Block = Block(46);
-                pub const DOOR_WOOD: Block = Block(64);
-                pub const DOOR_IRON: Block = Block(71);
-                pub const TRAPDOOR: Block = Block(96);
-                pub const CAKE: Block = Block(92);
-                pub const LEVER: Block = Block(69);
-                pub const BUTTON: Block = Block(77);
-                pub const ORE_REDSTONE: Block = Block(73);
-                pub const ORE_REDSTONE_GLOWING: Block = Block(74);
-                pub const JUKEBOX: Block = Block(84);
-                pub const SIGN_POST: Block = Block(63);
-                pub const WALL_SIGN: Block = Block(68);
-                pub const REPEATER_OFF: Block = Block(93);
-                pub const REPEATER_ON: Block = Block(94);
-                pub const PORTAL: Block = Block(90);
-                pub const FIRE: Block = Block(51);
-                pub const TORCH: Block = Block(50);
-                pub const REDSTONE_WIRE: Block = Block(55);
-                pub const TORCH_REDSTONE_ON: Block = Block(76);
-                pub const PUMPKIN: Block = Block(86);
-                pub const JACK_O_LANTERN: Block = Block(91);
+            impl BlockIds for Block {
+                const AIR: Block = Block::air;
+                const GRASS: Block = Block::grass;
+                const SAND: Block = Block::sand;
+                const FLOWING_WATER: Block = Block::flowing_water;
+                const STATIONARY_WATER: Block = Block::stationary_water;
+                const FLOWING_LAVA: Block = Block::flowing_lava;
+                const STATIONARY_LAVA: Block = Block::stationary_lava;
+                const DISPENSER: Block = Block::dispenser;
+                const NOTE_BLOCK: Block = Block::note_block;
+                const BED: Block = Block::bed;
+                const CHEST: Block = Block::chest;
+                const FURNACE: Block = Block::furnace;
+                const BURNING_FURNACE: Block = Block::burning_furnace;
+                const WORKBENCH: Block = Block::workbench;
+                const TNT: Block = Block::tnt;
+                const DOOR_WOOD: Block = Block::door_wood;
+                const DOOR_IRON: Block = Block::door_iron;
+                const TRAPDOOR: Block = Block::trapdoor;
+                const CAKE: Block = Block::cake;
+                const LEVER: Block = Block::lever;
+                const BUTTON: Block = Block::button;
+                const ORE_REDSTONE: Block = Block::ore_redstone;
+                const ORE_REDSTONE_GLOWING: Block = Block::ore_redstone_glowing;
+                const JUKEBOX: Block = Block::jukebox;
+                const SIGN_POST: Block = Block::sign_post;
+                const WALL_SIGN: Block = Block::wall_sign;
+                const REPEATER_OFF: Block = Block::repeater_off;
+                const REPEATER_ON: Block = Block::repeater_on;
+                const PORTAL: Block = Block::portal;
+                const FIRE: Block = Block::fire;
+                const TORCH: Block = Block::torch;
+                const REDSTONE_WIRE: Block = Block::redstone_wire;
+                const TORCH_REDSTONE_ON: Block = Block::torch_redstone_on;
+                const PUMPKIN: Block = Block::pumpkin;
+                const JACK_O_LANTERN: Block = Block::jack_o_lantern;
+            }
 
-                pub fn fromId(id: u8) -> Block {
-                    Block(id)
+            /// Convert the app stack (over the real block/item ids) to the
+            /// stack shape `rosebed-block` uses in its block hooks.
+            fn to_real_stack(stack: Stack) -> rosebed_block::block::Stack {
+                rosebed_block::block::Stack {
+                    id: match stack.id {
+                        StackId::Block(id) => rosebed_block::block::Id::Block(id),
+                        StackId::Item(id) => rosebed_block::block::Id::Item(
+                            rosebed_block::item::Item::from_numeric(id.raw()),
+                        ),
+                    },
+                    count: stack.count,
+                    meta: stack.meta as u16,
                 }
+            }
 
-                pub fn id(self) -> u8 {
-                    self.0
+            fn from_real_stack(stack: rosebed_block::block::Stack) -> Stack {
+                Stack {
+                    id: match stack.id {
+                        rosebed_block::block::Id::Block(id) => StackId::Block(id),
+                        rosebed_block::block::Id::Item(id) => {
+                            StackId::Item(Item::from_raw(id.numeric()))
+                        }
+                    },
+                    count: stack.count,
+                    meta: stack.block_meta() as u16,
                 }
+            }
 
-                pub fn name(self) -> &'static str {
-                    match self {
-                        Block::AIR => "air",
-                        Block::GRASS => "grass",
-                        Block::SAND => "sand",
-                        Block::FLOWING_WATER => "flowing_water",
-                        Block::STATIONARY_WATER => "stationary_water",
-                        Block::FLOWING_LAVA => "flowing_lava",
-                        Block::STATIONARY_LAVA => "stationary_lava",
-                        Block::DISPENSER => "dispenser",
-                        Block::NOTE_BLOCK => "note_block",
-                        Block::BED => "bed",
-                        Block::CHEST => "chest",
-                        Block::FURNACE => "furnace",
-                        Block::BURNING_FURNACE => "burning_furnace",
-                        Block::WORKBENCH => "workbench",
-                        Block::TNT => "tnt",
-                        Block::DOOR_WOOD => "door_wood",
-                        Block::DOOR_IRON => "door_iron",
-                        Block::TRAPDOOR => "trapdoor",
-                        Block::CAKE => "cake",
-                        Block::LEVER => "lever",
-                        Block::BUTTON => "button",
-                        Block::ORE_REDSTONE => "ore_redstone",
-                        Block::ORE_REDSTONE_GLOWING => "ore_redstone_glowing",
-                        Block::JUKEBOX => "jukebox",
-                        Block::SIGN_POST => "sign_post",
-                        Block::WALL_SIGN => "wall_sign",
-                        Block::REPEATER_OFF => "repeater_off",
-                        Block::REPEATER_ON => "repeater_on",
-                        Block::PORTAL => "portal",
-                        Block::FIRE => "fire",
-                        Block::TORCH => "torch",
-                        Block::REDSTONE_WIRE => "redstone_wire",
-                        Block::TORCH_REDSTONE_ON => "torch_redstone_on",
-                        Block::PUMPKIN => "pumpkin",
-                        Block::JACK_O_LANTERN => "jack_o_lantern",
-                        _ => "block",
-                    }
-                }
+            /// The block strength, adapting the app stack for the real hook.
+            pub fn strength(block: Block, held: Option<Stack>, dig_speed: f32) -> f32 {
+                block.strength(held.map(to_real_stack), dig_speed)
+            }
 
-                pub fn strength(self, held: Option<Stack>, dig_speed: f32) -> f32 {
-                    if self == Block::AIR {
-                        return 0.0;
-                    }
-                    let _ = (held, dig_speed);
-                    0.5
-                }
-
-                pub fn stepSound(self) -> StepSound {
-                    StepSound::default()
-                }
-
-                pub fn selectionBounds(self, _meta: u8) -> Bounds {
-                    Bounds::new(0.0, 0.0, 0.0, 1.0, 1.0, 1.0)
-                }
-
-                pub fn particleTile(self, _meta: u8) -> u32 {
-                    self.0 as u32
-                }
-
-                pub fn harvestableWith(self, _held: Option<Stack>) -> bool {
-                    true
-                }
-
-                pub fn harvestDrop(
+            /// Zig-era camelCase helpers over the real registry.
+            pub trait BlockExt {
+                fn fromId(id: u8) -> Block;
+                fn name(self) -> &'static str;
+                fn stepSound(self) -> StepSound;
+                fn selectionBounds(self, meta: u8) -> Bounds;
+                fn particleTile(self, meta: u8) -> u32;
+                fn harvestableWith(self, held: Option<Stack>) -> bool;
+                fn harvestDrop(
                     self,
                     meta: u8,
-                    _held: Option<Stack>,
-                    _rand: &mut JavaRandom,
-                ) -> Option<Stack> {
-                    Some(Stack::withMeta(StackId::Block(self), 1, meta))
-                }
-
-                pub fn bonusDrops<'a>(
+                    held: Option<Stack>,
+                    rand: &mut JavaRandom,
+                ) -> Option<Stack>;
+                fn bonusDrops(
                     self,
-                    _meta: u8,
-                    _rand: &'a mut JavaRandom,
-                    _extra: &'a mut [Stack; 3],
-                ) -> &'a [Stack] {
-                    &[]
+                    meta: u8,
+                    rand: &mut JavaRandom,
+                    extra: &mut [Stack; 3],
+                ) -> Vec<Stack>;
+                fn isReplaceable(self) -> bool;
+                fn isStairs(self) -> bool;
+                fn isSign(self) -> bool;
+            }
+
+            impl BlockExt for Block {
+                fn fromId(id: u8) -> Block {
+                    Block::from_id(id)
                 }
 
-                pub fn def(self) -> BlockDef {
-                    BlockDef::default()
+                fn name(self) -> &'static str {
+                    self.def().key
                 }
 
-                pub fn isReplaceable(self) -> bool {
-                    matches!(self, Block::AIR | Block::FLOWING_WATER | Block::STATIONARY_WATER)
+                fn stepSound(self) -> StepSound {
+                    StepSound(self.step_sound())
                 }
 
-                pub fn isStairs(self) -> bool {
-                    false
+                fn selectionBounds(self, meta: u8) -> Bounds {
+                    let bounds = self.selection_bounds(meta);
+                    Bounds::new(
+                        bounds.min[0] as f64,
+                        bounds.min[1] as f64,
+                        bounds.min[2] as f64,
+                        bounds.max[0] as f64,
+                        bounds.max[1] as f64,
+                        bounds.max[2] as f64,
+                    )
                 }
 
-                pub fn isSign(self) -> bool {
-                    matches!(self, Block::SIGN_POST | Block::WALL_SIGN)
+                fn particleTile(self, meta: u8) -> u32 {
+                    self.particle_tile(meta) as u32
                 }
 
-                pub fn material(self) -> Material {
-                    Material
+                fn harvestableWith(self, held: Option<Stack>) -> bool {
+                    self.harvestable_with(held.map(to_real_stack))
+                }
+
+                fn harvestDrop(
+                    self,
+                    meta: u8,
+                    held: Option<Stack>,
+                    rand: &mut JavaRandom,
+                ) -> Option<Stack> {
+                    self.harvest_drop(meta, held.map(to_real_stack), rand)
+                        .map(from_real_stack)
+                }
+
+                fn bonusDrops(
+                    self,
+                    meta: u8,
+                    rand: &mut JavaRandom,
+                    _extra: &mut [Stack; 3],
+                ) -> Vec<Stack> {
+                    let mut real_extra: [rosebed_block::block::Stack; 3] = [
+                        rosebed_block::block::Stack::new(
+                            rosebed_block::block::Id::Block(Block::air),
+                            0,
+                        );
+                        3
+                    ];
+                    self.bonus_drops(meta, rand, &mut real_extra)
+                        .iter()
+                        .copied()
+                        .map(from_real_stack)
+                        .collect()
+                }
+
+                fn isReplaceable(self) -> bool {
+                    self.is_replaceable()
+                }
+
+                fn isStairs(self) -> bool {
+                    self.is_stairs()
+                }
+
+                fn isSign(self) -> bool {
+                    self.is_sign()
                 }
             }
 
-            #[derive(Default)]
-            pub struct BlockDef {
-                pub on_activated:
-                    Option<fn(&mut World, BlockPos, Block) -> Result<bool>>,
-            }
-
+            /// Adapter over the real step sound so the app keeps its own
+            /// `assets::Sound` handle type.
             #[derive(Clone, Copy)]
-            pub struct Material;
+            pub struct StepSound(pub rosebed_block::block::StepSound);
 
-            impl Material {
-                pub fn isSolid(self) -> bool {
-                    true
+            impl Default for StepSound {
+                fn default() -> StepSound {
+                    StepSound(rosebed_block::block::StepSound::Stone)
                 }
             }
-
-            #[derive(Clone, Copy, Default)]
-            pub struct StepSound;
 
             impl StepSound {
                 pub fn walk(self) -> assets::Sound {
-                    assets::sounds::random::click
+                    assets::Sound(self.0.walk().0)
                 }
                 pub fn destroy(self) -> assets::Sound {
-                    assets::sounds::random::click
+                    assets::Sound(self.0.destroy().0)
                 }
                 pub fn volume(self) -> f32 {
-                    1.0
+                    self.0.volume()
                 }
                 pub fn pitch(self) -> f32 {
-                    1.0
+                    self.0.pitch()
                 }
             }
 
-            pub fn signPostFacingFromYaw(_yaw: f32) -> u8 {
-                0
+            pub trait MaterialExt {
+                fn isSolid(self) -> bool;
             }
-            pub fn furnaceFacingFromYaw(_yaw: f32) -> u8 {
-                0
+
+            impl MaterialExt for Material {
+                fn isSolid(self) -> bool {
+                    self.is_solid()
+                }
             }
-            pub fn dispenserFacingFromYaw(_yaw: f32) -> u8 {
-                0
+
+            pub fn signPostFacingFromYaw(yaw: f32) -> u8 {
+                rosebed_block::block::sign_post_facing_from_yaw(yaw)
             }
-            pub fn stairsFacingFromYaw(_yaw: f32) -> u8 {
-                0
+            pub fn furnaceFacingFromYaw(yaw: f32) -> u8 {
+                rosebed_block::block::furnace_facing_from_yaw(yaw)
             }
-            pub fn pumpkinFacingFromYaw(_yaw: f32) -> u8 {
-                0
+            pub fn dispenserFacingFromYaw(yaw: f32) -> u8 {
+                rosebed_block::block::dispenser_facing_from_yaw(yaw)
+            }
+            pub fn stairsFacingFromYaw(yaw: f32) -> u8 {
+                rosebed_block::block::stairs_facing_from_yaw(yaw)
+            }
+            pub fn pumpkinFacingFromYaw(yaw: f32) -> u8 {
+                rosebed_block::block::pumpkin_facing_from_yaw(yaw)
             }
             pub fn bedIsOccupied(meta: u8) -> bool {
-                meta & 0x8 != 0
+                rosebed_block::block::bed_is_occupied(meta)
             }
         }
 
-        pub use block::Block;
+        pub use block::{Block, BlockExt, BlockIds, MaterialExt};
 
         pub mod chunk {
-            pub const width: i32 = 16;
-            pub const height: i32 = 128;
+            //! Adapter over `rosebed-chunk`: the chunk column itself is the real
+            //! port. Only the Zig-era names (`width`, `height`,
+            //! `getTemperature`, `getHumidity`) are kept as aliases.
+            pub use rosebed_chunk::chunk::Chunk;
 
-            #[derive(Default)]
-            pub struct Chunk;
+            pub const width: i32 = rosebed_chunk::chunk::WIDTH as i32;
+            pub const height: i32 = rosebed_chunk::chunk::HEIGHT as i32;
 
-            impl Chunk {
-                pub fn getTemperature(&self, _lx: u32, _lz: u32) -> f32 {
-                    0.5
+            /// Zig-era accessor names for the real chunk methods.
+            pub trait ChunkExt {
+                fn getTemperature(&self, lx: u32, lz: u32) -> f32;
+                fn getHumidity(&self, lx: u32, lz: u32) -> f32;
+            }
+
+            impl ChunkExt for Chunk {
+                fn getTemperature(&self, lx: u32, lz: u32) -> f32 {
+                    self.get_temperature(lx, lz)
                 }
-                pub fn getHumidity(&self, _lx: u32, _lz: u32) -> f32 {
-                    0.5
+                fn getHumidity(&self, lx: u32, lz: u32) -> f32 {
+                    self.get_humidity(lx, lz)
                 }
             }
         }
 
-        pub use chunk::Chunk;
+        pub use chunk::{Chunk, ChunkExt};
 
         #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
         pub enum Dimension {
@@ -1496,12 +1555,12 @@ pub mod shim {
 
             pub fn placementTarget(_world: &World, pos: BlockPos, face: Side) -> Target {
                 let offset = match face {
-                    Side::down => BlockPos::new(0, -1, 0),
-                    Side::up => BlockPos::new(0, 1, 0),
-                    Side::north => BlockPos::new(0, 0, -1),
-                    Side::south => BlockPos::new(0, 0, 1),
-                    Side::west => BlockPos::new(-1, 0, 0),
-                    Side::east => BlockPos::new(1, 0, 0),
+                    Side::Down => BlockPos::new(0, -1, 0),
+                    Side::Up => BlockPos::new(0, 1, 0),
+                    Side::North => BlockPos::new(0, 0, -1),
+                    Side::South => BlockPos::new(0, 0, 1),
+                    Side::West => BlockPos::new(-1, 0, 0),
+                    Side::East => BlockPos::new(1, 0, 0),
                 };
                 Target {
                     pos: pos.offset(offset.x, offset.y, offset.z),
@@ -1654,7 +1713,7 @@ pub mod shim {
                     rand: JavaRandom::new(0),
                     time: 0,
                     weather: Weather::default(),
-                    difficulty: game::Difficulty::normal,
+                    difficulty: game::Difficulty::Normal,
                     has_sky: true,
                     brightness: Vec::new(),
                     persistence: None,
@@ -1881,6 +1940,13 @@ pub mod shim {
             }
         }
 
+        // Adapts the app's world to the interface `rosebed-block` hooks expect.
+        impl rosebed_block::world::WorldAccess for World {
+            fn set_block_with_notify(&mut self, pos: BlockPos, block: Block) {
+                let _ = World::setBlockWithNotify(self, pos, block);
+            }
+        }
+
         pub struct ChestPair {
             pub upper: BlockPos,
             pub lower: Option<BlockPos>,
@@ -1900,32 +1966,32 @@ pub mod shim {
         }
     }
 
-    /// PORT-STUB: `game` (the client-side game state and its helpers).
+    /// Game facade.
+    ///
+    /// Real ports: `Difficulty` (`rosebed-world`) and `Inventory`/`ItemStack`
+    /// (`rosebed-inventory`); the Zig-era names are kept by `InventoryExt`.
+    ///
+    /// PORT-STUB: `Level`, `Player`, `Entities` and the entity/mob/window
+    /// helpers. Their real crates (`rosebed-level`, `rosebed-player`,
+    /// `rosebed-entities`) are each written against `rosebed-world`'s `World`
+    /// and `rosebed-entity`'s `Entity`, so adopting them here is blocked on
+    /// the `World` migration above; they stay local adapters over the real
+    /// Block/Item/Stack/Inventory types until then.
+    ///
+    /// PORT-STUB: `achievements`, `stats`, `stats_file`, `options_file` and
+    /// `Settings` - the real `rosebed-achievements`, `rosebed-stats` and
+    /// `rosebed-settings` ports exist but their ids/keys are a superset with
+    /// different names, and `Settings` is threaded through every UI screen, so
+    /// they are kept as-is this round.
     pub mod game {
         use super::*;
         use crate::app::shim::*;
 
         pub type EntityId = u64;
 
-        #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-        pub enum Difficulty {
-            peaceful,
-            easy,
-            #[default]
-            normal,
-            hard,
-        }
-
-        impl Difficulty {
-            pub fn next(self) -> Difficulty {
-                match self {
-                    Difficulty::peaceful => Difficulty::easy,
-                    Difficulty::easy => Difficulty::normal,
-                    Difficulty::normal => Difficulty::hard,
-                    Difficulty::hard => Difficulty::peaceful,
-                }
-            }
-        }
+        // The world difficulty is the real `rosebed-world` enum; its `next`
+        // cycles through all four values like the Zig port.
+        pub use rosebed_world::world::Difficulty;
 
         /// A growable list mirroring `std.ArrayList(T)`'s public shape.
         pub struct List<T> {
@@ -2263,90 +2329,83 @@ pub mod shim {
             }
         }
 
-        pub const armor_size: usize = 4;
-
-        #[derive(Clone)]
-        pub struct Inventory {
-            pub slots: [Option<ItemStack>; 36],
-            pub armor: [Option<ItemStack>; armor_size],
-            pub selected: u8,
-        }
-
-        impl Default for Inventory {
-            fn default() -> Inventory {
-                Inventory {
-                    slots: [None; 36],
-                    armor: [None; armor_size],
-                    selected: 0,
-                }
-            }
-        }
-
         pub type ItemStack = world::Stack;
 
-        impl Inventory {
-            pub const armor_size: usize = 4;
+        // The carried inventory is the real `rosebed-inventory` port; the
+        // Zig-era camelCase names the app calls stay in `InventoryExt`.
+        pub use rosebed_inventory::inventory::{
+            Inventory, armor_size, hotbar_size, max_stack_size, size,
+        };
 
-            pub fn selectedStack(&self) -> Option<ItemStack> {
-                self.slots[self.selected as usize]
+        pub trait InventoryExt {
+            fn selectedStack(&self) -> Option<ItemStack>;
+            fn addStack(&mut self, stack: Stack) -> u8;
+            fn selectHotbar(&mut self, index: u8);
+            fn cycleHotbar(&mut self, direction: i32);
+            fn appendSaveEntries(
+                &self,
+                gpa: Gpa,
+                entries: &mut Vec<world::save::InventoryEntry>,
+            ) -> Result<()>;
+            fn loadSaveEntries(&mut self, entries: &[world::save::InventoryEntry]);
+        }
+
+        impl InventoryExt for Inventory {
+            fn selectedStack(&self) -> Option<ItemStack> {
+                self.selected_stack()
             }
 
-            pub fn addStack(&mut self, stack: Stack) -> u8 {
-                for slot in &mut self.slots {
-                    if slot.is_none() {
-                        *slot = Some(stack);
-                        return 0;
-                    }
-                }
-                stack.count
+            fn addStack(&mut self, stack: Stack) -> u8 {
+                self.add_stack(stack)
             }
 
-            pub fn clear(&mut self) -> u32 {
-                let mut removed = 0;
-                for slot in &mut self.slots {
-                    if let Some(stack) = slot.take() {
-                        removed += stack.count as u32;
-                    }
-                }
-                for slot in &mut self.armor {
-                    if let Some(stack) = slot.take() {
-                        removed += stack.count as u32;
-                    }
-                }
-                removed
+            fn selectHotbar(&mut self, index: u8) {
+                self.select_hotbar(index)
             }
 
-            pub fn selectHotbar(&mut self, index: u8) {
-                self.selected = index % 9;
+            fn cycleHotbar(&mut self, direction: i32) {
+                self.cycle_hotbar(direction)
             }
 
-            pub fn cycleHotbar(&mut self, direction: i32) {
-                let next = self.selected as i32 + direction;
-                self.selected = next.rem_euclid(9) as u8;
-            }
-
-            pub fn appendSaveEntries(
+            fn appendSaveEntries(
                 &self,
                 _gpa: Gpa,
                 entries: &mut Vec<world::save::InventoryEntry>,
             ) -> Result<()> {
-                for (index, stack) in self.slots.iter().enumerate() {
-                    if let Some(stack) = stack {
-                        entries.push(world::save::InventoryEntry {
-                            slot: index as u8,
-                            stack: Some(*stack),
-                        });
-                    }
+                let mut real_entries = Vec::new();
+                self.append_save_entries(&mut real_entries);
+                for entry in real_entries {
+                    entries.push(world::save::InventoryEntry {
+                        slot: entry.slot,
+                        stack: if entry.count == 0 {
+                            None
+                        } else {
+                            Some(Stack {
+                                id: StackId::from_numeric(entry.id),
+                                count: entry.count,
+                                meta: entry.damage as u16,
+                            })
+                        },
+                    });
                 }
                 Ok(())
             }
 
-            pub fn loadSaveEntries(&mut self, entries: &[world::save::InventoryEntry]) {
-                for entry in entries {
-                    if (entry.slot as usize) < self.slots.len() {
-                        self.slots[entry.slot as usize] = entry.stack;
-                    }
-                }
+            fn loadSaveEntries(&mut self, entries: &[world::save::InventoryEntry]) {
+                let real_entries: Vec<rosebed_inventory::inventory::InventoryEntry> = entries
+                    .iter()
+                    .filter_map(|entry| {
+                        let stack = entry.stack?;
+                        Some(rosebed_inventory::inventory::InventoryEntry {
+                            slot: entry.slot,
+                            id: stack.id.numeric(),
+                            count: stack.count,
+                            damage: stack.meta as i16,
+                            key: stack.id.key(),
+                        })
+                    })
+                    .collect();
+                self.load_save_entries(&real_entries);
             }
         }
 
@@ -2695,16 +2754,34 @@ pub mod shim {
             pub animal: Animal,
         }
 
-        #[derive(Clone, Copy, Default)]
+        #[derive(Clone, Copy)]
         pub struct ItemEntity {
             pub base: Entity,
             pub stack: ItemStack,
         }
 
-        #[derive(Clone, Copy, Default)]
+        impl Default for ItemEntity {
+            fn default() -> ItemEntity {
+                ItemEntity {
+                    base: Entity::default(),
+                    stack: Stack::new(StackId::Block(Block::air), 0),
+                }
+            }
+        }
+
+        #[derive(Clone, Copy)]
         pub struct PickupFx {
             pub base: Entity,
             pub stack: ItemStack,
+        }
+
+        impl Default for PickupFx {
+            fn default() -> PickupFx {
+                PickupFx {
+                    base: Entity::default(),
+                    stack: Stack::new(StackId::Block(Block::air), 0),
+                }
+            }
         }
 
         impl PickupFx {
@@ -2716,10 +2793,19 @@ pub mod shim {
             }
         }
 
-        #[derive(Clone, Copy, Default)]
+        #[derive(Clone, Copy)]
         pub struct FallingBlock {
             pub base: Entity,
             pub id: Block,
+        }
+
+        impl Default for FallingBlock {
+            fn default() -> FallingBlock {
+                FallingBlock {
+                    base: Entity::default(),
+                    id: Block::air,
+                }
+            }
         }
 
         #[derive(Clone, Copy, Default)]
@@ -3225,7 +3311,7 @@ pub mod shim {
 
             impl Default for Hit {
                 fn default() -> Hit {
-                    Hit { pos: BlockPos::new(0, 0, 0), face: Side::down, distance: 0.0 }
+                    Hit { pos: BlockPos::new(0, 0, 0), face: Side::Down, distance: 0.0 }
                 }
             }
         }
@@ -3780,7 +3866,7 @@ pub mod shim {
                     sound_volume: 1.0,
                     sensitivity: 0.5,
                     invert_mouse: false,
-                    difficulty: Difficulty::normal,
+                    difficulty: Difficulty::Normal,
                     fancy_graphics: true,
                     render_distance: RenderDistance::far,
                     ambient_occlusion: true,
@@ -4193,7 +4279,7 @@ pub mod shim {
                         copy: parts.next() == Some("copy"),
                     }),
                     "give" => Command::give(Give {
-                        id: world::StackId::Item(world::Item(number(parts.next(), 0))),
+                        id: world::StackId::Item(world::Item::from_raw(number(parts.next(), 0))),
                         count: number(parts.next(), 1).min(max_count),
                     }),
                     "spawn" => Command::spawn(Spawn {
@@ -4960,7 +5046,7 @@ pub mod shim {
                 pub fn upload(&mut self, _colors: &[u8], _anaglyph: bool) {}
             }
 
-            pub const arm_sides: [Side; 2] = [Side::west, Side::east];
+            pub const arm_sides: [Side; 2] = [Side::West, Side::East];
 
             pub fn armMatrix(_side: Side) -> Mat4 {
                 Mat4::IDENTITY
@@ -8028,7 +8114,8 @@ fn dig_step(app_state: &mut AppState) -> Result<()> {
     }
 
     let block_id = app_state.level.world_map.getBlock(hit.pos);
-    let strength = block_id.strength(
+    let strength = world::block::strength(
+        block_id,
         app_state.player.inventory.selectedStack(),
         app_state.player.digSpeedFactor(&app_state.level.world_map),
     );
@@ -8095,7 +8182,7 @@ fn particle_tint(app_state: &AppState, id: world::Block, pos: BlockPos) -> [u8; 
         &app_state.colorizer,
         id,
         app_state.level.world_map.getBlockMetadata(pos),
-        world::Side::up,
+        world::Side::Up,
         chunk.getTemperature(lx, lz),
         chunk.getHumidity(lx, lz),
     )
@@ -8178,7 +8265,7 @@ fn play_aux_sfx(app_state: &mut AppState, effect: world::AuxSfx, pos: BlockPos, 
         world::AuxSfx::fizz => world_map.playFizzAt(pos),
         world::AuxSfx::record_play => {
             let record: Option<world::Item> = if data > 0 && data <= u16::MAX as i32 {
-                Some(world::Item(data as u8))
+                Some(world::Item::from_raw(data as u16))
             } else {
                 None
             };
@@ -8267,12 +8354,12 @@ fn play_record(app_state: &mut AppState, name: Option<&str>, pos: BlockPos) {
 
 fn face_index(face: world::Side) -> u8 {
     match face {
-        world::Side::down => 0,
-        world::Side::up => 1,
-        world::Side::north => 2,
-        world::Side::south => 3,
-        world::Side::west => 4,
-        world::Side::east => 5,
+        world::Side::Down => 0,
+        world::Side::Up => 1,
+        world::Side::North => 2,
+        world::Side::South => 3,
+        world::Side::West => 4,
+        world::Side::East => 5,
     }
 }
 
@@ -8357,7 +8444,8 @@ fn break_block(app_state: &mut AppState, pos: BlockPos, block_id: world::Block) 
             )?;
         }
         if !lit_tnt {
-            let mut extra: [world::Stack; 3] = [world::Stack::default(); 3];
+            let mut extra: [world::Stack; 3] =
+                [world::Stack::new(world::StackId::Block(Block::air), 0); 3];
             let drops: Vec<world::Stack> = block_id
                 .bonusDrops(meta, &mut app_state.level.world_map.rand, &mut extra)
                 .to_vec();
@@ -8516,7 +8604,7 @@ fn current_window(app_state: &mut AppState) -> game::Window {
         window.addGrid(&mut app_state.workbench_grid, game::Window::workbench_side);
     } else {
         window.addGrid(&mut app_state.crafting_grid, game::Window::crafting_side);
-        for piece in 0..game::Inventory::armor_size {
+        for piece in 0..game::armor_size {
             window.add(
                 game::AddSlot::new(&app_state.player.inventory.armor[piece])
                     .kind(game::SlotKind::armor)
@@ -8981,7 +9069,7 @@ fn drop_inventory_on_death(app_state: &mut AppState) -> Result<()> {
         let stack = app_state.player.inventory.slots[index];
         app_state.player.inventory.slots[index] = scatter_slot_on_death(app_state, stack)?;
     }
-    for index in 0..game::Inventory::armor_size {
+    for index in 0..game::armor_size {
         let stack = app_state.player.inventory.armor[index];
         app_state.player.inventory.armor[index] = scatter_slot_on_death(app_state, stack)?;
     }
@@ -9088,7 +9176,7 @@ fn resource_name(stack: world::Stack) -> &'static str {
     if !named.is_empty() {
         return named;
     }
-    stack.id.tagName()
+    stack.id.key()
 }
 
 fn reply(app_state: &mut AppState, message: String) {
@@ -10740,7 +10828,7 @@ fn use_block_or_place(app_state: &mut AppState) -> Result<bool> {
             }
             id => {
                 if let Some(hook) = id.def().on_activated {
-                    if hook(&mut app_state.level.world_map, hit.pos, id)? {
+                    if hook(&mut app_state.level.world_map, hit.pos, id) {
                         apply_block_changes(app_state)?;
                         return Ok(true);
                     }
@@ -10921,7 +11009,7 @@ fn place_sign_at_target(app_state: &mut AppState) -> Result<bool> {
         Some(hit) => hit,
         None => return Ok(false),
     };
-    if hit.face == world::Side::down {
+    if hit.face == world::Side::Down {
         return Ok(false);
     }
     if !app_state
@@ -10948,7 +11036,7 @@ fn place_sign_at_target(app_state: &mut AppState) -> Result<bool> {
         return Ok(false);
     }
 
-    if hit.face == world::Side::up {
+    if hit.face == world::Side::Up {
         let facing = world::block::signPostFacingFromYaw(app_state.player.yaw);
         app_state
             .level
@@ -11125,7 +11213,7 @@ fn open_remote_sign_editor(app_state: &mut AppState, hit: game::raycast::Hit) ->
     if !stack.id.eql(world::StackId::Item(world::Item::SIGN)) {
         return Ok(());
     }
-    if hit.face == world::Side::down {
+    if hit.face == world::Side::Down {
         return Ok(());
     }
 
@@ -11162,7 +11250,7 @@ fn place_block_at_target(app_state: &mut AppState) -> Result<bool> {
                 }
             }
             if let Some(tool) = held.tool() {
-                if tool.kind == world::ToolKind::hoe {
+                if tool.kind == world::ToolKind::Hoe {
                     return game::interact::tillWithHoe(interact_context(app_state), held);
                 }
             }
@@ -11192,13 +11280,16 @@ fn place_block_at_target(app_state: &mut AppState) -> Result<bool> {
                 None => {
                     if let Some(hook) = held.def().on_use {
                         if let Some(hit) = picked_block(app_state) {
+                            let mut hook_world = rosebed_item::item::World;
                             if hook(
-                                &mut app_state.level.world_map,
+                                &mut hook_world,
                                 hit.pos,
-                                hit.face,
+                                world::item::side_from_block(hit.face),
                                 held,
-                                stack.meta,
-                            )? {
+                                stack.meta as u16,
+                            )
+                            .unwrap_or(false)
+                            {
                                 apply_block_changes(app_state)?;
                                 return Ok(true);
                             }
@@ -11265,7 +11356,7 @@ fn place_block_at_target(app_state: &mut AppState) -> Result<bool> {
         BlockPos::new(px, py, pz),
         placed,
         target.face,
-        stack.blockMeta(),
+        stack.block_meta(),
     );
     app_state
         .level
@@ -11831,7 +11922,7 @@ fn tick(app_state: &mut AppState) -> Result<()> {
     dig_step(app_state)?;
 
     app_state.level.world_map.difficulty = if app_state.link.is_some() {
-        game::Difficulty::hard
+        game::Difficulty::Hard
     } else {
         app_state.settings.difficulty
     };
@@ -13280,7 +13371,7 @@ fn draw_player(app_state: &mut AppState, origin: Vec3, partial: f32) -> Result<(
     app_state.textures.char.bind();
     draw_entity_mesh(&mesh);
 
-    for index in 0..game::Inventory::armor_size {
+    for index in 0..game::armor_size {
         let worn = match app_state.player.inventory.armor[index] {
             Some(worn) => worn,
             None => continue,
@@ -13306,7 +13397,7 @@ fn draw_player(app_state: &mut AppState, origin: Vec3, partial: f32) -> Result<(
         )?;
         app_state
             .textures
-            .armor(piece.material, layer.second_texture)
+            .armor(piece.material as u8, layer.second_texture)
             .bind();
         draw_entity_mesh(&armor_mesh);
     }
@@ -13330,7 +13421,7 @@ fn draw_player(app_state: &mut AppState, origin: Vec3, partial: f32) -> Result<(
 }
 
 fn worn_block(player: &game::Player) -> Option<world::Block> {
-    let worn = match player.inventory.armor[world::item::ArmorSlot::helmet.backingInt() as usize] {
+    let worn = match player.inventory.armor[world::ArmorSlot::Helmet.backingInt() as usize] {
         Some(worn) => worn,
         None => return None,
     };
