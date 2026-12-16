@@ -15,13 +15,13 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 |---|---:|---|
 | `src/audio/Manager.zig` | 15,2 | done |
 | `src/audio/Pool.zig` | 4 | done |
-| `src/audio/root.zig` | 0,1 | not started |
+| `src/audio/root.zig` | 0,1 | n/a (module root) |
 | `src/client/app.zig` | 238 | not started |
 | `src/client/Link.zig` | 4,9 | done |
 | `src/client/main.zig` | 0,6 | done |
 | `src/client/WebLink.zig` | 7,4 | done |
 | `src/core/process.zig` | 6,4 | done |
-| `src/core/root.zig` | 0,1 | not started |
+| `src/core/root.zig` | 0,1 | n/a (module root) |
 | `src/core/Timer.zig` | 3 | done |
 | `src/game/achievements.zig` | 11,4 | done |
 | `src/game/bed.zig` | 1,2 | done |
@@ -70,7 +70,7 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/game/physics.zig` | 24,1 | done |
 | `src/game/Player.zig` | 72,6 | done |
 | `src/game/raycast.zig` | 8,1 | done |
-| `src/game/root.zig` | 3,4 | not started |
+| `src/game/root.zig` | 3,4 | n/a (module root) |
 | `src/game/Settings.zig` | 6,6 | done |
 | `src/game/spawner.zig` | 45,6 | not started |
 | `src/game/stats.zig` | 17,3 | done |
@@ -80,14 +80,14 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/math/Aabb.zig` | 7,1 | done |
 | `src/math/Frustum.zig` | 3,3 | done |
 | `src/math/Mat4.zig` | 9,7 | done |
-| `src/math/root.zig` | 0,3 | not started |
+| `src/math/root.zig` | 0,3 | n/a (module root) |
 | `src/math/util.zig` | 3,9 | done |
 | `src/math/Vec3.zig` | 9,2 | done |
 | `src/net/packet.zig` | 79,3 | done |
-| `src/net/root.zig` | 0,1 | not started |
+| `src/net/root.zig` | 0,1 | n/a (module root) |
 | `src/net/websocket.zig` | 7 | done |
 | `src/remote/Connection.zig` | 58,5 | done |
-| `src/remote/root.zig` | 0,1 | not started |
+| `src/remote/root.zig` | 0,1 | n/a (module root) |
 | `src/render/achievement_toast.zig` | 4,5 | done |
 | `src/render/anaglyph.zig` | 2,2 | done |
 | `src/render/Atlas.zig` | 10,9 | done |
@@ -114,7 +114,7 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/render/overlay.zig` | 1,3 | done |
 | `src/render/portal_overlay.zig` | 0,8 | done |
 | `src/render/pumpkin_blur.zig` | 0,4 | done |
-| `src/render/root.zig` | 2,8 | not started |
+| `src/render/root.zig` | 2,8 | n/a (module root) |
 | `src/render/screen.zig` | 1,6 | done |
 | `src/render/screen/achievements.zig` | 20,4 | done |
 | `src/render/screen/chest.zig` | 7,2 | done |
@@ -155,7 +155,7 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/render/weather.zig` | 7,6 | done |
 | `src/server/handshake_test.zig` | 72,1 | not started |
 | `src/server/main.zig` | 33 | done |
-| `src/server/root.zig` | 0,2 | not started |
+| `src/server/root.zig` | 0,2 | n/a (module root) |
 | `src/server/Session.zig` | 100,1 | done |
 | `src/world/block.zig` | 124,4 | done |
 | `src/world/block_update.zig` | 48,6 | done |
@@ -180,10 +180,10 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/world/gen/generator.zig` | 4,2 | done |
 | `src/world/gen/lakes.zig` | 9,2 | done |
 | `src/world/gen/NetherGenerator.zig` | 21,3 | done |
-| `src/world/gen/PerlinNoise.zig` | 8,7 | not started |
-| `src/world/gen/PerlinOctaves.zig` | 3 | not started |
-| `src/world/gen/SimplexNoise.zig` | 4,9 | not started |
-| `src/world/gen/SimplexOctaves.zig` | 3,3 | not started |
+| `src/world/gen/PerlinNoise.zig` | 8,7 | done |
+| `src/world/gen/PerlinOctaves.zig` | 3 | done |
+| `src/world/gen/SimplexNoise.zig` | 4,9 | done |
+| `src/world/gen/SimplexOctaves.zig` | 3,3 | done |
 | `src/world/gen/springs.zig` | 5,7 | done |
 | `src/world/gen/TerrainGenerator.zig` | 23,7 | done |
 | `src/world/item.zig` | 35,1 | done |
@@ -203,7 +203,7 @@ How to continue: pick the next leaf by dependency order (see the table), port it
 | `src/world/random_tick.zig` | 17,1 | done |
 | `src/world/redstone.zig` | 51,8 | done |
 | `src/world/RegionFile.zig` | 11,2 | done |
-| `src/world/root.zig` | 3,7 | not started |
+| `src/world/root.zig` | 3,7 | n/a (module root) |
 | `src/world/save.zig` | 43,6 | done |
 | `src/world/sign.zig` | 3,5 | done |
 | `src/world/testing.zig` | 1,9 | done |
