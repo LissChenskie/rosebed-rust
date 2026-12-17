@@ -1,6 +1,7 @@
 //! Port of `src/game/entity/Animal.zig`.
 //!
-//! Animal is built on the real workspace ports: `rosebed-block` for the block
+//! Animal is built on the real workspace ports: `rosebed-assets` for the
+//! generated asset registry, `rosebed-block` for the block
 //! registry, `rosebed-chunk`/`rosebed-world` for the world, `rosebed-entity`
 //! for the base entity, `rosebed-game-physics` for movement and
 //! `rosebed-pathfinder` for the A* search. The remaining local adapters are
@@ -19,25 +20,13 @@ use rosebed_mobs::mob;
 use rosebed_world::world::World;
 
 // ---------------------------------------------------------------------------
-// PORT-STUB: `assets` package (`src/assets/root.zig`).
+// `assets` package (`src/assets/root.zig`).
 //
-// The generated asset table is not part of this repository checkout, so
-// `Sound` is the world crate's adapter type (the one `World::play_sound_effect`
-// accepts) and only the sounds Animal names are declared. `random.hurt` has no
-// definition outside the generated table.
+// The registry is the real `rosebed-assets` one; [`crate::assets`] adapts it to
+// the key-only [`assets::Sound`] `World::play_sound_effect` accepts. Re-exported
+// here so the historical `animal::assets::...` paths keep working.
 // ---------------------------------------------------------------------------
-pub mod assets {
-    pub use rosebed_world::assets_shim::Sound;
-
-    pub mod sounds {
-        pub mod random {
-            use super::super::Sound;
-
-            pub const HURT: Sound = Sound { key: "random/hurt" };
-            pub const FIZZ: Sound = rosebed_world::assets_shim::sounds::random::fizz;
-        }
-    }
-}
+pub use crate::assets;
 
 // ---------------------------------------------------------------------------
 // PORT-STUB: `light` query (`src/world/light.zig`).
@@ -132,7 +121,7 @@ pub mod pathfinding {
 // Animal.zig proper.
 // ---------------------------------------------------------------------------
 
-/// PORT-STUB: the generated `assets` table is absent from this checkout.
+/// The generic hurt sound, from the generated `rosebed-assets` registry.
 pub const DEFAULT_HURT_SOUND: assets::Sound = assets::sounds::random::HURT;
 
 pub const LIVING_SOUND_ROLL: i32 = 1000;
