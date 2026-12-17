@@ -12,6 +12,7 @@ rosebed-chunk = { path = "../rosebed-chunk" }
 rosebed-entities = { path = "../rosebed-entities" }
 rosebed-entity = { path = "../rosebed-entity" }
 rosebed-gl = { path = "../rosebed-gl" }
+rosebed-font = { path = "../rosebed-font" }
 rosebed-inventory = { path = "../rosebed-inventory" }
 rosebed-item = { path = "../rosebed-item" }
 rosebed-level = { path = "../rosebed-level" }

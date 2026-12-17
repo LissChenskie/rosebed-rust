@@ -67,7 +67,8 @@ pub mod shim {
     pub use world::{ArmorSlotExt, Block, BlockExt, BlockIds, Chunk, ChunkExt, Dimension, DimensionExt, Generator, Item, ItemExt, ItemIds, MapDataExt, MaterialExt, Side, SideExt, Stack, StackExt, StackId, World, WorldExt};
     // Extension traits that keep the Zig-era call shapes over real crate
     // types; hoisted so `use shim::*` brings them into the app's scope.
-    pub use render::MeshBuilderExt;
+    pub use render::map_render::SurfaceExt;
+    pub use render::{AtlasExt, FontExt, MeshBuilderExt, TexturesExt, TextureFxExt};
 
     /// Error set used in place of the Zig error sets the original propagates.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -161,10 +162,13 @@ pub mod shim {
     /// The real SDL3 layer from `rosebed-sdl3`.
     pub use rosebed_sdl3 as sdl3;
 
-    /// owned implementation ([`rosebed_gl::GlowGl`]), while the ported app
-    /// calls the Zig bindings' free functions (`gl.Enable(..)`, `gl.Clear(..)`).
-    /// This module keeps that call shape and forwards every call to the real
-    /// backend; there is no local GL implementation left.
+    /// The OpenGL bridge. The backend is the real `rosebed-gl` owned
+    /// implementation ([`rosebed_gl::GlowGl`]), while the ported app calls the
+    /// Zig bindings' free functions (`gl.Enable(..)`, `gl.Clear(..)`). This
+    /// module keeps that call shape and forwards every call to the real
+    /// backend; there is no local GL implementation left. `load` installs the
+    /// backend for the current thread in `init`, and `with` hands out the
+    /// `&mut dyn Gl` the real render crates take.
     pub mod gl {
         pub use rosebed_gl::constants::*;
         pub use rosebed_gl::{Gl, GLbitfield, GLboolean, GLenum, GLfloat, GLint, GLsizei, GLuint};
@@ -4233,43 +4237,77 @@ pub mod shim {
     /// real ports (`MeshBuilder`, `Uniform`, `Filtering`, the sky math,
     /// anaglyph, item lighting, mob models, chunk mesher, weather, lightning,
     /// held item, selection, colorizer and parts of map render / texture
-    /// packs / touch / hud / chat / gui / signs). What remains here are the
-    /// GL-owning handles (textures, font, shader, atlas, chunk renderer) and
-    /// the screens, each marked `PORT-STUB` with its reason.
+    /// packs / touch / hud / chat / gui / signs). The core handle chain is
+    /// real too: `Atlas` (`rosebed-atlas`), `Textures` (`rosebed-textures`),
+    /// `Font` (`rosebed-font`) and `Ui` (`rosebed-gui`), with their GL calls
+    /// routed through the `gl::with` bridge. What remains adapted here is the
+    /// shader handle, the chunk renderer, the sky renderer and the screens,
+    /// each marked `PORT-STUB` with its reason.
     pub mod render {
         use super::*;
 
-        #[derive(Clone, Copy, Default)]
-        pub struct Texture;
+        // The texture chain is the real port now: `Atlas` comes from
+        // `rosebed-atlas`, the glyph table from `rosebed-font`, the atlas set
+        // from `rosebed-textures` and the UI context from `rosebed-gui`.
+        // Their GL entry points take `&mut dyn Gl`, reached through the app's
+        // `gl::with` bridge (loaded once in `init`).
+        pub use rosebed_atlas::atlas::{Atlas, Filtering, TileSet};
+        pub use rosebed_font::font::Font;
+        pub use rosebed_gui::gui::Ui;
+        pub use rosebed_textures::textures::Textures;
 
-        impl Texture {
-            pub fn bind(&self) {}
-            pub fn applyFiltering(&self, _filtering: Filtering) {}
-        }
+        /// A single texture handle (the Zig name for one atlas).
+        pub type Texture = Atlas;
 
-        pub use rosebed_atlas::atlas::Filtering;
-
-        #[derive(Clone, Copy)]
-        pub struct Atlas {
-            bound: bool,
-        }
-
-        impl Default for Atlas {
-            fn default() -> Atlas {
-                Atlas { bound: false }
+        /// An atlas with no GL texture behind it.
+        pub fn empty_atlas() -> Atlas {
+            Atlas {
+                texture: 0,
+                free_tiles: TileSet::EMPTY,
+                mip_levels: 0,
             }
         }
 
-        impl Atlas {
-            pub const tiles_per_row: u8 = 16;
+        /// Zig-era helpers over the real `Atlas`; every GL call goes through
+        /// the app's `gl::with` bridge.
+        pub trait AtlasExt {
+            fn bind_gl(&self);
+            fn deinit_gl(self);
+            fn applyFiltering(&self, filtering: Filtering);
+        }
 
-            pub fn load(_bytes: &[u8], _anaglyph: bool) -> Result<Atlas> {
-                Ok(Atlas::default())
+        impl AtlasExt for Atlas {
+            fn bind_gl(&self) {
+                gl::with(|gl| self.bind(gl));
             }
 
-            pub fn deinit(self) {}
+            fn deinit_gl(self) {
+                gl::with(|gl| self.deinit(gl));
+            }
 
-            pub fn bind(&self) {}
+            fn applyFiltering(&self, filtering: Filtering) {
+                gl::with(|gl| self.apply_filtering(gl, filtering));
+            }
+        }
+
+        /// Load one atlas through the real uploader.
+        pub fn load_atlas(bytes: &[u8], anaglyph: bool) -> Result<Atlas> {
+            match gl::with(|gl| {
+                let mut surfaces = rosebed_atlas::atlas::Sdl3SurfaceSource;
+                rosebed_atlas::atlas::load(gl, &mut surfaces, bytes, anaglyph)
+            }) {
+                Some(Ok(atlas)) => Ok(atlas),
+                // PORT-STUB: PNG decoding is `rosebed-atlas`'s `SurfaceSource`
+                // adapter, which needs `rosebed_sdl3::surface::Surface`
+                // (rosebed-sdl3's `runtime` feature). The workspace no-link
+                // build reports `PngDecodeUnavailable`, so the app keeps the
+                // empty handle it had as a shim; with real decoding the
+                // uploader above loads the texture.
+                Some(Err(rosebed_atlas::atlas::AtlasError::PngDecodeUnavailable)) | None => {
+                    Ok(empty_atlas())
+                }
+                Some(Err(_)) => Err(Error::Other),
+            }
         }
 
         pub use rosebed_render_core::mesh_builder::{MeshBuilder, Vertex};
@@ -4306,17 +4344,97 @@ pub mod shim {
             pub fn deinit(self) {}
         }
 
-        #[derive(Clone, Copy, Default)]
-        pub struct Font;
+        /// An empty font handle (no glyph texture uploaded yet).
+        pub fn empty_font() -> Font {
+            Font {
+                texture: 0,
+                char_width: [0; 256],
+            }
+        }
 
-        impl Font {
-            pub fn load(_png: &[u8], _anaglyph: bool) -> Result<Font> {
-                Ok(Font)
+        /// Bridges the font's SDL surface seam to the atlas surface source, so
+        /// PNG decoding lives in one place (`rosebed-atlas`).
+        struct AtlasSdl(rosebed_atlas::atlas::Sdl3SurfaceSource);
+
+        struct AtlasFontSurface(rosebed_atlas::atlas::Surface);
+
+        impl rosebed_font::font::Surface for AtlasFontSurface {
+            fn convert_format(
+                &self,
+                format: rosebed_sdl3::surface::PixelFormat,
+            ) -> std::result::Result<
+                Box<dyn rosebed_font::font::Surface>,
+                rosebed_font::font::SdlError,
+            > {
+                let converted = self
+                    .0
+                    .convert_format(format)
+                    .map_err(|err| rosebed_font::font::SdlError::new(err.to_string()))?;
+                Ok(Box::new(AtlasFontSurface(converted)))
             }
 
-            pub fn deinit(self) {}
+            fn get_width(&self) -> usize {
+                self.0.get_width() as usize
+            }
 
-            pub fn bind(&self) {}
+            fn get_height(&self) -> usize {
+                self.0.get_height() as usize
+            }
+
+            fn get_pixels(&mut self) -> Option<&mut [u8]> {
+                self.0.get_pixels()
+            }
+
+            fn deinit(&mut self) {}
+        }
+
+        impl rosebed_font::font::Sdl for AtlasSdl {
+            fn init_from_png_io(
+                &mut self,
+                data: &[u8],
+                _close_io: bool,
+            ) -> std::result::Result<
+                Box<dyn rosebed_font::font::Surface>,
+                rosebed_font::font::SdlError,
+            > {
+                use rosebed_atlas::atlas::SurfaceSource as _;
+                let surface = self
+                    .0
+                    .init_from_png_io(data)
+                    .map_err(|err| rosebed_font::font::SdlError::new(err.to_string()))?;
+                Ok(Box::new(AtlasFontSurface(surface)))
+            }
+        }
+
+        /// Zig-era helpers over the real `Font`.
+        pub trait FontExt {
+            fn bind_gl(&self);
+            fn deinit_gl(&self);
+        }
+
+        impl FontExt for Font {
+            fn bind_gl(&self) {
+                gl::with(|gl| self.bind(gl));
+            }
+
+            fn deinit_gl(&self) {
+                gl::with(|gl| self.deinit(gl));
+            }
+        }
+
+        /// Load the bitmap font through the real uploader.
+        pub fn load_font(png: &[u8], anaglyph: bool) -> Result<Font> {
+            let loaded = gl::with(|gl| {
+                let mut sdl = AtlasSdl(rosebed_atlas::atlas::Sdl3SurfaceSource);
+                Font::load(gl, &mut sdl, png, anaglyph)
+            });
+            match loaded {
+                Some(Ok(font)) => Ok(font),
+                // PORT-STUB: the SDL surface source cannot decode PNG in the
+                // no-link build, so the app keeps the empty font handle
+                // instead of failing startup (the old shim never failed).
+                Some(Err(_)) | None => Ok(empty_font()),
+            }
         }
 
         pub use rosebed_render_gl::shader::Uniform;
@@ -4331,6 +4449,11 @@ pub mod shim {
 
         impl Shader {
             pub const default_alpha_cutoff: f32 = rosebed_render_gl::shader::DEFAULT_ALPHA_CUTOFF;
+
+            /// The real shader once `terrain_shader.init` has run.
+            pub fn real(&self) -> Option<rosebed_render_gl::shader::Shader> {
+                self.0
+            }
 
             pub fn deinit(self) {
                 if let Some(shader) = self.0 {
@@ -4387,94 +4510,144 @@ pub mod shim {
             }
         }
 
+        /// Anything `draw_map_pass` can bind before drawing its mesh: an
+        /// atlas, the font, or the map surface. The method name is distinct
+        /// from the concrete `bind_gl` helpers so both traits can stay in
+        /// scope together.
         pub trait Bindable {
-            fn bind(&self);
+            fn bind_for_draw(&self);
         }
 
-        impl Bindable for Texture {
-            fn bind(&self) {
-                Texture::bind(self)
+        impl Bindable for Atlas {
+            fn bind_for_draw(&self) {
+                self.bind_gl();
             }
         }
 
         impl Bindable for Font {
-            fn bind(&self) {
-                Font::bind(self)
+            fn bind_for_draw(&self) {
+                self.bind_gl();
             }
         }
 
         impl Bindable for map_render::Surface {
-            fn bind(&self) {}
-        }
-
-        #[derive(Clone, Copy, Default)]
-        pub struct Textures {
-            pub terrain: Texture,
-            pub shadow: Texture,
-            pub particles: Texture,
-            pub items: Texture,
-            pub art: Texture,
-            pub arrows: Texture,
-            pub sign: Texture,
-            pub boat: Texture,
-            pub cart: Texture,
-            pub pig: Texture,
-            pub saddle: Texture,
-            pub sheep: Texture,
-            pub sheep_fur: Texture,
-            pub cow: Texture,
-            pub chicken: Texture,
-            pub wolf: Texture,
-            pub wolf_tame: Texture,
-            pub wolf_angry: Texture,
-            pub squid: Texture,
-            pub ghast: Texture,
-            pub ghast_fire: Texture,
-            pub spider: Texture,
-            pub spider_eyes: Texture,
-            pub skeleton: Texture,
-            pub creeper: Texture,
-            pub zombie: Texture,
-            pub pig_zombie: Texture,
-            pub slime: Texture,
-            pub char: Texture,
-            pub water: Texture,
-            pub pumpkin_blur: Texture,
-            pub map_background: Texture,
-            pub map_icons: Texture,
-            pub rain: Atlas,
-            pub snow: Atlas,
-        }
-
-        impl Textures {
-            pub fn load(_gpa: Gpa, _archive: Option<&[u8]>, _anaglyph: bool) -> Result<Textures> {
-                Ok(Textures::default())
+            fn bind_for_draw(&self) {
+                gl::with(|gl| self.bind(gl));
             }
+        }
 
-            pub fn openArchive(
-                _gpa: Gpa,
-                _io: Io,
-                _packs_dir: Dir,
-                _skin: &[u8],
-            ) -> Option<Vec<u8>> {
+        /// An empty texture set: every atlas has no GL texture yet.
+        ///
+        /// The real `Textures` has no `Default` (every field is a GL-backed
+        /// atlas), so the headless fallback spells the field list out once.
+        pub fn empty_textures() -> Textures {
+            Textures {
+                terrain: empty_atlas(),
+                gui: empty_atlas(),
+                icons: empty_atlas(),
+                items: empty_atlas(),
+                inventory: empty_atlas(),
+                crafting: empty_atlas(),
+                furnace: empty_atlas(),
+                container: empty_atlas(),
+                trap: empty_atlas(),
+                slot: empty_atlas(),
+                dirt: empty_atlas(),
+                logo: empty_atlas(),
+                mojang: empty_atlas(),
+                particles: empty_atlas(),
+                art: empty_atlas(),
+                achievement: empty_atlas(),
+                arrows: empty_atlas(),
+                boat: empty_atlas(),
+                cart: empty_atlas(),
+                sign: empty_atlas(),
+                pig: empty_atlas(),
+                saddle: empty_atlas(),
+                sheep: empty_atlas(),
+                sheep_fur: empty_atlas(),
+                cow: empty_atlas(),
+                chicken: empty_atlas(),
+                slime: empty_atlas(),
+                squid: empty_atlas(),
+                ghast: empty_atlas(),
+                ghast_fire: empty_atlas(),
+                wolf: empty_atlas(),
+                wolf_tame: empty_atlas(),
+                wolf_angry: empty_atlas(),
+                creeper: empty_atlas(),
+                skeleton: empty_atlas(),
+                spider: empty_atlas(),
+                spider_eyes: empty_atlas(),
+                zombie: empty_atlas(),
+                pig_zombie: empty_atlas(),
+                char: empty_atlas(),
+                armor_cloth_1: empty_atlas(),
+                armor_cloth_2: empty_atlas(),
+                armor_chain_1: empty_atlas(),
+                armor_chain_2: empty_atlas(),
+                armor_iron_1: empty_atlas(),
+                armor_iron_2: empty_atlas(),
+                armor_diamond_1: empty_atlas(),
+                armor_diamond_2: empty_atlas(),
+                armor_gold_1: empty_atlas(),
+                armor_gold_2: empty_atlas(),
+                sun: empty_atlas(),
+                moon: empty_atlas(),
+                clouds: empty_atlas(),
+                rain: empty_atlas(),
+                snow: empty_atlas(),
+                water: empty_atlas(),
+                map_background: empty_atlas(),
+                map_icons: empty_atlas(),
+                pumpkin_blur: empty_atlas(),
+                shadow: empty_atlas(),
+            }
+        }
+
+        /// Zig-era helpers over the real `Textures`.
+        pub trait TexturesExt {
+            fn openArchive(gpa: Gpa, io: Io, packs_dir: Dir, skin: &[u8]) -> Option<Vec<u8>>;
+            fn byName(&self, name: &str) -> Atlas;
+            fn deinit_gl(self);
+        }
+
+        impl TexturesExt for Textures {
+            fn openArchive(_gpa: Gpa, _io: Io, _packs_dir: Dir, _skin: &[u8]) -> Option<Vec<u8>> {
+                // PORT-STUB: `Dir` is the empty filesystem stand-in with no
+                // path behind it, so the real
+                // `Textures::open_archive(path, pack_name)` cannot be called
+                // here until the app carries a real packs directory.
                 None
             }
 
-            pub fn deinit(self) {}
-
-            pub fn armor(&self, _material: u8, _second_texture: Option<u8>) -> Texture {
-                Texture
-            }
-
-            pub fn byName(&self, name: &str) -> Texture {
+            fn byName(&self, name: &str) -> Atlas {
                 match name {
                     "wolf" => self.wolf,
                     "wolf_tame" => self.wolf_tame,
                     "wolf_angry" => self.wolf_angry,
                     "ghast" => self.ghast,
                     "ghast_fire" => self.ghast_fire,
-                    _ => Texture,
+                    _ => empty_atlas(),
                 }
+            }
+
+            fn deinit_gl(self) {
+                gl::with(|gl| self.deinit(gl));
+            }
+        }
+
+        /// Load every atlas through the real `rosebed-textures` loader.
+        pub fn load_textures(_gpa: Gpa, archive: Option<&[u8]>, anaglyph: bool) -> Result<Textures> {
+            match gl::with(|gl| Textures::load(gl, archive, anaglyph)) {
+                Some(Ok(textures)) => Ok(textures),
+                // PORT-STUB: same PNG decode seam as `load_atlas`; the no-link
+                // build keeps the empty set (the shim's old default) instead
+                // of failing startup.
+                Some(Err(rosebed_atlas::atlas::AtlasError::PngDecodeUnavailable)) | None => {
+                    Ok(empty_textures())
+                }
+                Some(Err(_)) => Err(Error::Other),
             }
         }
 
@@ -4538,22 +4711,19 @@ pub mod shim {
             }
         }
 
-        pub struct TextureFx;
+        // The animated texture set is the real port; its GL upload goes
+        // through the app's `gl::with` bridge.
+        pub use rosebed_textures::texture_fx::{FIRE_TILE as fire_tile, TextureFx};
 
-        impl TextureFx {
-            pub const fire_tile: u8 = 31;
+        /// Zig-era upload helper over the real `TextureFx`.
+        pub trait TextureFxExt {
+            fn upload_gl(&self, terrain: Atlas, items: Atlas, anaglyph: bool);
+        }
 
-            pub fn init(_seed: u64) -> TextureFx {
-                TextureFx
+        impl TextureFxExt for TextureFx {
+            fn upload_gl(&self, terrain: Atlas, items: Atlas, anaglyph: bool) {
+                gl::with(|gl| self.upload(gl, terrain, items, anaglyph));
             }
-
-            pub fn loadSprites(&mut self, _items_png: &[u8], _dial_png: &[u8]) -> Result<()> {
-                Ok(())
-            }
-
-            pub fn tick(&mut self, _compass_angle: f64, _clock_angle: f64, _spins_freely: bool) {}
-
-            pub fn upload(&self, _terrain: Texture, _items: Texture, _anaglyph: bool) {}
         }
 
         pub struct FlushOptions {
@@ -4639,31 +4809,6 @@ pub mod shim {
             pub use rosebed_gui::gui::{scaled_resolution, Backdrop, Scaled};
         }
 
-        #[derive(Clone, Copy)]
-        pub struct Ui {
-            pub gpa: Gpa,
-            pub shader: Shader,
-            pub textures: Textures,
-            pub font: Font,
-            pub mouse_x: f32,
-            pub mouse_y: f32,
-            pub res: gui::Scaled,
-        }
-
-        impl Default for Ui {
-            fn default() -> Ui {
-                Ui {
-                    gpa: Gpa,
-                    shader: Shader::default(),
-                    textures: Textures::default(),
-                    font: Font,
-                    mouse_x: 0.0,
-                    mouse_y: 0.0,
-                    res: gui::scaled_resolution(854.0, 480.0, 1.0),
-                }
-            }
-        }
-
         pub mod item_lighting {
             pub use rosebed_render_core::item_lighting::*;
         }
@@ -4688,39 +4833,36 @@ pub mod shim {
                 board_matrix, ARM_SIDES, BOARD_NORMAL,
             };
 
-            // PORT-STUB: `map_render.Surface` owns a GL texture and its
-            // `init`/`bind`/`upload`/`deinit` all take `&mut dyn Gl`; the app's
-            // map surface is built and used from the free-function GL adapter,
-            // so this stays a local no-op handle until the app threads a `Gl`
-            // value through.
-            #[derive(Clone, Copy, Default)]
-            pub struct Surface;
+            // The GL-backed map surface is the real port; its calls go
+            // through the app's `gl::with` bridge (see `SurfaceExt`).
+            pub use rosebed_map_render::map_render::Surface;
 
-            impl Surface {
-                pub fn init() -> Surface {
-                    Surface
-                }
-
-                pub fn upload(&mut self, _colors: &[u8], _anaglyph: bool) {}
+            /// Zig-era helpers over the real `Surface`.
+            pub trait SurfaceExt {
+                fn upload_gl(&mut self, colors: &[u8], anaglyph: bool);
             }
 
-            // PORT-STUB: the real `append_label` takes the real `Font` from
-            // `rosebed-font`; the app still carries the local `Font` shim, and
-            // `label_text` returns `&[u8]` there, so both stay adapted here.
+            impl SurfaceExt for Surface {
+                fn upload_gl(&mut self, colors: &[u8], anaglyph: bool) {
+                    gl::with(|gl| self.upload(gl, colors, anaglyph));
+                }
+            }
+
+            // The label helpers are the real map-render port now; only the
+            // Zig allocator handle stays in the signature.
             pub fn appendLabel(
-                _mesh: &mut MeshBuilder,
+                mesh: &mut MeshBuilder,
                 _frame: Gpa,
-                _font: Font,
-                _text: &str,
+                font: Font,
+                text: &str,
             ) -> Result<()> {
+                rosebed_map_render::map_render::append_label(mesh, &font, text.as_bytes());
                 Ok(())
             }
 
-            pub fn labelText(name: &mut [u8; 16], id: i16) -> &str {
-                let text = id.to_string();
-                let len = text.len().min(name.len());
-                name[..len].copy_from_slice(&text.as_bytes()[..len]);
-                std::str::from_utf8(&name[..len]).unwrap_or("")
+            pub fn labelText<'a>(name: &'a mut [u8; 16], id: i16) -> &'a str {
+                let text = rosebed_map_render::map_render::label_text(name, id);
+                std::str::from_utf8(text).unwrap_or("")
             }
         }
 
@@ -4731,9 +4873,9 @@ pub mod shim {
                 is_allowed, line_alpha, FADE_TICKS, MAX_LINES, MAX_MESSAGE_LENGTH, WRAP_WIDTH,
             };
 
-            // PORT-STUB: the real `chat.State` draws through the real `Ui` and
-            // `add_message` takes the real `Font`; the app's state model is
-            // string-backed and its font/textures are still local shims.
+            // PORT-STUB: the real `chat.State` lives in `rosebed-chat-hud`,
+            // whose draw takes that crate's own `gui_shim::Ui` (not
+            // `rosebed-gui`'s); the app's chat model is string-backed here.
             #[derive(Default)]
             pub struct State {
                 pub open: bool,
@@ -5299,10 +5441,9 @@ pub mod shim {
 
             pub use rosebed_chat_hud::hud::{air_bubbles, blinking, AirBubbles, HOTBAR_HEIGHT};
 
-            // PORT-STUB: `draw`/`draw_cursor` take the real `Ui`, and
-            // `hotbar_slot_at` takes `rosebed-chat-hud`'s own `gui_shim::Scaled`
-            // (that crate is not wired to `rosebed-gui` yet); the app's `Ui`
-            // still wraps the local font/textures/shader shims.
+            // PORT-STUB: `rosebed-chat-hud`'s `draw`/`draw_cursor` take its own
+            // `gui_shim::Ui` and a `&mut dyn Gl` (that crate is not wired to
+            // `rosebed-gui` yet), so the app keeps this inert adapter.
             pub fn draw(
                 _ui: Ui,
                 _inventory: &game::Inventory,
@@ -5350,9 +5491,9 @@ pub mod shim {
                 pub held: Held,
             }
 
-            // PORT-STUB: `draw` needs the real `Ui` (still the app's local
-            // struct around the font/textures shims) and the real `Atlas`
-            // behind a GL context.
+            // PORT-STUB: this held-item draw path is not implemented yet; the
+            // real `rosebed-held-item` helpers are pure mesh builders and
+            // have no draw entry point to forward to.
             pub fn draw(_ui: Ui, _state: DrawOptions, _atlas: Atlas) -> Result<()> {
                 Ok(())
             }
@@ -5402,8 +5543,8 @@ pub mod shim {
 
             pub use rosebed_held_item::sign_render::{append_board, append_board_at};
 
-            // PORT-STUB: the real `append_text` takes the real `Font` from
-            // `rosebed-font`; the app still holds the local `Font` shim.
+            // PORT-STUB: `rosebed-held-item`'s `append_text` is typed to its
+            // own `world_sign::Sign` shim, not the app's world sign type.
             pub fn appendText(
                 _mesh: &mut MeshBuilder,
                 _frame: Gpa,
@@ -5427,8 +5568,8 @@ pub mod shim {
 
             pub use rosebed_gui::menu::{action_at, Action};
 
-            // PORT-STUB: the real `draw` takes the real `Ui`; the app's `Ui`
-            // still wraps the local font/textures/shader shims.
+            // PORT-STUB: the real `rosebed-gui::menu` draw needs a live `Gl`
+            // handle for its mesh upload; this app entry point is inert.
             pub fn draw(_ui: Ui, _saving: bool, _ticks: u32, _partial: f32) -> Result<()> {
                 Ok(())
             }
@@ -5457,8 +5598,9 @@ pub mod shim {
 
             pub use rosebed_debug_render::debug_overlay::Stats;
 
-            // PORT-STUB: the real `draw` takes the real `Ui` from
-            // `rosebed-gui`; the app's `Ui` still wraps local shims.
+            // PORT-STUB: the real `rosebed-debug-render` overlay builds its
+            // own `gui::Ui` from the window size; the app draws its debug
+            // screens elsewhere, so this adapter stays inert.
             pub fn draw(_ui: Ui, _stats: Stats) -> Result<()> {
                 Ok(())
             }
@@ -7297,13 +7439,15 @@ pub fn init(_init_data: sdl3::Init) -> Result<(AppState, sdl3::AppResult)> {
         fps_capper: sdl3::extras::FramerateCapper::new(sdl3::extras::Mode::Unlimited),
         window,
         gl_context,
-        textures: render::Textures::default(),
+        textures: render::empty_textures(),
         map_surface: render::map_render::Surface::default(),
-        texture_fx: render::TextureFx::init(sdl3::timer::get_nanoseconds_since_init()),
+        texture_fx: render::TextureFx::init(
+            sdl3::timer::get_nanoseconds_since_init() as i64,
+        ),
         sound: None,
         colorizer: render::UNTINTED,
         sky: render::SkyRenderer,
-        font: render::Font,
+        font: render::empty_font(),
         shader: render::Shader::default(),
         level: game::Level::init(rosebed_level::level::world::Generator::init(
             world::Dimension::Overworld,
@@ -7432,33 +7576,39 @@ pub fn init(_init_data: sdl3::Init) -> Result<(AppState, sdl3::AppResult)> {
         packs_dir,
         app_state.settings.skin.text(),
     );
-    app_state.textures = render::Textures::load(
+    app_state.textures = render::load_textures(
         gpa,
         startup_pack.as_deref(),
         app_state.settings.anaglyph,
     )?;
     apply_texture_filtering(&mut app_state);
-    app_state.map_surface = render::map_render::Surface::init();
+    app_state.map_surface =
+        gl::with(rosebed_map_render::map_render::Surface::init).unwrap_or_default();
 
     if WASM {
-        app_state.github_icon = Some(render::Atlas::load(github_png, app_state.settings.anaglyph)?);
+        app_state.github_icon = Some(render::load_atlas(github_png, app_state.settings.anaglyph)?);
     }
 
     if TOUCH_UI {
-        app_state.touch_atlas = Some(render::Atlas::load(touch_png, app_state.settings.anaglyph)?);
+        app_state.touch_atlas = Some(render::load_atlas(touch_png, app_state.settings.anaglyph)?);
     }
 
     app_state.colorizer = rosebed_render_gl::colorizer::load().map_err(|_| Error::Other)?;
 
-    app_state.font = render::Font::load(
+    app_state.font = render::load_font(
         assets::font::default_png::bytes,
         app_state.settings.anaglyph,
     )?;
 
-    app_state.texture_fx.loadSprites(
+    // PORT-STUB: sprite decoding goes through the atlas PNG surface, which
+    // needs rosebed-sdl3's `runtime` feature; in the no-link build the
+    // compass/clock sprites stay blank but the app keeps running.
+    if let Err(err) = app_state.texture_fx.load_sprites(
         assets::gui::items_png::bytes,
         assets::misc::dial_png::bytes,
-    )?;
+    ) {
+        eprintln!("could not load the animated texture sprites: {err}");
+    }
 
     app_state.shader = render::terrain_shader::init()?;
 
@@ -9037,7 +9187,7 @@ fn open_select_world(app_state: &mut AppState) -> Result<()> {
 
 fn free_texture_packs(app_state: &mut AppState) {
     for thumbnail in &app_state.pack_thumbnails {
-        thumbnail.deinit();
+        thumbnail.deinit_gl();
     }
     app_state.pack_thumbnails.clear();
 
@@ -9151,12 +9301,12 @@ fn open_texture_packs(app_state: &mut AppState) -> Result<()> {
         } else {
             assets::gui::unknown_pack_png::bytes
         };
-        let thumbnail = match render::Atlas::load(
+        let thumbnail = match render::load_atlas(
             pack.thumbnail.as_deref().unwrap_or(fallback),
             app_state.settings.anaglyph,
         ) {
             Ok(thumbnail) => thumbnail,
-            Err(_) => render::Atlas::load(
+            Err(_) => render::load_atlas(
                 assets::gui::unknown_pack_png::bytes,
                 app_state.settings.anaglyph,
             )?,
@@ -9210,18 +9360,18 @@ fn refresh_textures(app_state: &mut AppState) -> Result<()> {
         app_state.settings.skin.text(),
     );
 
-    let reloaded = render::Textures::load(
+    let reloaded = render::load_textures(
         app_state.gpa,
         archive.as_deref(),
         app_state.settings.anaglyph,
     )?;
-    app_state.textures.deinit();
+    app_state.textures.deinit_gl();
     app_state.textures = reloaded;
     apply_texture_filtering(app_state);
 
     let font =
-        render::Font::load(assets::font::default_png::bytes, app_state.settings.anaglyph)?;
-    app_state.font.deinit();
+        render::load_font(assets::font::default_png::bytes, app_state.settings.anaglyph)?;
+    app_state.font.deinit_gl();
     app_state.font = font;
 
     app_state.chunks.markAllDirty(app_state.gpa)
@@ -9240,12 +9390,12 @@ fn select_texture_pack(app_state: &mut AppState, index: usize) -> Result<()> {
         &name,
     );
 
-    let reloaded = render::Textures::load(
+    let reloaded = render::load_textures(
         app_state.gpa,
         archive.as_deref(),
         app_state.settings.anaglyph,
     )?;
-    app_state.textures.deinit();
+    app_state.textures.deinit_gl();
     app_state.textures = reloaded;
     apply_texture_filtering(app_state);
     app_state.settings.skin.set(&name);
@@ -11779,9 +11929,14 @@ fn gui_size(app_state: &AppState) -> render::gui::Scaled {
 }
 
 fn ui_context(app_state: &AppState, res: render::gui::Scaled) -> render::Ui {
+    // The real `Ui` holds the real shader; the app's `Shader` adapter is only
+    // empty before `terrain_shader.init`, which every caller runs after.
+    let shader = app_state
+        .shader
+        .real()
+        .expect("ui_context needs an initialised GL shader");
     render::Ui {
-        gpa: app_state.frame,
-        shader: app_state.shader,
+        shader,
         textures: app_state.textures,
         font: app_state.font,
         mouse_x: app_state.mouse_x,
@@ -12056,7 +12211,7 @@ fn render_world(app_state: &mut AppState, horizon: render::sky::Color) -> Result
         .setVec3(render::Uniform::UModelOffset, [0.0, 0.0, 0.0]);
     setup_fog(app_state, horizon);
     gl::ActiveTexture(gl::TEXTURE0);
-    app_state.textures.terrain.bind();
+    app_state.textures.terrain.bind_gl();
     app_state.shader.setInt(render::Uniform::UAtlas, 0);
     app_state.shader.setInt(render::Uniform::UAlphaTest, 1);
     app_state.shader.setInt(render::Uniform::UTextured, 1);
@@ -12239,30 +12394,30 @@ fn render_world(app_state: &mut AppState, horizon: render::sky::Color) -> Result
     }
     draw_entity_mesh(&atlas_mesh);
     if !shadow_mesh.vertices.is_empty() {
-        app_state.textures.shadow.bind();
+        app_state.textures.shadow.bind_gl();
         gl::Enable(gl::BLEND);
         gl::BlendFunc(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA);
         gl::DepthMask(gl::FALSE);
         draw_entity_mesh(&shadow_mesh);
         gl::DepthMask(gl::TRUE);
         gl::Disable(gl::BLEND);
-        app_state.textures.terrain.bind();
+        app_state.textures.terrain.bind_gl();
     }
     draw_primed_tnt_flash(app_state, camera_eye, partial)?;
     if !particle_mesh.vertices.is_empty() {
-        app_state.textures.particles.bind();
+        app_state.textures.particles.bind_gl();
         draw_entity_mesh(&particle_mesh);
-        app_state.textures.terrain.bind();
+        app_state.textures.terrain.bind_gl();
     }
     if !item_particle_mesh.vertices.is_empty() {
-        app_state.textures.items.bind();
+        app_state.textures.items.bind_gl();
         draw_entity_mesh(&item_particle_mesh);
-        app_state.textures.terrain.bind();
+        app_state.textures.terrain.bind_gl();
     }
     if !item_billboard_mesh.vertices.is_empty() {
-        app_state.textures.items.bind();
+        app_state.textures.items.bind_gl();
         draw_entity_mesh(&item_billboard_mesh);
-        app_state.textures.terrain.bind();
+        app_state.textures.terrain.bind_gl();
     }
 
     let mut cart_mesh: render::MeshBuilder = render::MeshBuilder::at(camera_eye);
@@ -12503,9 +12658,9 @@ fn render_world(app_state: &mut AppState, horizon: render::sky::Color) -> Result
         )?;
     }
     if !painting_mesh.vertices.is_empty() {
-        app_state.textures.art.bind();
+        app_state.textures.art.bind_gl();
         draw_entity_mesh(&painting_mesh);
-        app_state.textures.terrain.bind();
+        app_state.textures.terrain.bind_gl();
     }
 
     let mut arrow_mesh: render::MeshBuilder = render::MeshBuilder::at(camera_eye);
@@ -12519,9 +12674,9 @@ fn render_world(app_state: &mut AppState, horizon: render::sky::Color) -> Result
         )?;
     }
     if !arrow_mesh.vertices.is_empty() {
-        app_state.textures.arrows.bind();
+        app_state.textures.arrows.bind_gl();
         draw_entity_mesh(&arrow_mesh);
-        app_state.textures.terrain.bind();
+        app_state.textures.terrain.bind_gl();
     }
 
     let mut sign_mesh: render::MeshBuilder = render::MeshBuilder::at(camera_eye);
@@ -12551,18 +12706,18 @@ fn render_world(app_state: &mut AppState, horizon: render::sky::Color) -> Result
         )?;
     }
     if !sign_mesh.vertices.is_empty() {
-        app_state.textures.sign.bind();
+        app_state.textures.sign.bind_gl();
         draw_entity_mesh(&sign_mesh);
-        app_state.textures.terrain.bind();
+        app_state.textures.terrain.bind_gl();
     }
     if !sign_text_mesh.vertices.is_empty() {
-        app_state.font.bind();
+        app_state.font.bind_gl();
         gl::Disable(gl::CULL_FACE);
         gl::DepthMask(gl::FALSE);
         draw_entity_mesh(&sign_text_mesh);
         gl::DepthMask(gl::TRUE);
         gl::Enable(gl::CULL_FACE);
-        app_state.textures.terrain.bind();
+        app_state.textures.terrain.bind_gl();
     }
 
     let mut icon_mesh: render::MeshBuilder = render::MeshBuilder::at(camera_eye);
@@ -12593,122 +12748,122 @@ fn render_world(app_state: &mut AppState, horizon: render::sky::Color) -> Result
         )?;
     }
     if !icon_mesh.vertices.is_empty() {
-        app_state.textures.items.bind();
+        app_state.textures.items.bind_gl();
         draw_entity_mesh(&icon_mesh);
-        app_state.textures.terrain.bind();
+        app_state.textures.terrain.bind_gl();
     }
 
     if !boat_mesh.vertices.is_empty() {
-        app_state.textures.boat.bind();
+        app_state.textures.boat.bind_gl();
         draw_entity_mesh(&boat_mesh);
     }
     if !cargo_mesh.vertices.is_empty() {
-        app_state.textures.terrain.bind();
+        app_state.textures.terrain.bind_gl();
         draw_entity_mesh(&cargo_mesh);
     }
     if !cart_mesh.vertices.is_empty() {
-        app_state.textures.cart.bind();
+        app_state.textures.cart.bind_gl();
         draw_entity_mesh(&cart_mesh);
-        app_state.textures.terrain.bind();
+        app_state.textures.terrain.bind_gl();
     }
     gl::Disable(gl::CULL_FACE);
     if !pig_mesh.vertices.is_empty() {
-        app_state.textures.pig.bind();
+        app_state.textures.pig.bind_gl();
         draw_entity_mesh(&pig_mesh);
-        app_state.textures.terrain.bind();
+        app_state.textures.terrain.bind_gl();
     }
 
     if !sheep_mesh.vertices.is_empty() {
-        app_state.textures.sheep.bind();
+        app_state.textures.sheep.bind_gl();
         draw_entity_mesh(&sheep_mesh);
-        app_state.textures.terrain.bind();
+        app_state.textures.terrain.bind_gl();
     }
 
     if !fleece_mesh.vertices.is_empty() {
-        app_state.textures.sheep_fur.bind();
+        app_state.textures.sheep_fur.bind_gl();
         draw_entity_mesh(&fleece_mesh);
-        app_state.textures.terrain.bind();
+        app_state.textures.terrain.bind_gl();
     }
 
     if !cow_mesh.vertices.is_empty() {
-        app_state.textures.cow.bind();
+        app_state.textures.cow.bind_gl();
         draw_entity_mesh(&cow_mesh);
-        app_state.textures.terrain.bind();
+        app_state.textures.terrain.bind_gl();
     }
 
     if !chicken_mesh.vertices.is_empty() {
-        app_state.textures.chicken.bind();
+        app_state.textures.chicken.bind_gl();
         draw_entity_mesh(&chicken_mesh);
-        app_state.textures.terrain.bind();
+        app_state.textures.terrain.bind_gl();
     }
 
     if !wolf_mesh.vertices.is_empty() {
-        app_state.textures.byName("wolf").bind();
+        app_state.textures.byName("wolf").bind_gl();
         draw_entity_mesh(&wolf_mesh);
-        app_state.textures.terrain.bind();
+        app_state.textures.terrain.bind_gl();
     }
 
     if !squid_mesh.vertices.is_empty() {
-        app_state.textures.squid.bind();
+        app_state.textures.squid.bind_gl();
         draw_entity_mesh(&squid_mesh);
-        app_state.textures.terrain.bind();
+        app_state.textures.terrain.bind_gl();
     }
 
     if !ghast_mesh.vertices.is_empty() {
-        app_state.textures.byName("ghast").bind();
+        app_state.textures.byName("ghast").bind_gl();
         draw_entity_mesh(&ghast_mesh);
-        app_state.textures.terrain.bind();
+        app_state.textures.terrain.bind_gl();
     }
 
     if !spider_mesh.vertices.is_empty() {
-        app_state.textures.spider.bind();
+        app_state.textures.spider.bind_gl();
         draw_entity_mesh(&spider_mesh);
-        app_state.textures.spider_eyes.bind();
+        app_state.textures.spider_eyes.bind_gl();
         gl::Enable(gl::BLEND);
         gl::BlendFunc(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA);
         draw_entity_mesh(&spider_eyes_mesh);
         gl::Disable(gl::BLEND);
-        app_state.textures.terrain.bind();
+        app_state.textures.terrain.bind_gl();
     }
 
     if !skeleton_mesh.vertices.is_empty() {
-        app_state.textures.skeleton.bind();
+        app_state.textures.skeleton.bind_gl();
         draw_entity_mesh(&skeleton_mesh);
-        app_state.textures.terrain.bind();
+        app_state.textures.terrain.bind_gl();
     }
 
     if !bow_mesh.vertices.is_empty() {
-        app_state.textures.items.bind();
+        app_state.textures.items.bind_gl();
         draw_entity_mesh(&bow_mesh);
-        app_state.textures.terrain.bind();
+        app_state.textures.terrain.bind_gl();
     }
 
     if !creeper_mesh.vertices.is_empty() {
-        app_state.textures.creeper.bind();
+        app_state.textures.creeper.bind_gl();
         draw_entity_mesh(&creeper_mesh);
-        app_state.textures.terrain.bind();
+        app_state.textures.terrain.bind_gl();
     }
 
     if !zombie_mesh.vertices.is_empty() {
-        app_state.textures.zombie.bind();
+        app_state.textures.zombie.bind_gl();
         draw_entity_mesh(&zombie_mesh);
-        app_state.textures.terrain.bind();
+        app_state.textures.terrain.bind_gl();
     }
 
     if !pig_zombie_mesh.vertices.is_empty() {
-        app_state.textures.pig_zombie.bind();
+        app_state.textures.pig_zombie.bind_gl();
         draw_entity_mesh(&pig_zombie_mesh);
-        app_state.textures.terrain.bind();
+        app_state.textures.terrain.bind_gl();
     }
 
     if !slime_mesh.vertices.is_empty() {
-        app_state.textures.slime.bind();
+        app_state.textures.slime.bind_gl();
         draw_entity_mesh(&slime_mesh);
         gl::Enable(gl::BLEND);
         gl::BlendFunc(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA);
         draw_entity_mesh(&slime_shell_mesh);
         gl::Disable(gl::BLEND);
-        app_state.textures.terrain.bind();
+        app_state.textures.terrain.bind_gl();
     }
 
     draw_peers(app_state, camera_eye, partial)?;
@@ -12766,12 +12921,13 @@ fn draw_fire_overlay(app_state: &mut AppState, proj: Mat4) -> Result<()> {
         .setVec3(render::Uniform::UModelOffset, [0.0, 0.0, 0.0]);
     gl::ActiveTexture(gl::TEXTURE0);
     app_state.shader.setInt(render::Uniform::UAtlas, 0);
-    app_state.textures.terrain.bind();
+    app_state.textures.terrain.bind_gl();
 
     for quad in 0..render::held_item::FIRE_QUADS {
         let mut mesh: render::MeshBuilder = render::MeshBuilder::default();
 
-        let tile: u8 = render::TextureFx::fire_tile + quad as u8 * render::Atlas::tiles_per_row;
+        let tile: u8 =
+            render::fire_tile + quad as u8 * rosebed_atlas::atlas::TILES_PER_ROW as u8;
         render::held_item::append_fire(&mut mesh, tile);
         let view = render::anaglyph::view(
             app_state.anaglyph_pass,
@@ -12834,9 +12990,9 @@ fn draw_peers(app_state: &mut AppState, origin: Vec3, partial: f32) -> Result<()
         }
     }
 
-    app_state.textures.char.bind();
+    app_state.textures.char.bind_gl();
     draw_entity_mesh(&mesh);
-    app_state.textures.terrain.bind();
+    app_state.textures.terrain.bind_gl();
     draw_entity_mesh(&heads);
     Ok(())
 }
@@ -12853,7 +13009,7 @@ fn draw_player(app_state: &mut AppState, origin: Vec3, partial: f32) -> Result<(
         holding_item,
         partial,
     )?;
-    app_state.textures.char.bind();
+    app_state.textures.char.bind_gl();
     draw_entity_mesh(&mesh);
 
     for index in 0..game::armor_size {
@@ -12887,12 +13043,12 @@ fn draw_player(app_state: &mut AppState, origin: Vec3, partial: f32) -> Result<(
         )?;
         app_state
             .textures
-            .armor(piece.material as u8, layer.second_texture.then_some(0))
-            .bind();
+            .armor(piece.material, layer.second_texture)
+            .bind_gl();
         draw_entity_mesh(&armor_mesh);
     }
 
-    app_state.textures.terrain.bind();
+    app_state.textures.terrain.bind_gl();
 
     if let Some(id) = worn_block(&app_state.player) {
         let mut head_mesh: render::MeshBuilder = render::MeshBuilder::at(origin);
@@ -12927,11 +13083,11 @@ fn worn_block(player: &game::Player) -> Option<world::Block> {
     }
 }
 
-fn draw_map_pass(mesh: &mut render::MeshBuilder, texture: impl render::Bindable) {
+fn draw_map_pass(mesh: &mut render::MeshBuilder, texture: &impl render::Bindable) {
     if mesh.vertices.is_empty() {
         return;
     }
-    texture.bind();
+    texture.bind_for_draw();
     let mut gpu = render::GpuMesh::upload(mesh);
     gpu.draw();
     gpu.deinit();
@@ -13012,7 +13168,7 @@ fn draw_held_map(
         app_state
             .shader
             .setMat4(render::Uniform::UViewProj, base.mul(arm_matrix).m);
-        draw_map_pass(&mut arm, app_state.textures.char);
+        draw_map_pass(&mut arm, &app_state.textures.char);
     }
 
     let board_matrix = render::map_render::board_matrix(swing);
@@ -13034,23 +13190,23 @@ fn draw_held_map(
 
     let mut background: render::MeshBuilder = render::MeshBuilder::default();
     render::map_render::append_background(&mut background);
-    draw_map_pass(&mut background, app_state.textures.map_background);
+    draw_map_pass(&mut background, &app_state.textures.map_background);
 
     app_state
         .map_surface
-        .upload(&data.colors, app_state.settings.anaglyph);
+        .upload_gl(&data.colors, app_state.settings.anaglyph);
     let mut face: render::MeshBuilder = render::MeshBuilder::default();
     render::map_render::append_face(&mut face);
     gl::Enable(gl::BLEND);
     gl::BlendFunc(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA);
     app_state.shader.setInt(render::Uniform::UAlphaTest, 0);
-    draw_map_pass(&mut face, app_state.map_surface);
+    draw_map_pass(&mut face, &app_state.map_surface);
     app_state.shader.setInt(render::Uniform::UAlphaTest, 1);
     gl::Disable(gl::BLEND);
 
     let mut markers: render::MeshBuilder = render::MeshBuilder::default();
     render::map_render::append_markers(&mut markers, &data.markers);
-    draw_map_pass(&mut markers, app_state.textures.map_icons);
+    draw_map_pass(&mut markers, &app_state.textures.map_icons);
 
     let mut label: render::MeshBuilder = render::MeshBuilder::default();
     let mut name = [0u8; 16];
@@ -13060,9 +13216,9 @@ fn draw_held_map(
         app_state.font,
         render::map_render::labelText(&mut name, data.id),
     )?;
-    draw_map_pass(&mut label, app_state.font);
+    draw_map_pass(&mut label, &app_state.font);
 
-    app_state.textures.terrain.bind();
+    app_state.textures.terrain.bind_gl();
     Ok(())
 }
 
@@ -13154,19 +13310,19 @@ fn draw_held_item(app_state: &mut AppState, proj: Mat4, partial: f32) -> Result<
     app_state.shader.setInt(render::Uniform::UAtlas, 0);
     match shape {
         Some(held) => match held {
-            render::held_item::Held::Cube(_) => app_state.textures.terrain.bind(),
+            render::held_item::Held::Cube(_) => app_state.textures.terrain.bind_gl(),
             render::held_item::Held::Sprite { atlas, .. } => match atlas {
-                render::held_item::Atlas::Terrain => app_state.textures.terrain.bind(),
-                render::held_item::Atlas::Items => app_state.textures.items.bind(),
+                render::held_item::Atlas::Terrain => app_state.textures.terrain.bind_gl(),
+                render::held_item::Atlas::Items => app_state.textures.items.bind_gl(),
             },
         },
-        None => app_state.textures.char.bind(),
+        None => app_state.textures.char.bind_gl(),
     }
 
     let mut gpu = render::GpuMesh::upload(&mesh);
     gpu.draw();
     gpu.deinit();
-    app_state.textures.terrain.bind();
+    app_state.textures.terrain.bind_gl();
     Ok(())
 }
 
@@ -13237,7 +13393,7 @@ fn draw_lightning(app_state: &mut AppState, view_proj: Mat4, origin: Vec3) -> Re
     gl::Disable(gl::BLEND);
     app_state.shader.setInt(render::Uniform::UTextured, 1);
     app_state.shader.setInt(render::Uniform::UAlphaTest, 1);
-    app_state.textures.terrain.bind();
+    app_state.textures.terrain.bind_gl();
     Ok(())
 }
 
@@ -13296,7 +13452,7 @@ fn draw_weather(
     app_state
         .shader
         .setFloat(render::Uniform::UAlphaCutoff, render::Shader::default_alpha_cutoff);
-    app_state.textures.terrain.bind();
+    app_state.textures.terrain.bind_gl();
     Ok(())
 }
 
@@ -13314,7 +13470,7 @@ fn draw_weather_layer(
         return Ok(());
     }
 
-    atlas.bind();
+    atlas.bind_gl();
     let mut gpu = render::GpuMesh::upload(&mesh);
     gpu.draw();
     gpu.deinit();
@@ -13650,7 +13806,7 @@ pub fn iterate(app_state: &mut AppState) -> Result<sdl3::AppResult> {
             let clock = clock_angle(app_state);
             app_state.texture_fx.tick(compass, clock, spins_freely);
         }
-        app_state.texture_fx.upload(
+        app_state.texture_fx.upload_gl(
             app_state.textures.terrain,
             app_state.textures.items,
             app_state.settings.anaglyph,
@@ -15374,14 +15530,14 @@ pub fn quit(app_state: Option<&mut AppState>, _result: sdl3::AppResult) {
         state.sky.deinit();
         let _ = std::mem::replace(&mut state.colorizer, render::UNTINTED).deinit();
         state.shader.deinit();
-        state.textures.deinit();
+        state.textures.deinit_gl();
         if let Some(icon) = state.github_icon {
-            let _ = icon;
+            icon.deinit_gl();
         }
         if let Some(atlas) = state.touch_atlas {
-            atlas.deinit();
+            atlas.deinit_gl();
         }
-        state.font.deinit();
+        state.font.deinit_gl();
     }
     sdl3::init::quit(init_flags);
     sdl3::init::shutdown();
