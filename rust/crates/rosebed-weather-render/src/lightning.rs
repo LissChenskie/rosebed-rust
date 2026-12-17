@@ -7,7 +7,7 @@
 use rosebed_core::math::Vec3;
 use rosebed_core::world::java_random::JavaRandom;
 
-use crate::shims::mesh_builder::MeshBuilder;
+use rosebed_render_core::mesh_builder::MeshBuilder;
 
 pub const SEGMENTS: usize = 8;
 pub const SEGMENT_HEIGHT: f64 = 16.0;

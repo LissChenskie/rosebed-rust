@@ -4,13 +4,14 @@
 //! quads per cell, faded toward the edge of the reach and scrolled by a
 //! per-column Java RNG seeded from the column position.
 
+use rosebed_block::block::Block;
+use rosebed_chunk::chunk::HEIGHT;
 use rosebed_core::math::Vec3;
 use rosebed_core::math::util;
 use rosebed_core::world::block_pos::BlockPos;
 use rosebed_core::world::java_random::JavaRandom;
-
-use crate::shims::mesh_builder::MeshBuilder;
-use crate::shims::world::{self, World};
+use rosebed_render_core::mesh_builder::MeshBuilder;
+use rosebed_world::world::World;
 
 pub const FANCY_REACH: i32 = 10;
 pub const FAST_REACH: i32 = 5;
@@ -117,7 +118,7 @@ fn append_column(mesh: &mut MeshBuilder, x: i32, z: i32, column: Column) {
 /// `View`: everything the columns need from the frame.
 #[derive(Clone, Copy)]
 pub struct View<'a> {
-    pub world_map: &'a dyn World,
+    pub world_map: &'a World,
     pub eye: Vec3,
     pub tick_count: i64,
     pub partial_ticks: f32,
@@ -159,7 +160,7 @@ pub fn append_rain(mesh: &mut MeshBuilder, view: View<'_>) {
                 Column {
                     bottom,
                     top,
-                    shade: brightness_at(view.world_map, BlockPos::new(x, world::CHUNK_HEIGHT, z))
+                    shade: brightness_at(view.world_map, BlockPos::new(x, HEIGHT as i32, z))
                         * RAIN_LIGHT_SCALE
                         + RAIN_LIGHT_FLOOR,
                     alpha: fade(
@@ -229,11 +230,42 @@ pub fn append_snow(mesh: &mut MeshBuilder, view: View<'_>) {
     }
 }
 
-fn brightness_at(world_map: &dyn World, pos: BlockPos) -> f32 {
-    world_map.brightness_at(
-        BlockPos::new(pos.x, pos.y.min(world::CHUNK_HEIGHT - 1), pos.z),
-        0,
+// PORT-STUB: `world.light.brightnessAt` reads a `World`, but `rosebed-light`'s
+// `level_at`/`brightness_at` take the light crate's own `World` container: that
+// crate cannot name `rosebed_world::world::World` (the dependency would cycle,
+// and `rosebed-world` depends on `rosebed-light`). Copying the 3x3 chunk
+// neighbourhood per sample would be far too expensive for a per-column read, so
+// the two small accessors are mirrored here over the real world's stored light;
+// `world_map.brightness` is the real table from `rosebed-light`.
+fn stored_level_at(world_map: &World, pos: BlockPos) -> u8 {
+    let sky = world_map
+        .get_sky_light(pos)
+        .saturating_sub(world_map.skylight_subtracted);
+    sky.max(world_map.get_block_light(pos))
+}
+
+fn borrows_neighbor_light(id: Block) -> bool {
+    matches!(
+        id,
+        Block::slab | Block::stairs_wood | Block::stairs_cobblestone
     )
+}
+
+fn level_at(world_map: &World, pos: BlockPos) -> u8 {
+    if !borrows_neighbor_light(world_map.get_block(pos)) {
+        return stored_level_at(world_map, pos);
+    }
+    let mut level = stored_level_at(world_map, pos.offset(0, 1, 0));
+    level = level.max(stored_level_at(world_map, pos.offset(1, 0, 0)));
+    level = level.max(stored_level_at(world_map, pos.offset(-1, 0, 0)));
+    level = level.max(stored_level_at(world_map, pos.offset(0, 0, 1)));
+    level = level.max(stored_level_at(world_map, pos.offset(0, 0, -1)));
+    level
+}
+
+fn brightness_at(world_map: &World, pos: BlockPos) -> f32 {
+    let pos = BlockPos::new(pos.x, pos.y.min(HEIGHT as i32 - 1), pos.z);
+    world_map.brightness[level_at(world_map, pos) as usize]
 }
 
 fn fade(view: View<'_>, x: i32, z: i32, reach: i32, base: f32, falloff: f32) -> f32 {
@@ -246,11 +278,26 @@ fn fade(view: View<'_>, x: i32, z: i32, reach: i32, base: f32, falloff: f32) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shims::world::FlatWorld;
+    use rosebed_chunk::chunk::WIDTH;
+
+    /// `world.testing.flatWorld`: one chunk at (0, 0) with stone stacked up
+    /// to `floor_height` in every column.
+    fn flat_world(floor_height: u32) -> World {
+        let mut world = World::new();
+        let chunk = world.create_chunk(0, 0);
+        for x in 0..WIDTH as u32 {
+            for z in 0..WIDTH as u32 {
+                for y in 0..floor_height {
+                    chunk.set_block(x, y, z, Block::stone);
+                }
+            }
+        }
+        world
+    }
 
     #[test]
     fn rain_thins_out_toward_the_edge_of_the_reach() {
-        let w = FlatWorld::empty();
+        let w = World::new();
 
         let view = View {
             world_map: &w,
@@ -276,7 +323,7 @@ mod tests {
 
     #[test]
     fn a_dry_sky_draws_nothing_at_all() {
-        let w = FlatWorld::flat(4);
+        let w = flat_world(4);
 
         let mut mesh = MeshBuilder::default();
 

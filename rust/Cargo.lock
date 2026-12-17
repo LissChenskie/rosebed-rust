@@ -676,8 +676,9 @@ dependencies = [
 name = "rosebed-map-render"
 version = "0.1.0"
 dependencies = [
+ "rosebed-block",
  "rosebed-core",
- "rosebed-weather-render",
+ "rosebed-map",
 ]
 
 [[package]]
@@ -895,6 +896,7 @@ dependencies = [
  "rosebed-core",
  "rosebed-font",
  "rosebed-render-core",
+ "rosebed-settings",
 ]
 
 [[package]]
@@ -971,9 +973,13 @@ dependencies = [
 name = "rosebed-sky"
 version = "0.1.0"
 dependencies = [
+ "rosebed-atlas",
+ "rosebed-chunk-renderer",
  "rosebed-core",
  "rosebed-gl",
  "rosebed-render-core",
+ "rosebed-render-gl",
+ "rosebed-textures",
  "rosebed-weather-render",
 ]
 
@@ -1056,7 +1062,6 @@ dependencies = [
  "rosebed-gl",
  "rosebed-render-core",
  "rosebed-world",
- "rosebed-worldgen",
 ]
 
 [[package]]
