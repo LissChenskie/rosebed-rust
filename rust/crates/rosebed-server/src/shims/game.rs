@@ -1,12 +1,13 @@
 //! The player/entity-facing half of the server adapter.
 //!
-//! The base [`Entity`], [`Inventory`], crafting, statistics, commands and
-//! armour slots come from the real `rosebed-entity`, `rosebed-inventory`,
-//! `rosebed-stats`, `rosebed-commands` and `rosebed-item` ports.
+//! The base [`Entity`], the [`Player`], [`Inventory`], crafting, statistics,
+//! commands and armour slots come from the real `rosebed-entity`,
+//! `rosebed-player`, `rosebed-inventory`, `rosebed-stats`, `rosebed-commands`
+//! and `rosebed-item` ports.
 //!
 //! Kept locally (each marked `PORT-STUB:` with its reason): the [`Level`]
-//! composition, the [`Player`] record, the [`Window`] slot model, the mob and
-//! entity records, and the raycast/bed helpers.
+//! composition, the [`Window`] slot model, the mob and entity records, and the
+//! raycast/bed helpers.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -24,312 +25,21 @@ pub use rosebed_entity::entity::Entity;
 pub use rosebed_entity::entity::NO_ID;
 pub type EntityId = rosebed_entity::entity::Id;
 
-// ---------------------------------------------------------------------------
-// Player
-// ---------------------------------------------------------------------------
+// The real player, ported in `rosebed-player`; its methods are typed over the
+// real `rosebed-world` world, which [`super::world::World`] derefs to.
+pub use rosebed_player::player::{Player, PortalStep, SleepStatus};
+
+pub const EYE_HEIGHT: f64 = rosebed_player::player::EYE_HEIGHT;
+
+/// Converts the canonical dimension to the copy `rosebed-player` still uses.
+pub fn player_dimension(dimension: world::Dimension) -> rosebed_player::shims::world::Dimension {
+    match dimension {
+        world::Dimension::Overworld => rosebed_player::shims::world::Dimension::Overworld,
+        world::Dimension::Nether => rosebed_player::shims::world::Dimension::Nether,
+    }
+}
 
 pub type PlayerRef = Rc<RefCell<Player>>;
-
-pub const EYE_HEIGHT: f64 = 1.62;
-
-#[derive(Clone, PartialEq, Eq)]
-pub enum PortalStep {
-    None,
-    Trigger,
-    Travel,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SleepStatus {
-    Ok,
-    NotPossibleHere,
-    NotPossibleNow,
-    TooFarAway,
-    OtherProblem,
-}
-
-pub struct Player {
-    pub base: Entity,
-    pub riding: EntityId,
-    pub yaw: f32,
-    pub pitch: f32,
-    pub health: i32,
-    pub prev_health: i32,
-    pub name: String,
-    pub spawn_point: Option<[i32; 3]>,
-    pub sleeping: bool,
-    pub sleep_timer: i32,
-    pub bed: Option<[i32; 3]>,
-    pub wake_pending: bool,
-    pub hurt_time: i32,
-    pub max_hurt_time: i32,
-    pub death_time: i32,
-    pub inventory: Inventory,
-    pub fall_distance: f32,
-    pub in_portal: bool,
-    pub time_in_portal: f32,
-    pub prev_time_in_portal: f32,
-    pub time_until_portal: i32,
-    pub ticks_existed: i32,
-    pub fire: i32,
-    pub hurt_resistance: i32,
-    pub last_damage: i32,
-    pub damage_taken: i32,
-    pub damage_remainder: i32,
-}
-
-impl Player {
-    pub const EYE_HEIGHT: f64 = EYE_HEIGHT;
-    pub const MAX_HEALTH: i32 = 20;
-    pub const WIDTH: f64 = 0.6;
-    pub const HEIGHT: f64 = 1.8;
-    pub const PORTAL_COOLDOWN: i32 = 20;
-    pub const PORTAL_FADE_IN: f32 = 0.0125;
-    pub const PORTAL_FADE_OUT: f32 = 0.05;
-    pub const HURT_RESISTANCE_TICKS: i32 = 20;
-    pub const HURT_ANIMATION_TICKS: i32 = 10;
-
-    pub fn spawn(position: Vec3) -> Player {
-        let mut base = Entity::init(position, Self::WIDTH, Self::HEIGHT);
-        base.step_height = 0.5;
-        Player {
-            base,
-            riding: NO_ID,
-            yaw: 0.0,
-            pitch: 0.0,
-            health: 20,
-            prev_health: 20,
-            name: String::new(),
-            spawn_point: None,
-            sleeping: false,
-            sleep_timer: 0,
-            bed: None,
-            wake_pending: false,
-            hurt_time: 0,
-            max_hurt_time: 0,
-            death_time: 0,
-            inventory: Inventory::default(),
-            fall_distance: 0.0,
-            in_portal: false,
-            time_in_portal: 0.0,
-            prev_time_in_portal: 0.0,
-            time_until_portal: Self::PORTAL_COOLDOWN,
-            ticks_existed: 0,
-            fire: 0,
-            hurt_resistance: 0,
-            last_damage: 0,
-            damage_taken: 0,
-            damage_remainder: 0,
-        }
-    }
-
-    pub fn eye_position(&self) -> Vec3 {
-        Vec3::new(
-            self.base.position.x,
-            self.base.position.y + EYE_HEIGHT,
-            self.base.position.z,
-        )
-    }
-
-    pub fn is_dead(&self) -> bool {
-        self.health <= 0
-    }
-
-    pub fn heal(&mut self, amount: i32) {
-        if self.health <= 0 {
-            return;
-        }
-        self.health = (self.health + amount).min(Self::MAX_HEALTH);
-        self.hurt_resistance = Self::HURT_RESISTANCE_TICKS / 2;
-    }
-
-    pub fn hurt_from(&mut self, world_map: &World, amount: i32, source: Vec3) {
-        let _ = (world_map, source);
-        // PORT-STUB: armour, knockback and the hurt sound need the unported
-        // physics/audio layers; the health bookkeeping is kept.
-        self.health = (self.health - amount).max(0);
-        self.hurt_time = Self::HURT_ANIMATION_TICKS;
-        self.max_hurt_time = Self::HURT_ANIMATION_TICKS;
-        self.last_damage = amount;
-        self.damage_taken += amount;
-    }
-
-    pub fn respawn(&mut self, position: Vec3) {
-        let id = self.base.id;
-        self.base = Entity::init(position, Self::WIDTH, Self::HEIGHT);
-        self.base.id = id;
-        self.base.step_height = 0.5;
-        self.health = 20;
-        self.prev_health = 20;
-        self.fall_distance = 0.0;
-        self.hurt_resistance = 0;
-        self.hurt_time = 0;
-        self.max_hurt_time = 0;
-        self.death_time = 0;
-        self.last_damage = 0;
-        self.damage_remainder = 0;
-        self.sleeping = false;
-        self.sleep_timer = 0;
-        self.bed = None;
-        self.wake_pending = false;
-    }
-
-    pub fn tick_environment(&mut self, world_map: &World, dy: f64) {
-        let _ = (world_map, dy);
-        // PORT-STUB: drowning, fire, cactus and fall damage need physics.
-        self.ticks_existed += 1;
-        if self.hurt_time > 0 {
-            self.hurt_time -= 1;
-        }
-        if self.hurt_resistance > 0 {
-            self.hurt_resistance -= 1;
-        }
-    }
-
-    pub fn tick_portal(&mut self) -> PortalStep {
-        self.prev_time_in_portal = self.time_in_portal;
-
-        let mut step = PortalStep::None;
-        if self.in_portal {
-            if self.time_in_portal == 0.0 {
-                step = PortalStep::Trigger;
-            }
-            self.time_in_portal += Self::PORTAL_FADE_IN;
-            if self.time_in_portal >= 1.0 {
-                self.time_in_portal = 1.0;
-                self.time_until_portal = Self::PORTAL_COOLDOWN;
-                step = PortalStep::Travel;
-            }
-            self.in_portal = false;
-        } else {
-            if self.time_in_portal > 0.0 {
-                self.time_in_portal -= Self::PORTAL_FADE_OUT;
-            }
-            if self.time_in_portal < 0.0 {
-                self.time_in_portal = 0.0;
-            }
-        }
-
-        if self.time_until_portal > 0 {
-            self.time_until_portal -= 1;
-        }
-        step
-    }
-
-    pub fn tick_sleep(&mut self) {
-        if self.sleeping {
-            self.sleep_timer += 1;
-            if self.sleep_timer > 100 {
-                self.sleep_timer = 100;
-            }
-            return;
-        }
-        if self.sleep_timer > 0 {
-            self.sleep_timer += 1;
-            if self.sleep_timer >= 110 {
-                self.sleep_timer = 0;
-            }
-        }
-    }
-
-    pub fn tick_sleep_wake(&mut self, world_map: &mut World) -> bool {
-        if !self.sleeping {
-            return false;
-        }
-
-        if self.wake_pending {
-            self.wake_pending = false;
-            self.wake_up(world_map, true, false);
-        } else if !self.is_in_bed(world_map) {
-            self.wake_up(world_map, true, false);
-        } else if world_map.is_daytime() {
-            self.wake_up(world_map, false, true);
-        } else {
-            return false;
-        }
-        true
-    }
-
-    pub fn is_in_bed(&self, world_map: &World) -> bool {
-        let Some(spot) = self.bed else { return false };
-        world_map.get_block(BlockPos::new(spot[0], spot[1], spot[2])) == Block::BED
-    }
-
-    pub fn wake_up(&mut self, world_map: &mut World, immediately: bool, set_spawn: bool) {
-        self.base.width = Self::WIDTH;
-        self.base.height = Self::HEIGHT;
-
-        if let Some(spot) = self.bed {
-            let at = BlockPos::new(spot[0], spot[1], spot[2]);
-            if world_map.get_block(at) == Block::BED {
-                world::block_update::set_bed_occupied(world_map, at, false);
-                let stand = world::block_update::bed_respawn_spot(world_map, at, 0)
-                    .unwrap_or([spot[0], spot[1] + 1, spot[2]]);
-                self.base.position = Vec3::new(stand[0] as f64 + 0.5, stand[1] as f64 + 0.1, stand[2] as f64 + 0.5);
-                self.base.prev_position = self.base.position;
-            }
-        }
-
-        self.sleeping = false;
-        self.sleep_timer = if immediately { 0 } else { 100 };
-        if set_spawn {
-            self.spawn_point = self.bed;
-        }
-    }
-
-    pub fn sleep_in_bed_at(&mut self, world_map: &World, dimension: world::Dimension, pos: BlockPos) -> SleepStatus {
-        if self.sleeping || self.is_dead() {
-            return SleepStatus::OtherProblem;
-        }
-        if dimension == world::Dimension::Nether {
-            return SleepStatus::NotPossibleHere;
-        }
-        if world_map.is_daytime() {
-            return SleepStatus::NotPossibleNow;
-        }
-        if (self.base.position.x - pos.x as f64).abs() > 3.0 {
-            return SleepStatus::TooFarAway;
-        }
-        if (self.base.position.y + EYE_HEIGHT - pos.y as f64).abs() > 2.0 {
-            return SleepStatus::TooFarAway;
-        }
-        if (self.base.position.z - pos.z as f64).abs() > 3.0 {
-            return SleepStatus::TooFarAway;
-        }
-
-        self.lay_in_bed(world_map, pos);
-        SleepStatus::Ok
-    }
-
-    pub fn lay_in_bed(&mut self, world_map: &World, pos: BlockPos) {
-        self.base.width = 0.2;
-        self.base.height = 0.2;
-
-        let mut toward_x = 0.5;
-        let mut toward_z = 0.5;
-        if world_map.get_chunk(pos.x >> 4, pos.z >> 4).is_some() {
-            let facing = world_map.get_block_metadata(pos) & 3;
-            match facing {
-                0 => toward_z = 0.9,
-                1 => toward_x = 0.1,
-                2 => toward_z = 0.1,
-                3 => toward_x = 0.9,
-                _ => {}
-            }
-        }
-
-        self.base.position = Vec3::new(
-            pos.x as f64 + toward_x,
-            pos.y as f64 + 15.0 / 16.0 - 0.2,
-            pos.z as f64 + toward_z,
-        );
-        self.base.prev_position = self.base.position;
-        self.sleeping = true;
-        self.sleep_timer = 0;
-        self.bed = Some([pos.x, pos.y, pos.z]);
-        self.base.motion = Vec3::ZERO;
-    }
-}
 
 // ---------------------------------------------------------------------------
 // Inventory
@@ -965,30 +675,19 @@ pub mod wire {
 // ---------------------------------------------------------------------------
 
 pub mod mob {
-    // PORT-STUB: the real `rosebed-mobs` registry (`rosebed_mobs::mob`) drives
-    // its own `Animal`/`World`/`Player` shims; the server's mob records are
-    // different types, so the wire-facing subset stays here.
+    // The real `rosebed-mobs` registry supplies the type ids, their names and
+    // their wire ids. Only the watch payload stays local: the real
+    // `rosebed_mobs::mob::watch` takes its own `shim::animal::Animal`, while
+    // the server's mob records are value-based `rosebed_animal`-style bodies.
     use super::*;
     use rosebed_net::packet::{MetadataValue, Watched};
 
-    pub type Id = u16;
+    pub use rosebed_mobs::mob::{
+        Id, CHICKEN, COW, CREEPER, GHAST, GIANT, PIG, PIG_ZOMBIE, SHEEP, SKELETON, SLIME, SPIDER,
+        SQUID, WOLF, ZOMBIE,
+    };
 
-    pub const PIG: Id = 0;
-    pub const SHEEP: Id = 1;
-    pub const COW: Id = 2;
-    pub const CHICKEN: Id = 3;
-    pub const SLIME: Id = 4;
-    pub const WOLF: Id = 5;
-    pub const GHAST: Id = 6;
-    pub const CREEPER: Id = 7;
-    pub const SKELETON: Id = 8;
-    pub const SPIDER: Id = 9;
-    pub const ZOMBIE: Id = 10;
-    pub const PIG_ZOMBIE: Id = 11;
-    pub const SQUID: Id = 12;
-    pub const GIANT: Id = 13;
-
-    pub const FLAGS_KEY: u8 = 0;
+    pub const FLAGS_KEY: u8 = rosebed_mobs::mob::FLAGS_KEY;
 
     #[derive(Clone, Copy)]
     pub struct Type {
@@ -997,22 +696,10 @@ pub mod mob {
     }
 
     pub fn get(id: Id) -> Type {
-        match id {
-            PIG => Type { name: "Pig", wire_id: Some(90) },
-            SHEEP => Type { name: "Sheep", wire_id: Some(91) },
-            COW => Type { name: "Cow", wire_id: Some(92) },
-            CHICKEN => Type { name: "Chicken", wire_id: Some(93) },
-            SLIME => Type { name: "Slime", wire_id: Some(55) },
-            WOLF => Type { name: "Wolf", wire_id: Some(95) },
-            GHAST => Type { name: "Ghast", wire_id: Some(56) },
-            CREEPER => Type { name: "Creeper", wire_id: Some(50) },
-            SKELETON => Type { name: "Skeleton", wire_id: Some(51) },
-            SPIDER => Type { name: "Spider", wire_id: Some(52) },
-            ZOMBIE => Type { name: "Zombie", wire_id: Some(54) },
-            PIG_ZOMBIE => Type { name: "PigZombie", wire_id: Some(57) },
-            SQUID => Type { name: "Squid", wire_id: Some(94) },
-            GIANT => Type { name: "Giant", wire_id: Some(53) },
-            _ => Type { name: "", wire_id: None },
+        let real = rosebed_mobs::mob::get(id);
+        Type {
+            name: real.name,
+            wire_id: real.wire_id,
         }
     }
 
@@ -1412,6 +1099,17 @@ pub struct Blast {
     pub size: f32,
 }
 
+/// PORT-STUB: the entity collection from `Entities.zig`.
+///
+/// The real port is `rosebed-entities::entities::Entities`, but it is typed
+/// over its own shim family: heap-pinned `*mut shim::animal::Animal` bodies
+/// (a reduced `Animal` with its own `shim::entity::Entity` and
+/// `shim::item::Stack`), while this server keeps value-based mob records that
+/// the session and its tests read directly (`entities.mobs[i].animal.sheep`,
+/// `entities.items[0].stack` as `rosebed-inventory`'s stack). Adopting the real
+/// manager would fork the animal type or turn every access into an unsafe
+/// pointer dereference, so only the lists and methods the session calls stay
+/// here. The mob type registry itself is the real `rosebed-mobs` one.
 pub struct Entities {
     pub items: Vec<ItemEntity>,
     pub arrows: Vec<Arrow>,
@@ -1638,9 +1336,11 @@ impl Entities {
             position: player.base.position,
             eye_height: EYE_HEIGHT,
             alive: !player.is_dead(),
-            height: Player::HEIGHT,
+            height: rosebed_player::player::HEIGHT,
             held: None,
-            name: player.name.clone(),
+            // The real view stores a static name; the server's usernames are
+            // runtime strings and no ported code reads the field.
+            name: "",
         }
     }
 }
@@ -1653,21 +1353,8 @@ pub struct Attacker {
     pub mob_type: Option<mob::Id>,
 }
 
-#[derive(Clone)]
-pub struct PlayerView {
-    pub id: EntityId,
-    pub position: Vec3,
-    pub eye_height: f64,
-    pub alive: bool,
-    pub height: f64,
-    pub held: Option<world::Item>,
-    pub name: String,
-}
-
-#[derive(Clone, Copy)]
-pub struct Players<'a> {
-    pub views: &'a [PlayerView],
-}
+// The real player view and roster, ported in `rosebed-animal`.
+pub use rosebed_animal::animal::{PlayerView, Players};
 
 // ---------------------------------------------------------------------------
 // Level
@@ -1678,6 +1365,14 @@ pub struct Occupant {
     pub active: bool,
 }
 
+/// PORT-STUB: the level composition from `Level.zig`.
+///
+/// The real port is `rosebed-level::level::Level`, and its world half is the
+/// same [`World`] this adapter derefs to. It cannot be adopted because its
+/// `entities` field is `rosebed-entities`' shim-based manager, while the
+/// session and its tests drive the value-based [`Entities`] here. The world,
+/// the player, the player views and the generator are the real types; only
+/// this composition and its tick stay local.
 pub struct Level {
     pub world_map: World,
     pub generator: world::Generator,
@@ -1742,7 +1437,7 @@ impl Level {
     }
 
     pub fn players(&self) -> Players<'_> {
-        Players { views: &self.views }
+        Players::of(&self.views)
     }
 
     fn refresh_views(&mut self) {

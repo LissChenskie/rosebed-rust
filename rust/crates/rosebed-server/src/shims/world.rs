@@ -2,16 +2,34 @@
 //!
 //! Block, item, chunk, chunk-payload, map, sign, note data and dimension types
 //! come from the real `rosebed-block`, `rosebed-item`, `rosebed-chunk`,
-//! `rosebed-inventory`, `rosebed-map` and `rosebed-tiles` ports.
+//! `rosebed-inventory`, `rosebed-map`, `rosebed-tiles` and `rosebed-core`
+//! ports.
 //!
-//! Kept locally (each marked `PORT-STUB:` with its reason): the [`World`]
-//! container that holds the server's tile-entity stores, and the world-coupled
-//! helpers (`tnt`, `block_update`, `portal`, `farming`, `jukebox`, `redstone`).
+//! The world container itself is [`rosebed_world::world::World`], adopted in
+//! full for chunk storage, block access, lighting, time/weather, maps and the
+//! primed-TNT list. [`World`] is a thin adapter over it that only keeps the
+//! tile-entity stores:
+//!
+//! - `rosebed-world`'s chest/furnace/dispenser records carry its own
+//!   `stack_shim::Stack`, while the server's window model points one slot table
+//!   at the player inventory, the crafting grids and the tile stores at once,
+//!   and those all use `rosebed_inventory::inventory::Stack`. Rust cannot give
+//!   one raw pointer two pointee types, so the three stores stay typed with the
+//!   inventory stack and live next to the real world.
+//! - the sign and note records stay the real `rosebed-tiles` types for the
+//!   same reason: `rosebed-world` still carries its own copies of them behind
+//!   its stack shim.
+//!
+//! The world-coupled helpers (`tnt`, `block_update`, `portal`, `farming`,
+//! `jukebox`, `redstone`, `note` triggers) stay local because each real port
+//! takes its own concrete `World` shim.
 
 use std::collections::HashMap;
+use std::ops::{Deref, DerefMut};
 
 use rosebed_core::math::Vec3;
 pub use rosebed_core::world::block_pos::BlockPos;
+pub use rosebed_core::world::dimension::Dimension;
 pub use rosebed_core::world::java_random::JavaRandom;
 pub use rosebed_core::world::weather::Weather;
 
@@ -21,28 +39,6 @@ pub fn floor_div(value: i32, divisor: i32) -> i32 {
 
 pub fn floor_mod(value: i32, divisor: i32) -> i32 {
     value.rem_euclid(divisor)
-}
-
-// The map crate carries the real `Dimension` enum; the server adds the two
-// helpers it used from its old shim.
-pub use rosebed_map::map::Dimension;
-
-pub trait DimensionExt {
-    fn as_i8(self) -> i8;
-    fn other(self) -> Dimension;
-}
-
-impl DimensionExt for Dimension {
-    fn as_i8(self) -> i8 {
-        self as i8
-    }
-
-    fn other(self) -> Dimension {
-        match self {
-            Dimension::Overworld => Dimension::Nether,
-            Dimension::Nether => Dimension::Overworld,
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -144,6 +140,24 @@ pub fn from_registry_stack(stack: rosebed_block::block::Stack) -> Stack {
     }
 }
 
+/// Converts the server's stack to the one `rosebed-world` stores in its tile
+/// entities and dropped-block list. Both wrap the same real `Block`/`Item`
+/// registries; only the nominal wrapper differs.
+pub fn to_world_stack(stack: Stack) -> rosebed_world::stack_shim::Stack {
+    rosebed_world::stack_shim::Stack {
+        id: to_world_id(stack.id),
+        count: stack.count,
+        meta: stack.meta,
+    }
+}
+
+fn to_world_id(id: Id) -> rosebed_world::stack_shim::Id {
+    match id {
+        Id::Block(block) => rosebed_world::stack_shim::Id::Block(block),
+        Id::Item(item) => rosebed_world::stack_shim::Id::Item(item),
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Chunks
 // ---------------------------------------------------------------------------
@@ -164,28 +178,14 @@ impl ChunkDims for Chunk {}
 // World
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct ChunkCoord {
-    pub x: i32,
-    pub z: i32,
-}
+pub use rosebed_world::world::{ChunkCoord, PrimedTnt};
 
+// `rosebed-world`'s `ChestPair` carries the same fields but has no
+// `PartialEq`/`Eq`, which `session::Open` derives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ChestPair {
     pub upper: BlockPos,
     pub lower: Option<BlockPos>,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct PrimedTnt {
-    pub pos: BlockPos,
-    pub fuse: i32,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct DroppedBlock {
-    pub pos: BlockPos,
-    pub stack: Stack,
 }
 
 #[derive(Clone, Default)]
@@ -208,57 +208,55 @@ pub struct Dispenser {
     pub items: [Option<Stack>; 9],
 }
 
+/// PORT-STUB: adapter over the real [`rosebed_world::world::World`].
+///
+/// Everything is delegated through `Deref`/`DerefMut`; the only local state is
+/// the tile-entity stores listed in the module docs, which cannot live in the
+/// real world because their stack type is `rosebed-inventory`'s while
+/// `rosebed-world`'s tiles use its own `stack_shim::Stack`. The real world's
+/// own tile maps stay empty.
 pub struct World {
-    pub chunks: HashMap<ChunkCoord, Chunk>,
-    pub decorated: HashMap<ChunkCoord, ()>,
-    pub rand: JavaRandom,
-    pub time: i64,
-    pub pvp: bool,
-    pub has_sky: bool,
-    pub skylight_subtracted: u8,
-    pub weather: Weather,
-    pub primed: Vec<PrimedTnt>,
+    pub inner: rosebed_world::world::World,
     pub signs: HashMap<BlockPos, sign::Sign>,
     pub notes: HashMap<BlockPos, note::Note>,
     pub furnaces: HashMap<BlockPos, Furnace>,
     pub chests: HashMap<BlockPos, Chest>,
     pub dispensers: HashMap<BlockPos, Dispenser>,
-    pub maps: HashMap<i16, map::MapData>,
-    pub next_map_id: Option<i16>,
-    pub dropped: Vec<DroppedBlock>,
-    pub changed: Vec<BlockPos>,
 }
 
 impl Default for World {
     fn default() -> World {
         World {
-            chunks: HashMap::new(),
-            decorated: HashMap::new(),
-            rand: JavaRandom::new(0),
-            time: 0,
-            pvp: true,
-            has_sky: true,
-            skylight_subtracted: 0,
-            weather: Weather::default(),
-            primed: Vec::new(),
+            inner: rosebed_world::world::World::default(),
             signs: HashMap::new(),
             notes: HashMap::new(),
             furnaces: HashMap::new(),
             chests: HashMap::new(),
             dispensers: HashMap::new(),
-            maps: HashMap::new(),
-            next_map_id: None,
-            dropped: Vec::new(),
-            changed: Vec::new(),
         }
     }
 }
 
+impl Deref for World {
+    type Target = rosebed_world::world::World;
+
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
+}
+
+impl DerefMut for World {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.inner
+    }
+}
+
 // The real block registry's activation hooks receive a `WorldAccess`; the
-// server world provides its `setBlockWithNotify` equivalent.
+// server world provides its `setBlockWithNotify` equivalent through the real
+// world.
 impl rosebed_block::world::WorldAccess for World {
     fn set_block_with_notify(&mut self, pos: BlockPos, block: Block) {
-        World::set_block_with_notify(self, pos, block);
+        rosebed_world::world::World::set_block_with_notify(&mut self.inner, pos, block);
     }
 }
 
@@ -267,130 +265,13 @@ impl World {
         World::default()
     }
 
-    pub fn deinit(&mut self) {}
-
-    pub fn is_daytime(&self) -> bool {
-        self.skylight_subtracted < 4
-    }
-
-    pub fn get_chunk(&self, chunk_x: i32, chunk_z: i32) -> Option<&Chunk> {
-        self.chunks.get(&ChunkCoord { x: chunk_x, z: chunk_z })
-    }
-
-    pub fn get_chunk_mut(&mut self, chunk_x: i32, chunk_z: i32) -> Option<&mut Chunk> {
-        self.chunks.get_mut(&ChunkCoord { x: chunk_x, z: chunk_z })
-    }
-
-    pub fn create_chunk(&mut self, chunk_x: i32, chunk_z: i32) -> &mut Chunk {
-        self.chunks
-            .entry(ChunkCoord { x: chunk_x, z: chunk_z })
-            .or_insert_with(|| Chunk::init(chunk_x, chunk_z))
-    }
-
-    /// PORT-STUB: world generation is not ported; decoration is a no-op.
-    pub fn ensure_decorated(&mut self, generator: &mut Generator, chunk_x: i32, chunk_z: i32) {
-        let _ = generator;
-        self.decorated.insert(ChunkCoord { x: chunk_x, z: chunk_z }, ());
-    }
-
-    pub fn get_block(&self, pos: BlockPos) -> Block {
-        if pos.y < 0 || pos.y >= Chunk::HEIGHT {
-            return Block::AIR;
-        }
-        let Some(chunk) = self.get_chunk(floor_div(pos.x, Chunk::WIDTH), floor_div(pos.z, Chunk::WIDTH)) else {
-            return Block::AIR;
-        };
-        chunk.get_block(
-            floor_mod(pos.x, Chunk::WIDTH) as u32,
-            pos.y as u32,
-            floor_mod(pos.z, Chunk::WIDTH) as u32,
-        )
-    }
-
-    pub fn set_block(&mut self, pos: BlockPos, id: Block) {
-        if pos.y < 0 || pos.y >= Chunk::HEIGHT {
-            return;
-        }
-        let Some(chunk) = self.get_chunk_mut(floor_div(pos.x, Chunk::WIDTH), floor_div(pos.z, Chunk::WIDTH)) else {
-            return;
-        };
-        chunk.set_block(
-            floor_mod(pos.x, Chunk::WIDTH) as u32,
-            pos.y as u32,
-            floor_mod(pos.z, Chunk::WIDTH) as u32,
-            id,
-        );
-    }
-
-    pub fn get_block_metadata(&self, pos: BlockPos) -> u8 {
-        if pos.y < 0 || pos.y >= Chunk::HEIGHT {
-            return 0;
-        }
-        let Some(chunk) = self.get_chunk(floor_div(pos.x, Chunk::WIDTH), floor_div(pos.z, Chunk::WIDTH)) else {
-            return 0;
-        };
-        chunk.get_block_metadata(
-            floor_mod(pos.x, Chunk::WIDTH) as u32,
-            pos.y as u32,
-            floor_mod(pos.z, Chunk::WIDTH) as u32,
-        )
-    }
-
-    pub fn set_block_metadata(&mut self, pos: BlockPos, value: u8) {
-        if pos.y < 0 || pos.y >= Chunk::HEIGHT {
-            return;
-        }
-        let Some(chunk) = self.get_chunk_mut(floor_div(pos.x, Chunk::WIDTH), floor_div(pos.z, Chunk::WIDTH)) else {
-            return;
-        };
-        chunk.set_block_metadata(
-            floor_mod(pos.x, Chunk::WIDTH) as u32,
-            pos.y as u32,
-            floor_mod(pos.z, Chunk::WIDTH) as u32,
-            value,
-        );
-    }
-
-    pub fn on_block_hit(&mut self, pos: BlockPos, side: Side) {
-        let step = side.step();
-        let at = BlockPos::new(pos.x + step[0], pos.y + step[1], pos.z + step[2]);
-        if self.get_block(at) != Block::FIRE {
-            return;
-        }
-        self.set_block_with_notify(at, Block::AIR);
-    }
-
-    pub fn set_block_with_notify(&mut self, pos: BlockPos, id: Block) {
-        self.set_block_and_metadata_with_notify(pos, id, 0);
-    }
-
-    pub fn set_block_and_metadata_with_notify(&mut self, pos: BlockPos, id: Block, meta: u8) {
-        if pos.y < 0 || pos.y >= Chunk::HEIGHT {
-            return;
-        }
-        let Some(chunk) = self.get_chunk_mut(floor_div(pos.x, Chunk::WIDTH), floor_div(pos.z, Chunk::WIDTH)) else {
-            return;
-        };
-        let local_x = floor_mod(pos.x, Chunk::WIDTH) as u32;
-        let local_z = floor_mod(pos.z, Chunk::WIDTH) as u32;
-        let local_y = pos.y as u32;
-        let previous = chunk.get_block(local_x, local_y, local_z);
-        let previous_meta = chunk.get_block_metadata(local_x, local_y, local_z);
-        chunk.set_block(local_x, local_y, local_z, id);
-        chunk.set_block_metadata(local_x, local_y, local_z, meta);
-        // PORT-STUB: redstone, leaf decay, onBlockAdded and neighbour
-        // notification are part of the unported world layer.
-        let _ = (previous, previous_meta);
-    }
-
-    pub fn set_block_metadata_with_notify(&mut self, pos: BlockPos, meta: u8) {
-        if pos.y < 0 || pos.y >= Chunk::HEIGHT {
-            return;
-        }
-        if self.get_chunk(floor_div(pos.x, Chunk::WIDTH), floor_div(pos.z, Chunk::WIDTH)).is_none() {
-            return;
-        }
-        self.set_block_metadata(pos, meta);
+    pub fn deinit(&mut self) {
+        self.inner.deinit();
+        self.signs.clear();
+        self.notes.clear();
+        self.furnaces.clear();
+        self.chests.clear();
+        self.dispensers.clear();
     }
 
     pub fn furnace_at(&mut self, pos: BlockPos) -> Option<&mut Furnace> {
@@ -413,93 +294,20 @@ impl World {
         self.chests.entry(pos).or_default()
     }
 
-    pub fn chest_pair_at(&self, pos: BlockPos) -> ChestPair {
-        let here = BlockPos::new(pos.x, pos.y, pos.z);
-        if self.get_block(pos.offset(-1, 0, 0)) == Block::CHEST {
-            return ChestPair {
-                upper: BlockPos::new(pos.x - 1, pos.y, pos.z),
-                lower: Some(here),
-            };
+    pub fn chest_pair_at(&mut self, pos: BlockPos) -> ChestPair {
+        let pair = self.inner.chest_pair_at(pos);
+        ChestPair {
+            upper: pair.upper,
+            lower: pair.lower,
         }
-        if self.get_block(pos.offset(1, 0, 0)) == Block::CHEST {
-            return ChestPair {
-                upper: here,
-                lower: Some(BlockPos::new(pos.x + 1, pos.y, pos.z)),
-            };
-        }
-        if self.get_block(pos.offset(0, 0, -1)) == Block::CHEST {
-            return ChestPair {
-                upper: BlockPos::new(pos.x, pos.y, pos.z - 1),
-                lower: Some(here),
-            };
-        }
-        if self.get_block(pos.offset(0, 0, 1)) == Block::CHEST {
-            return ChestPair {
-                upper: here,
-                lower: Some(BlockPos::new(pos.x, pos.y, pos.z + 1)),
-            };
-        }
-        ChestPair { upper: here, lower: None }
     }
 
-    fn has_neighbor_chest(&self, pos: BlockPos) -> bool {
-        if self.get_block(pos) != Block::CHEST {
-            return false;
-        }
-        self.get_block(pos.offset(-1, 0, 0)) == Block::CHEST
-            || self.get_block(pos.offset(1, 0, 0)) == Block::CHEST
-            || self.get_block(pos.offset(0, 0, -1)) == Block::CHEST
-            || self.get_block(pos.offset(0, 0, 1)) == Block::CHEST
+    pub fn can_place_chest_at(&mut self, pos: BlockPos) -> bool {
+        self.inner.can_place_chest_at(pos)
     }
 
-    pub fn can_place_chest_at(&self, pos: BlockPos) -> bool {
-        let mut adjacent: u8 = 0;
-        if self.get_block(pos.offset(-1, 0, 0)) == Block::CHEST {
-            adjacent += 1;
-        }
-        if self.get_block(pos.offset(1, 0, 0)) == Block::CHEST {
-            adjacent += 1;
-        }
-        if self.get_block(pos.offset(0, 0, -1)) == Block::CHEST {
-            adjacent += 1;
-        }
-        if self.get_block(pos.offset(0, 0, 1)) == Block::CHEST {
-            adjacent += 1;
-        }
-        if adjacent > 1 {
-            return false;
-        }
-        !self.has_neighbor_chest(pos.offset(-1, 0, 0))
-            && !self.has_neighbor_chest(pos.offset(1, 0, 0))
-            && !self.has_neighbor_chest(pos.offset(0, 0, -1))
-            && !self.has_neighbor_chest(pos.offset(0, 0, 1))
-    }
-
-    pub fn chest_is_blocked(&self, pos: BlockPos) -> bool {
-        if self.get_block(pos.offset(0, 1, 0)).is_normal_cube() {
-            return true;
-        }
-        if self.get_block(pos.offset(-1, 0, 0)) == Block::CHEST
-            && self.get_block(pos.offset(-1, 1, 0)).is_normal_cube()
-        {
-            return true;
-        }
-        if self.get_block(pos.offset(1, 0, 0)) == Block::CHEST
-            && self.get_block(pos.offset(1, 1, 0)).is_normal_cube()
-        {
-            return true;
-        }
-        if self.get_block(pos.offset(0, 0, -1)) == Block::CHEST
-            && self.get_block(pos.offset(0, 1, -1)).is_normal_cube()
-        {
-            return true;
-        }
-        if self.get_block(pos.offset(0, 0, 1)) == Block::CHEST
-            && self.get_block(pos.offset(0, 1, 1)).is_normal_cube()
-        {
-            return true;
-        }
-        false
+    pub fn chest_is_blocked(&mut self, pos: BlockPos) -> bool {
+        self.inner.chest_is_blocked(pos)
     }
 
     pub fn sign_at(&mut self, pos: BlockPos) -> Option<&mut sign::Sign> {
@@ -532,24 +340,6 @@ impl World {
 
     pub fn add_dispenser(&mut self, pos: BlockPos) -> &mut Dispenser {
         self.dispensers.entry(pos).or_default()
-    }
-
-    pub fn map_data(&mut self, id: i16) -> &mut map::MapData {
-        self.maps.entry(id).or_insert_with(|| map::MapData::new(id))
-    }
-
-    pub fn next_map_id(&mut self) -> i16 {
-        let mut candidate = 0i16;
-        while self.maps.contains_key(&candidate) {
-            candidate += 1;
-        }
-        self.next_map_id = Some(candidate);
-        candidate
-    }
-
-    pub fn play_fizz_at(&mut self, pos: BlockPos) {
-        // PORT-STUB: sound sinks are part of the unported runtime.
-        let _ = pos;
     }
 }
 
@@ -584,13 +374,42 @@ impl Generator {
     }
 }
 
+// `rosebed_world::World` drives its generator through this trait; the server
+// generator is the same identity-only adapter the session always used.
+impl rosebed_world::generator_shim::Generator for Generator {
+    fn generate_shape(&mut self, chunk: &mut Chunk) {
+        Generator::generate_shape(self, chunk);
+    }
+
+    fn decorate_chunk(&mut self, _world: &mut rosebed_world::world::World, _chunk_x: i32, _chunk_z: i32) {
+        // PORT-STUB: decoration is not ported.
+    }
+
+    fn sample_climate(&mut self, _x: i32, _z: i32) -> rosebed_worldgen::climate::Sample {
+        use rosebed_worldgen::climate::GRID_SIZE;
+        // PORT-STUB: climate sampling is not ported; a temperate sample.
+        rosebed_worldgen::climate::Sample {
+            temperature: [0.5; GRID_SIZE * GRID_SIZE],
+            humidity: [0.5; GRID_SIZE * GRID_SIZE],
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Submodules
 // ---------------------------------------------------------------------------
 
-// The real tile-entity sign and the real world map data are used directly.
+// The real world map data and the real tile-entity sign are used directly.
 pub use rosebed_map::map;
 pub use rosebed_tiles::sign;
+
+/// Converts the canonical dimension to the map crate's own copy.
+pub fn to_map_dimension(dimension: Dimension) -> map::Dimension {
+    match dimension {
+        Dimension::Overworld => map::Dimension::Overworld,
+        Dimension::Nether => map::Dimension::Nether,
+    }
+}
 
 pub mod note {
     use super::*;

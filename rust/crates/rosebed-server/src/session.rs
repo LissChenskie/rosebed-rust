@@ -15,7 +15,7 @@ use rosebed_core::math::{self, Vec3};
 use rosebed_net::packet::{self, Packet};
 
 use crate::shims::game::{self, PlayerRef, Window};
-use crate::shims::world::{self, BlockConsts, BlockPos, ChunkDims, DimensionExt};
+use crate::shims::world::{self, BlockConsts, BlockPos, ChunkDims};
 
 pub const VIEW_RADIUS: i32 = 8;
 pub const CHUNKS_PER_TICK: usize = 8;
@@ -150,7 +150,10 @@ pub struct Peer {
 }
 
 pub enum PeerBody {
-    Player { name: String, player: PlayerRef },
+    Player {
+        name: rosebed_player::player::Name,
+        player: PlayerRef,
+    },
     Mob(game::Mob),
     Item(game::ItemEntity),
     Arrow(game::Arrow),
@@ -729,7 +732,7 @@ fn spawn_peer(&mut self, peer: &Peer, now: Tracked) -> SessionResult {
         PeerBody::Player { name, player } => {
             self.send(Packet::NamedEntitySpawn {
                 entity_id: peer.id as i32,
-                name: name.clone(),
+                name: String::from_utf8_lossy(name.text()).into_owned(),
                 x: now.x,
                 y: now.y,
                 z: now.z,
@@ -1121,7 +1124,7 @@ fn tick_carried_maps(&mut self, level: &mut game::Level) -> SessionResult {
                     id: held.base.id,
                     x: held.base.position.x,
                     z: held.base.position.z,
-                    dimension: self.dimension,
+                    dimension: world::to_map_dimension(self.dimension),
                     alive: !held.is_dead(),
                     holding: holds_map(&held, stack),
                 }
@@ -1161,7 +1164,11 @@ fn tick_sleep(&mut self, level: &mut game::Level) -> SessionResult {
         return Ok(());
     };
     player.borrow_mut().tick_sleep();
-    if !player.borrow_mut().tick_sleep_wake(&mut level.world_map) {
+    if !player
+        .borrow_mut()
+        .tick_sleep_wake(&mut level.world_map)
+        .unwrap_or(false)
+    {
         return Ok(());
     }
 
@@ -1392,7 +1399,7 @@ fn accept_login(&mut self, level: &mut game::Level, protocol: i32, username: &st
     let player = Rc::new(std::cell::RefCell::new(game::Player::spawn(spawn_placement(
         level,
     ))));
-    player.borrow_mut().name = String::from_utf8_lossy(self.name.text()).into_owned();
+    player.borrow_mut().name.set(self.name.text());
     level.enter(player.clone());
     self.last_height = player.borrow().base.position.y;
     self.player = Some(player.clone());
@@ -2224,7 +2231,7 @@ fn mint_crafted_map(&mut self, level: &mut game::Level, window: &mut Window) {
     data.center_x = center_x;
     data.center_z = center_z;
     data.scale = world::map::default_scale;
-    data.dimension = self.dimension;
+    data.dimension = world::to_map_dimension(self.dimension);
     data.mark_dirty();
 }
 
@@ -3041,7 +3048,7 @@ fn sleep_in_bed(&mut self, level: &mut game::Level, pos: BlockPos) -> SessionRes
     let at = BlockPos::new(pillow[0], pillow[1], pillow[2]);
     match player
         .borrow_mut()
-        .sleep_in_bed_at(&level.world_map, self.dimension, at)
+        .sleep_in_bed_at(&level.world_map, game::player_dimension(self.dimension), at)
     {
         game::SleepStatus::Ok => {
             world::block_update::set_bed_occupied(&mut level.world_map, at, true);

@@ -2,22 +2,23 @@
 //!
 //! Most of the original shims are gone: the session now uses the real
 //! `rosebed-block`, `rosebed-item`, `rosebed-chunk`, `rosebed-inventory`,
-//! `rosebed-map`, `rosebed-tiles`, `rosebed-stats`, `rosebed-commands` and
-//! `rosebed-entity` types directly, re-exported through [`world`] and [`game`]
-//! under the names the Zig port used.
+//! `rosebed-map`, `rosebed-tiles`, `rosebed-stats`, `rosebed-commands`,
+//! `rosebed-entity`, `rosebed-player`, `rosebed-mobs` and `rosebed-world`
+//! types directly, re-exported through [`world`] and [`game`] under the names
+//! the Zig port used.
 //!
 //! What remains is integration glue that cannot name a single real type:
 //!
 //! - [`game::Level`] ties a world, a player roster and an entity list together;
-//!   no real crate composes all three.
-//! - [`game::Player`], [`game::Entities`], [`game::mob`] and the per-entity
-//!   records are kept because the real `rosebed-player`, `rosebed-entities`
-//!   and `rosebed-mobs` ports are written against their own local `World`,
-//!   `Animal` and player shims, not against this server's world.
-//! - [`world::World`] keeps the server's tile-entity stores so that the window
-//!   pointer model sees one `Stack` type. The real `rosebed-world` uses
-//!   `rosebed-world`'s own `Stack`, while the inventory/player side uses
-//!   `rosebed-inventory`'s; a window mixes both in one slot table.
+//!   no real crate composes all three with the server's value-based entities.
+//! - [`game::Entities`] and the per-entity records are kept because the real
+//!   `rosebed-entities` port is typed over its own heap-pinned shim family, not
+//!   against this server's value-based mobs.
+//! - [`world::World`] derefs to the real `rosebed-world` world and only keeps
+//!   the tile-entity stores: `rosebed-world`'s tiles carry its own `Stack`
+//!   type, while the inventory/player side (and the window slot table that
+//!   mixes both) uses `rosebed-inventory`'s, and the real sign/note records
+//!   live in `rosebed-tiles`.
 //! - The world-coupled helpers (`tnt`, `block_update`, `portal`, `farming`,
 //!   `jukebox`, `redstone`, `note` triggers) stay local because each real port
 //!   takes its own concrete `World` shim.

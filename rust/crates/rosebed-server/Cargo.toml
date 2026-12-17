@@ -5,6 +5,7 @@ edition = "2024"
 license = "GPL-3.0-only"
 
 [dependencies]
+rosebed-animal = { path = "../rosebed-animal" }
 rosebed-block = { path = "../rosebed-block" }
 rosebed-chunk = { path = "../rosebed-chunk" }
 rosebed-commands = { path = "../rosebed-commands" }
@@ -13,6 +14,10 @@ rosebed-entity = { path = "../rosebed-entity" }
 rosebed-inventory = { path = "../rosebed-inventory" }
 rosebed-item = { path = "../rosebed-item" }
 rosebed-map = { path = "../rosebed-map" }
+rosebed-mobs = { path = "../rosebed-mobs" }
 rosebed-net = { path = "../rosebed-net" }
+rosebed-player = { path = "../rosebed-player" }
 rosebed-stats = { path = "../rosebed-stats" }
 rosebed-tiles = { path = "../rosebed-tiles" }
+rosebed-world = { path = "../rosebed-world" }
+rosebed-worldgen = { path = "../rosebed-worldgen" }
