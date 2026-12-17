@@ -1,10 +1,11 @@
 //! Rust port of rosebed's chunk mesher.
 //!
-//! [`chunk_mesher`] is the port of `src/render/chunk_mesher.zig`. [`shims`]
-//! holds the minimal local stand-ins for the dependencies that are not ported
-//! to Rust yet (the render-side atlas/colorizer/anaglyph helpers and the
-//! `src/world/` pieces the mesher touches); every item there is marked with
-//! `PORT-STUB`.
+//! [`chunk_mesher`] is the port of `src/render/chunk_mesher.zig`, backed by the
+//! real workspace ports (`rosebed-block`, `rosebed-chunk`, `rosebed-world`,
+//! `rosebed-light`, `rosebed-fluid`, `rosebed-atlas`, `rosebed-weather-render`
+//! and `rosebed-render-gl`). [`shims`] keeps only the thin adapters that do not
+//! line up one-to-one with a real crate API, each marked `PORT-STUB` with the
+//! exact reason.
 
 pub mod chunk_mesher;
 pub mod shims;

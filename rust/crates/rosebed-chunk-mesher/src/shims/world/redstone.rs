@@ -1,13 +1,19 @@
 //! PORT-STUB: the `src/world/redstone.zig` piece the mesher calls:
 //! `wireConnections` (with `canProvidePower` and `isPowerProviderOrWire`).
+//!
+//! `rosebed-redstone` is the real port, but its `wire_connections` is generic
+//! over a `WorldView` that returns the redstone crate's own local shim `Block`
+//! enum (not the real `rosebed-block` type the mesher has), so the mesher
+//! cannot implement it. This adapter keeps exactly the one query the mesher
+//! needs, over the real types.
 
 #![allow(non_upper_case_globals)]
 
+use rosebed_block::block;
+use rosebed_block::block::Block;
 use rosebed_core::world::block_pos::BlockPos;
 
 use super::BlockSource;
-use super::block;
-use super::block::Block;
 
 const WIRES_PROVIDE_POWER: bool = true;
 

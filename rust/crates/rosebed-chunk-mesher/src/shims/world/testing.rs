@@ -1,8 +1,12 @@
 //! PORT-STUB: `testing.flatWorld` from `src/world/testing.zig`.
+//!
+//! `rosebed-chunk-view::testing::flat_world` is the real port, but it builds
+//! its own local shim world; this helper is the same two loops over the real
+//! `rosebed-world` world and `rosebed-chunk` column the mesher uses.
 
-use super::block::Block;
-use super::chunk::WIDTH;
-use super::world::World;
+use rosebed_block::block::Block;
+use rosebed_chunk::chunk::WIDTH;
+use rosebed_world::world::World;
 
 pub fn flat_world(floor_height: u32) -> World {
     let mut w = World::init();

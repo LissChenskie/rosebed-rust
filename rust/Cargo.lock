@@ -974,6 +974,7 @@ dependencies = [
  "rosebed-atlas",
  "rosebed-core",
  "rosebed-font",
+ "rosebed-gl",
  "rosebed-gui",
  "rosebed-render-core",
  "rosebed-save",

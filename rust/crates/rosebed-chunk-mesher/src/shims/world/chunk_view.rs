@@ -1,13 +1,19 @@
-//! PORT-STUB: `src/world/ChunkView.zig`, limited to the reads the mesher does.
+//! PORT-STUB: thin adapter for `src/world/ChunkView.zig`.
+//!
+//! `rosebed-chunk-view` is the real port of `ChunkView.zig`, but it is built
+//! on its own local `Block`/`Chunk`/`World` shims, so its `ChunkView` cannot
+//! read the real `rosebed-world` world the mesher is handed. This adapter
+//! keeps only the view and light-cache plumbing, over the real
+//! `rosebed-world`, `rosebed-chunk` and `rosebed-block` types.
 
 use std::cell::Cell;
 
+use rosebed_block::block::Block;
+use rosebed_chunk::chunk::{Chunk, HEIGHT, WIDTH};
 use rosebed_core::world::block_pos::BlockPos;
+use rosebed_world::world::World;
 
-use super::block::Block;
-use super::chunk::{Chunk, HEIGHT, WIDTH};
 use super::light;
-use super::world::World;
 use super::{BlockSource, LightSource, div_floor, floor_mod};
 
 pub const SPAN: usize = 3;
@@ -219,5 +225,18 @@ impl LightSource for ChunkView<'_> {
 
     fn brightness(&self) -> &[f32; 16] {
         &self.brightness
+    }
+}
+
+/// `flowVector`/`flowAngle` in `fluid.zig` take an `anytype` world map; the
+/// real `rosebed-fluid` port names that surface `BlockView`, so the mesher's
+/// view plugs straight into it.
+impl rosebed_fluid::fluid::BlockView for ChunkView<'_> {
+    fn get_block(&self, pos: BlockPos) -> Block {
+        ChunkView::get_block(self, pos)
+    }
+
+    fn get_block_metadata(&self, pos: BlockPos) -> u8 {
+        ChunkView::get_block_metadata(self, pos)
     }
 }

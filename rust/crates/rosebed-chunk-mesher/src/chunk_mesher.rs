@@ -10,16 +10,16 @@
 
 #![allow(non_upper_case_globals)]
 
-use crate::shims::render::anaglyph;
-use crate::shims::render::atlas::{self, Uv};
-use crate::shims::render::colorizer::{self, Colorizer};
-use crate::shims::world;
-use crate::shims::world::block::{
+use rosebed_atlas::atlas::{self, Uv};
+use rosebed_block::block::{
     self, Block, Bounds, ChestRing, FaceTextures, Material, Side, TileTurn,
 };
-use crate::shims::world::{
-    BlockPos, CellLight, Chunk, ChunkView, LightCache, World, div_floor, floor_mod,
-};
+use rosebed_chunk::chunk::{Chunk, HEIGHT, WIDTH};
+use rosebed_render_gl::colorizer::{self, Colorizer};
+use rosebed_weather_render::anaglyph;
+use rosebed_world::world::World;
+
+use crate::shims::world::{self, BlockPos, CellLight, ChunkView, LightCache, div_floor, floor_mod};
 
 use rosebed_core::math::util as math_util;
 use rosebed_render_core::item_lighting::{self, Lit};
@@ -38,7 +38,7 @@ pub struct FaceDir {
 
 pub const FACES: [FaceDir; 6] = [
     FaceDir {
-        side: Side::down,
+        side: Side::Down,
         shade: 0.5,
         normal: [0, -1, 0],
         axis_u: 0,
@@ -52,7 +52,7 @@ pub const FACES: [FaceDir; 6] = [
         ],
     },
     FaceDir {
-        side: Side::up,
+        side: Side::Up,
         shade: 1.0,
         normal: [0, 1, 0],
         axis_u: 0,
@@ -66,7 +66,7 @@ pub const FACES: [FaceDir; 6] = [
         ],
     },
     FaceDir {
-        side: Side::north,
+        side: Side::North,
         shade: 0.8,
         normal: [0, 0, -1],
         axis_u: 0,
@@ -80,7 +80,7 @@ pub const FACES: [FaceDir; 6] = [
         ],
     },
     FaceDir {
-        side: Side::south,
+        side: Side::South,
         shade: 0.8,
         normal: [0, 0, 1],
         axis_u: 0,
@@ -94,7 +94,7 @@ pub const FACES: [FaceDir; 6] = [
         ],
     },
     FaceDir {
-        side: Side::west,
+        side: Side::West,
         shade: 0.6,
         normal: [-1, 0, 0],
         axis_u: 2,
@@ -108,7 +108,7 @@ pub const FACES: [FaceDir; 6] = [
         ],
     },
     FaceDir {
-        side: Side::east,
+        side: Side::East,
         shade: 0.6,
         normal: [1, 0, 0],
         axis_u: 2,
@@ -157,7 +157,7 @@ pub fn block_tint(
 ) -> [u8; 3] {
     match id {
         Block::grass => {
-            if side == Side::up {
+            if side == Side::Up {
                 colorizer.grass_color(temperature, humidity)
             } else {
                 colorizer::WHITE
@@ -186,7 +186,7 @@ pub fn block_tint(
 
 fn face_uvs(tile: u8, side: Side, height_scale: f32) -> [[f32; 2]; 4] {
     let uv = atlas::tile_uv(tile);
-    let top_v = if side == Side::up || side == Side::down {
+    let top_v = if side == Side::Up || side == Side::Down {
         uv.v0
     } else {
         uv.v1 - (uv.v1 - uv.v0) * height_scale
@@ -309,7 +309,7 @@ impl Default for Climate {
 }
 
 pub fn climate_at(world_map: &ChunkView, x: i32, z: i32) -> Climate {
-    let width = Chunk::WIDTH as i32;
+    let width = WIDTH as i32;
     let Some(chunk) = world_map.get_chunk(div_floor(x, width), div_floor(z, width)) else {
         return Climate::default();
     };
@@ -729,7 +729,7 @@ fn build_fire(
 ) {
     let color = shade_color(brightness, colorizer::WHITE);
     let near = atlas::tile_uv(tile);
-    let far = atlas::tile_uv(tile.wrapping_add(atlas::TILES_PER_ROW));
+    let far = atlas::tile_uv(tile.wrapping_add(atlas::TILES_PER_ROW as u8));
 
     let below = world_map.get_block(pos.offset(0, -1, 0));
     if !below.is_normal_cube() && !below.is_flammable() {
@@ -1496,7 +1496,7 @@ fn build_repeater(
     let emitted = world::light::emission(id);
 
     for face in FACES {
-        if face.side == Side::up || face.side == Side::down {
+        if face.side == Side::Up || face.side == Side::Down {
             continue;
         }
         let quad = box_face_quad(
@@ -1519,7 +1519,7 @@ fn build_repeater(
     }
 
     let facing = block::repeater_facing(metadata);
-    let top_uv = atlas::tile_uv(textures.get(Side::up));
+    let top_uv = atlas::tile_uv(textures.get(Side::Up));
     let top_brightness = world::light::brightness_at(world_map, pos.offset(0, 1, 0), emitted);
     mesh.quad(
         repeater_top_corners(origin, facing),
@@ -1556,7 +1556,7 @@ fn build_repeater(
         _ => {}
     }
 
-    let torch_tile = textures.get(Side::down);
+    let torch_tile = textures.get(Side::Down);
     let torch_brightness = (world::light::brightness_at(world_map, pos, emitted) + 1.0) * 0.5;
     let torch_color = shade_color(torch_brightness, colorizer::WHITE);
     let torch_drop: f32 = -0.1875;
@@ -1605,12 +1605,12 @@ pub fn cropped_uv(edge: f32, opposite: f32, bounds: Bounds, axis: usize, corner:
 
 fn reaches_face(bounds: Bounds, side: Side) -> bool {
     match side {
-        Side::down => bounds.min[1] == 0.0,
-        Side::up => bounds.max[1] == 1.0,
-        Side::north => bounds.min[2] == 0.0,
-        Side::south => bounds.max[2] == 1.0,
-        Side::west => bounds.min[0] == 0.0,
-        Side::east => bounds.max[0] == 1.0,
+        Side::Down => bounds.min[1] == 0.0,
+        Side::Up => bounds.max[1] == 1.0,
+        Side::North => bounds.min[2] == 0.0,
+        Side::South => bounds.max[2] == 1.0,
+        Side::West => bounds.min[0] == 0.0,
+        Side::East => bounds.max[0] == 1.0,
     }
 }
 
@@ -1709,9 +1709,9 @@ pub fn build_box_cube(
     }
 }
 
-const bed_seam_side: [Side; 4] = [Side::south, Side::west, Side::north, Side::east];
+const bed_seam_side: [Side; 4] = [Side::South, Side::West, Side::North, Side::East];
 const bed_opposite_direction: [u8; 4] = [2, 3, 0, 1];
-const bed_flipped_side: [Side; 4] = [Side::east, Side::south, Side::west, Side::north];
+const bed_flipped_side: [Side; 4] = [Side::East, Side::South, Side::West, Side::North];
 
 const bed_top_uvs: [[[f32; 2]; 4]; 4] = [
     [[1.0, 1.0], [0.0, 1.0], [0.0, 0.0], [1.0, 0.0]],
@@ -1762,7 +1762,7 @@ fn build_bed(
     for face in FACES {
         let tile = textures.get(face.side);
 
-        if face.side == Side::down {
+        if face.side == Side::Down {
             let mut legs = bounds;
             legs.min[1] = block::bed_leg_height;
             let quad = box_face_quad(legs, origin, face, tile, TileTurn::default());
@@ -1774,7 +1774,7 @@ fn build_bed(
             continue;
         }
 
-        if face.side == Side::up {
+        if face.side == Side::Up {
             let quad = box_face_quad(bounds, origin, face, tile, TileTurn::default());
             let brightness = world::light::brightness_at(world_map, pos.offset(0, 1, 0), emitted);
             mesh.quad(
@@ -1875,27 +1875,27 @@ pub fn piston_shaft_box(metadata: u8, length: f32) -> Bounds {
     let plate = block::piston_head_depth;
 
     match block::piston_facing(metadata) {
-        Side::down => Bounds {
+        Side::Down => Bounds {
             min: [low, plate, low],
             max: [high, plate + length, high],
         },
-        Side::up => Bounds {
+        Side::Up => Bounds {
             min: [low, 1.0 - plate - length, low],
             max: [high, 1.0 - plate, high],
         },
-        Side::north => Bounds {
+        Side::North => Bounds {
             min: [low, low, plate],
             max: [high, high, plate + length],
         },
-        Side::south => Bounds {
+        Side::South => Bounds {
             min: [low, low, 1.0 - plate - length],
             max: [high, high, 1.0 - plate],
         },
-        Side::west => Bounds {
+        Side::West => Bounds {
             min: [plate, low, low],
             max: [plate + length, high, high],
         },
-        Side::east => Bounds {
+        Side::East => Bounds {
             min: [1.0 - plate - length, low, low],
             max: [1.0 - plate, high, high],
         },
@@ -2204,10 +2204,10 @@ fn fluid_corner_height(world_map: &ChunkView, pos: BlockPos, material: Material)
 
         let metadata = world_map.get_block_metadata(BlockPos::new(nx, pos.y, nz));
         if metadata >= 8 || metadata == 0 {
-            submerged += world::fluid::percent_air(metadata) * 10.0;
+            submerged += rosebed_fluid::fluid::percent_air(metadata) * 10.0;
             count += 10;
         }
-        submerged += world::fluid::percent_air(metadata);
+        submerged += rosebed_fluid::fluid::percent_air(metadata);
         count += 1;
     }
 
@@ -2225,7 +2225,7 @@ struct FluidSide {
 
 const fluid_sides: [FluidSide; 4] = [
     FluidSide {
-        side: Side::north,
+        side: Side::North,
         normal: [0, -1],
         left: 0,
         right: 3,
@@ -2233,7 +2233,7 @@ const fluid_sides: [FluidSide; 4] = [
         right_offset: [1.0, 0.0],
     },
     FluidSide {
-        side: Side::south,
+        side: Side::South,
         normal: [0, 1],
         left: 2,
         right: 1,
@@ -2241,7 +2241,7 @@ const fluid_sides: [FluidSide; 4] = [
         right_offset: [0.0, 1.0],
     },
     FluidSide {
-        side: Side::west,
+        side: Side::West,
         normal: [-1, 0],
         left: 1,
         right: 0,
@@ -2249,7 +2249,7 @@ const fluid_sides: [FluidSide; 4] = [
         right_offset: [0.0, 0.0],
     },
     FluidSide {
-        side: Side::east,
+        side: Side::East,
         normal: [1, 0],
         left: 3,
         right: 2,
@@ -2279,14 +2279,14 @@ fn build_fluid(
 
     if id.should_render_face(
         world_map.get_block(pos.offset(0, 1, 0)),
-        Side::up,
+        Side::Up,
         options.fancy,
     ) {
-        let angle = world::fluid::flow_angle(world_map, pos);
+        let angle = rosebed_fluid::fluid::flow_angle(world_map, pos);
         let tile = if angle.is_none() {
-            textures.get(Side::up)
+            textures.get(Side::Up)
         } else {
-            textures.get(Side::north)
+            textures.get(Side::North)
         };
         let uv = atlas::tile_uv(tile);
         let half: f32 = 8.0 / 256.0;
@@ -2318,10 +2318,10 @@ fn build_fluid(
 
     if id.should_render_face(
         world_map.get_block(pos.offset(0, -1, 0)),
-        Side::down,
+        Side::Down,
         options.fancy,
     ) {
-        let uv = atlas::tile_uv(textures.get(Side::down));
+        let uv = atlas::tile_uv(textures.get(Side::Down));
         let brightness = fluid_brightness(world_map, pos.offset(0, -1, 0), emitted);
         let color = shade_color(0.5 * brightness, colorizer::WHITE);
         mesh.quad(
@@ -2423,7 +2423,7 @@ pub fn build_block_at(
                 colorizer,
                 id,
                 metadata,
-                Side::up,
+                Side::Up,
                 climate.temperature,
                 climate.humidity,
             ),
@@ -2445,7 +2445,7 @@ pub fn build_block_at(
         build_fire(
             target,
             world_map,
-            tile_for(options, id.face_textures().get(Side::down)),
+            tile_for(options, id.face_textures().get(Side::Down)),
             own_brightness,
             pos,
             origin,
@@ -2456,7 +2456,7 @@ pub fn build_block_at(
     if id.shape() == world::block::Shape::Torch {
         build_torch(
             target,
-            tile_for(options, id.face_textures().get(Side::down)),
+            tile_for(options, id.face_textures().get(Side::Down)),
             metadata,
             bx,
             by,
@@ -2513,7 +2513,7 @@ pub fn build_block_at(
         let own_brightness = world::light::brightness_at(world_map, pos, emitted);
         build_ladder(
             target,
-            tile_for(options, id.face_textures().get(Side::down)),
+            tile_for(options, id.face_textures().get(Side::Down)),
             metadata,
             own_brightness,
             bx,
@@ -2654,10 +2654,10 @@ pub fn build_block_at(
     let mut textures = id.face_textures();
     if id == Block::log {
         let side_tile = block::log_side_tile(metadata);
-        textures.set(Side::north, side_tile);
-        textures.set(Side::south, side_tile);
-        textures.set(Side::west, side_tile);
-        textures.set(Side::east, side_tile);
+        textures.set(Side::North, side_tile);
+        textures.set(Side::South, side_tile);
+        textures.set(Side::West, side_tile);
+        textures.set(Side::East, side_tile);
     } else if id == Block::leaves {
         textures = FaceTextures::init_fill(block::leaf_tile(metadata, options.fancy));
     } else if id == Block::wool {
@@ -2679,10 +2679,10 @@ pub fn build_block_at(
     } else if id == Block::grass {
         let above = world_map.get_block(pos.offset(0, 1, 0));
         let side_tile = block::grass_side_tile_for(above);
-        textures.set(Side::north, side_tile);
-        textures.set(Side::south, side_tile);
-        textures.set(Side::west, side_tile);
-        textures.set(Side::east, side_tile);
+        textures.set(Side::North, side_tile);
+        textures.set(Side::South, side_tile);
+        textures.set(Side::West, side_tile);
+        textures.set(Side::East, side_tile);
     }
     textures = textures_for(options, textures);
 
@@ -2744,7 +2744,7 @@ pub fn build_block_at(
             continue;
         }
 
-        let partial_top = face.side == Side::up && height_scale != 1.0 && !id.is_liquid();
+        let partial_top = face.side == Side::Up && height_scale != 1.0 && !id.is_liquid();
         let brightness = if partial_top {
             world::light::brightness_at(world_map, pos, emitted)
         } else {
@@ -2785,7 +2785,7 @@ fn buried_cube(
     if !id.is_opaque_cube() || id.shape() != world::block::Shape::Cube || id == Block::slab_double {
         return false;
     }
-    if ly == 0 || ly + 1 >= Chunk::HEIGHT {
+    if ly == 0 || ly + 1 >= HEIGHT {
         return false;
     }
     let x = lx as u32;
@@ -2796,14 +2796,14 @@ fn buried_cube(
     {
         return false;
     }
-    if lx > 0 && lx + 1 < Chunk::WIDTH && lz > 0 && lz + 1 < Chunk::WIDTH {
+    if lx > 0 && lx + 1 < WIDTH && lz > 0 && lz + 1 < WIDTH {
         return chunk.get_block(x + 1, y, z).is_opaque_cube()
             && chunk.get_block(x - 1, y, z).is_opaque_cube()
             && chunk.get_block(x, y, z + 1).is_opaque_cube()
             && chunk.get_block(x, y, z - 1).is_opaque_cube();
     }
-    let wx = chunk.x * Chunk::WIDTH as i32 + lx as i32;
-    let wz = chunk.z * Chunk::WIDTH as i32 + lz as i32;
+    let wx = chunk.x * WIDTH as i32 + lx as i32;
+    let wz = chunk.z * WIDTH as i32 + lz as i32;
     let wy = ly as i32;
     view.get_block(BlockPos::new(wx + 1, wy, wz))
         .is_opaque_cube()
@@ -2838,16 +2838,16 @@ pub fn build_into(
         view.light_cache = Some(cache);
     }
 
-    let base_x = chunk.x * Chunk::WIDTH as i32;
-    let base_z = chunk.z * Chunk::WIDTH as i32;
+    let base_x = chunk.x * WIDTH as i32;
+    let base_z = chunk.z * WIDTH as i32;
 
-    for lx in 0..Chunk::WIDTH {
-        for lz in 0..Chunk::WIDTH {
+    for lx in 0..WIDTH {
+        for lz in 0..WIDTH {
             let climate = Climate {
                 temperature: f64::from(chunk.get_temperature(lx as u32, lz as u32)),
                 humidity: f64::from(chunk.get_humidity(lx as u32, lz as u32)),
             };
-            for ly in 0..Chunk::HEIGHT {
+            for ly in 0..HEIGHT {
                 let id = chunk.get_block(lx as u32, ly as u32, lz as u32);
                 if id == Block::air {
                     continue;
@@ -3082,8 +3082,8 @@ mod tests {
         let mut world_map = World::init();
 
         let chunk = world_map.create_chunk(0, 0);
-        for x in 0..Chunk::WIDTH {
-            for z in 0..Chunk::WIDTH {
+        for x in 0..WIDTH {
+            for z in 0..WIDTH {
                 chunk.set_block(x as u32, 0, z as u32, Block::stone);
             }
         }
@@ -3173,7 +3173,7 @@ mod tests {
     fn a_chunk_far_from_the_origin_keeps_full_precision_block_geometry() {
         let mut world_map = World::init();
 
-        let far = 59999999i32.div_euclid(Chunk::WIDTH as i32);
+        let far = 59999999i32.div_euclid(WIDTH as i32);
         world_map
             .create_chunk(far, far)
             .set_block(1, 1, 1, Block::stone);
@@ -3202,7 +3202,7 @@ mod tests {
     fn a_block_enclosed_far_from_the_origin_still_culls_every_face() {
         let mut world_map = World::init();
 
-        let far = 59999999i32.div_euclid(Chunk::WIDTH as i32);
+        let far = 59999999i32.div_euclid(WIDTH as i32);
         let chunk = world_map.create_chunk(far, far);
         for x in 1..4 {
             for y in 1..4 {
@@ -3455,8 +3455,8 @@ mod tests {
     fn only_the_grass_blocks_top_face_takes_the_biome_tint() {
         let table = vec![[100u8, 200, 50]; 256 * 256];
         let colorizer = Colorizer {
-            grass: &table,
-            foliage: &table,
+            grass: std::borrow::Cow::Borrowed(&table),
+            foliage: std::borrow::Cow::Borrowed(&table),
         };
 
         let mut world_map = World::init();
@@ -3480,8 +3480,8 @@ mod tests {
     fn birch_leaves_take_the_fixed_foliage_color_instead_of_the_biome_lookup() {
         let table = vec![[100u8, 200, 50]; 256 * 256];
         let colorizer = Colorizer {
-            grass: &table,
-            foliage: &table,
+            grass: std::borrow::Cow::Borrowed(&table),
+            foliage: std::borrow::Cow::Borrowed(&table),
         };
 
         let mut world_map = World::init();
@@ -3625,7 +3625,7 @@ mod tests {
 
         world::light::relight_chunk(&mut world_map, 0, 0);
         let view = ChunkView::around(&world_map, 0, 0);
-        let corners = smooth_brightness(&view, FACES[Side::up.index()], BlockPos::new(8, 0, 8), 0);
+        let corners = smooth_brightness(&view, FACES[Side::Up as usize], BlockPos::new(8, 0, 8), 0);
         for corner in corners {
             approx(1.0, corner, 1.0e-6);
         }
@@ -3640,7 +3640,7 @@ mod tests {
 
         world::light::relight_chunk(&mut world_map, 0, 0);
         let view = ChunkView::around(&world_map, 0, 0);
-        let corners = smooth_brightness(&view, FACES[Side::up.index()], BlockPos::new(8, 0, 8), 0);
+        let corners = smooth_brightness(&view, FACES[Side::Up as usize], BlockPos::new(8, 0, 8), 0);
 
         approx(1.0, corners[3], 1.0e-6);
         approx(1.0, corners[2], 1.0e-6);
@@ -3658,7 +3658,7 @@ mod tests {
 
         world::light::relight_chunk(&mut world_map, 0, 0);
         let view = ChunkView::around(&world_map, 0, 0);
-        let corners = smooth_brightness(&view, FACES[Side::up.index()], BlockPos::new(8, 0, 8), 0);
+        let corners = smooth_brightness(&view, FACES[Side::Up as usize], BlockPos::new(8, 0, 8), 0);
 
         let dark = world::light::brightness_at(&world_map, BlockPos::new(9, 1, 9), 0);
         approx((3.0 + dark) / 4.0, corners[0], 1.0e-6);
@@ -3677,7 +3677,7 @@ mod tests {
 
         world::light::relight_chunk(&mut world_map, 0, 0);
         let view = ChunkView::around(&world_map, 0, 0);
-        let corners = smooth_brightness(&view, FACES[Side::up.index()], BlockPos::new(8, 0, 8), 0);
+        let corners = smooth_brightness(&view, FACES[Side::Up as usize], BlockPos::new(8, 0, 8), 0);
 
         let dark = world::light::brightness_at(&world_map, BlockPos::new(9, 1, 8), 0);
         assert!(world::light::brightness_at(&world_map, BlockPos::new(9, 1, 9), 0) > dark);
@@ -3689,14 +3689,14 @@ mod tests {
         let mut world_map = World::init();
 
         let near = world_map.create_chunk(0, 0);
-        for x in 0..Chunk::WIDTH {
-            for z in 0..Chunk::WIDTH {
+        for x in 0..WIDTH {
+            for z in 0..WIDTH {
                 near.set_block(x as u32, 0, z as u32, Block::stone);
             }
         }
         let far = world_map.create_chunk(1, 0);
-        for x in 0..Chunk::WIDTH {
-            for z in 0..Chunk::WIDTH {
+        for x in 0..WIDTH {
+            for z in 0..WIDTH {
                 far.set_block(x as u32, 0, z as u32, Block::stone);
             }
         }
@@ -3704,7 +3704,7 @@ mod tests {
         world::light::relight_chunk(&mut world_map, 0, 0);
         let unlit_neighbour = {
             let view = ChunkView::around(&world_map, 0, 0);
-            smooth_brightness(&view, FACES[Side::up.index()], BlockPos::new(15, 0, 8), 0)
+            smooth_brightness(&view, FACES[Side::Up as usize], BlockPos::new(15, 0, 8), 0)
         };
         assert!(unlit_neighbour[1] < 1.0);
         assert!(unlit_neighbour[0] < 1.0);
@@ -3712,11 +3712,11 @@ mod tests {
         world::light::relight_chunk(&mut world_map, 1, 0);
         let lit_neighbour = {
             let view = ChunkView::around(&world_map, 0, 0);
-            smooth_brightness(&view, FACES[Side::up.index()], BlockPos::new(15, 0, 8), 0)
+            smooth_brightness(&view, FACES[Side::Up as usize], BlockPos::new(15, 0, 8), 0)
         };
         let interior = {
             let view = ChunkView::around(&world_map, 0, 0);
-            smooth_brightness(&view, FACES[Side::up.index()], BlockPos::new(8, 0, 8), 0)
+            smooth_brightness(&view, FACES[Side::Up as usize], BlockPos::new(8, 0, 8), 0)
         };
         for (seam, inside) in lit_neighbour.into_iter().zip(interior) {
             approx(1.0, seam, 1.0e-6);
@@ -3906,7 +3906,7 @@ mod tests {
 
         let mesh = torch_mesh(&mut world_map, 5);
 
-        let uv = atlas::tile_uv(Block::torch.face_textures().get(Side::down));
+        let uv = atlas::tile_uv(Block::torch.face_textures().get(Side::Down));
         for v in &mesh.solid.vertices {
             assert!(v.u >= uv.u0 - 1.0e-6 && v.u <= uv.u1 + 1.0e-6);
             assert!(v.v >= uv.v0 - 1.0e-6 && v.v <= uv.v1 + 1.0e-6);
@@ -3921,8 +3921,8 @@ mod tests {
     fn fancy_graphics_lays_a_biome_tinted_overlay_over_each_grass_side() {
         let table = vec![[100u8, 200, 50]; 256 * 256];
         let colorizer = Colorizer {
-            grass: &table,
-            foliage: &table,
+            grass: std::borrow::Cow::Borrowed(&table),
+            foliage: std::borrow::Cow::Borrowed(&table),
         };
 
         let mut world_map = World::init();
@@ -3964,8 +3964,8 @@ mod tests {
     fn snow_on_top_swaps_the_grass_sides_for_the_snow_side_overlay_and_all() {
         let table = vec![[100u8, 200, 50]; 256 * 256];
         let colorizer = Colorizer {
-            grass: &table,
-            foliage: &table,
+            grass: std::borrow::Cow::Borrowed(&table),
+            foliage: std::borrow::Cow::Borrowed(&table),
         };
 
         let mut world_map = World::init();
@@ -4022,7 +4022,7 @@ mod tests {
             Options::default(),
         );
 
-        let uv = atlas::tile_uv(Block::snow_layer.face_textures().get(Side::north));
+        let uv = atlas::tile_uv(Block::snow_layer.face_textures().get(Side::North));
         let slice = uv.v1 - (uv.v1 - uv.v0) * Block::snow_layer.height_scale();
 
         let mut sides: usize = 0;
@@ -4100,7 +4100,7 @@ mod tests {
 
         let mesh = door_mesh(&mut world_map, 1);
 
-        let uv = atlas::tile_uv(Block::door_wood.face_textures().get(Side::north));
+        let uv = atlas::tile_uv(Block::door_wood.face_textures().get(Side::North));
         let slice = (uv.u1 - uv.u0) * block::door_thickness;
 
         let west = &mesh.solid.vertices[4 * 4..][0..4];
@@ -4121,7 +4121,7 @@ mod tests {
 
         let mesh = door_mesh(&mut world_map, 1);
 
-        let uv = atlas::tile_uv(Block::door_wood.face_textures().get(Side::north));
+        let uv = atlas::tile_uv(Block::door_wood.face_textures().get(Side::North));
         let north = uv_at_lowest_x(&mesh.solid.vertices[2 * 4..][0..4]);
         let south = uv_at_lowest_x(&mesh.solid.vertices[3 * 4..][0..4]);
 
@@ -4192,7 +4192,7 @@ mod tests {
 
         let mesh = trapdoor_mesh(&mut world_map, 0, Options::default());
 
-        let uv = atlas::tile_uv(Block::trapdoor.face_textures().get(Side::north));
+        let uv = atlas::tile_uv(Block::trapdoor.face_textures().get(Side::North));
         let slice = (uv.v1 - uv.v0) * block::trapdoor_thickness;
 
         let north = &mesh.solid.vertices[2 * 4..][0..4];
@@ -4285,7 +4285,7 @@ mod tests {
             Options::default(),
         );
 
-        let uv = atlas::tile_uv(block::slab_textures(block::slab_stone).get(Side::north));
+        let uv = atlas::tile_uv(block::slab_textures(block::slab_stone).get(Side::North));
         let middle = uv.v1 - (uv.v1 - uv.v0) * 0.5;
 
         let mut sides: usize = 0;
@@ -4364,7 +4364,7 @@ mod tests {
             Options::default(),
         );
 
-        let uv = atlas::tile_uv(block::slab_textures(block::slab_wood).get(Side::up));
+        let uv = atlas::tile_uv(block::slab_textures(block::slab_wood).get(Side::Up));
         let mut matched = false;
         for vertex in &mesh.solid.vertices {
             if vertex.y == 1.5 && (vertex.u - uv.u0).abs() < 1.0e-6 {
@@ -4610,7 +4610,7 @@ mod tests {
         approx(block::trapdoor_thickness / 2.0, highest, 1.0e-6);
         approx(0.5, widest, 1.0e-6);
 
-        let uv = atlas::tile_uv(id.face_textures().get(Side::north));
+        let uv = atlas::tile_uv(id.face_textures().get(Side::North));
         let north = &mesh.vertices[2 * 4..][0..4];
         let mut v_low = f32::MAX;
         let mut v_high = -f32::MAX;
@@ -4631,7 +4631,7 @@ mod tests {
         let _ = world_map.create_chunk(0, 0);
 
         let mut mesh = MeshBuilder::default();
-        piston_head_mesh(&world_map, block::piston_facing_value(Side::up), &mut mesh);
+        piston_head_mesh(&world_map, block::piston_facing_value(Side::Up), &mut mesh);
 
         let height = mesh_extent(&mesh, 1);
         approx(1.0, height[1], 1.0e-6);
@@ -4666,7 +4666,7 @@ mod tests {
         let mut world_map = World::init();
         let _ = world_map.create_chunk(0, 0);
 
-        let metadata = block::piston_facing_value(Side::east) | block::piston_flag;
+        let metadata = block::piston_facing_value(Side::East) | block::piston_flag;
         let mut mesh = MeshBuilder::default();
         let view = ChunkView::around(&world_map, 0, 0);
         build_bounded_box_turned(
@@ -4675,7 +4675,7 @@ mod tests {
             Block::piston,
             block::piston_base_bounds(metadata),
             block::piston_base_textures(Block::piston, metadata),
-            Some(Side::east),
+            Some(Side::East),
             BlockPos::new(0, 0, 0),
             [0.0, 0.0, 0.0],
             Options::default(),
@@ -4701,7 +4701,7 @@ mod tests {
         let mut mesh = MeshBuilder::default();
         build_piston_shaft(
             &mut mesh,
-            block::piston_facing_value(Side::east),
+            block::piston_facing_value(Side::East),
             piston_shaft_length,
             [0.0, 0.0, 0.0],
             block::piston_side_tile,
@@ -4755,7 +4755,7 @@ mod tests {
         let mut mesh = MeshBuilder::default();
         build_piston_shaft(
             &mut mesh,
-            block::piston_facing_value(Side::up),
+            block::piston_facing_value(Side::Up),
             piston_shaft_length,
             [0.0, 0.0, 0.0],
             block::piston_side_tile,
@@ -4782,7 +4782,7 @@ mod tests {
         let mut mesh = MeshBuilder::default();
         build_piston_shaft(
             &mut mesh,
-            block::piston_facing_value(Side::up),
+            block::piston_facing_value(Side::Up),
             0.5,
             [0.0, 0.0, 0.0],
             block::piston_side_tile,
@@ -4807,15 +4807,15 @@ mod tests {
             &mut retracted,
             &view,
             Block::piston,
-            block::piston_base_bounds(block::piston_facing_value(Side::up)),
-            block::piston_base_textures(Block::piston, block::piston_facing_value(Side::up)),
+            block::piston_base_bounds(block::piston_facing_value(Side::Up)),
+            block::piston_base_textures(Block::piston, block::piston_facing_value(Side::Up)),
             BlockPos::new(0, 0, 0),
             [0.0, 0.0, 0.0],
             Options::default(),
         );
 
         let mut extended = MeshBuilder::default();
-        let meta = block::piston_facing_value(Side::up) | block::piston_flag;
+        let meta = block::piston_facing_value(Side::Up) | block::piston_flag;
         build_bounded_box(
             &mut extended,
             &view,
@@ -5133,9 +5133,9 @@ mod tests {
 
         let mesh = fire_mesh(&mut world_map, Block::stone);
 
-        let near = atlas::tile_uv(Block::fire.face_textures().get(Side::down));
+        let near = atlas::tile_uv(Block::fire.face_textures().get(Side::Down));
         let far =
-            atlas::tile_uv(Block::fire.face_textures().get(Side::down) + atlas::TILES_PER_ROW);
+            atlas::tile_uv(Block::fire.face_textures().get(Side::Down) + atlas::TILES_PER_ROW as u8);
 
         let mut near_rows: usize = 0;
         let mut far_rows: usize = 0;

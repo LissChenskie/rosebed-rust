@@ -1,13 +1,17 @@
 //! PORT-STUB: the `src/world/portal.zig` pieces the mesher calls:
 //! `spansX`, `bounds`, `facesNeighbour` and `tryCreate`.
+//!
+//! `rosebed-nether::portal` is the real port, but it takes the nether crate's
+//! own local shim `World`/`Block`/`Side` types, not the real
+//! `rosebed-world`/`rosebed-block` ones the mesher reads through. These four
+//! functions are kept as a thin adapter over the real types instead.
 
 #![allow(non_upper_case_globals)]
 
+use rosebed_block::block::{Block, Bounds, Side, portal_bounds};
 use rosebed_core::world::block_pos::BlockPos;
 
-use super::BlockSource;
-use super::block::{Block, Bounds, Side, portal_bounds};
-use super::world::World;
+use super::{BlockSource, World};
 
 pub const frame_width: i32 = 2;
 pub const frame_height: i32 = 3;
@@ -44,9 +48,9 @@ pub fn faces_neighbour(world_map: &impl BlockSource, pos: BlockPos, side: Side) 
             && block_at(world_map, pos.offset(0, 0, 2)) != Block::portal);
 
     match side {
-        Side::west | Side::east => along_x,
-        Side::north | Side::south => along_z,
-        Side::down | Side::up => false,
+        Side::West | Side::East => along_x,
+        Side::North | Side::South => along_z,
+        Side::Down | Side::Up => false,
     }
 }
 

@@ -1,6 +1,6 @@
-//! PORT-STUB: local shims for the dependencies of `chunk_mesher.zig` that are
-//! not ported to Rust yet. Only the pieces the mesher uses are reproduced,
-//! faithful to the real Zig sources.
+//! PORT-STUB: thin adapters for the `src/world/` dependencies of
+//! `chunk_mesher.zig` that do not line up one-to-one with the real workspace
+//! crates. Everything that could be replaced now comes from the real ports;
+//! each adapter in [`world`] carries the exact reason it is still here.
 
-pub mod render;
 pub mod world;
