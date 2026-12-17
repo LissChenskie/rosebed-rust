@@ -233,6 +233,7 @@ dependencies = [
 name = "rosebed-animal"
 version = "0.1.0"
 dependencies = [
+ "rosebed-assets",
  "rosebed-block",
  "rosebed-chunk",
  "rosebed-core",
