@@ -589,6 +589,7 @@ dependencies = [
  "rosebed-block",
  "rosebed-chunk",
  "rosebed-core",
+ "rosebed-light",
 ]
 
 [[package]]
@@ -818,6 +819,7 @@ dependencies = [
  "rosebed-assets",
  "rosebed-bed-tnt",
  "rosebed-block",
+ "rosebed-chunk",
  "rosebed-core",
  "rosebed-entity-nbt",
 ]
@@ -930,9 +932,7 @@ dependencies = [
  "rosebed-block",
  "rosebed-chunk",
  "rosebed-core",
- "rosebed-inventory",
  "rosebed-item",
- "rosebed-stats",
 ]
 
 [[package]]
@@ -1011,6 +1011,7 @@ dependencies = [
 name = "rosebed-item"
 version = "0.1.0"
 dependencies = [
+ "rosebed-block",
  "rosebed-core",
 ]
 
@@ -1254,6 +1255,8 @@ dependencies = [
  "rosebed-block",
  "rosebed-chunk",
  "rosebed-core",
+ "rosebed-item",
+ "rosebed-world",
 ]
 
 [[package]]

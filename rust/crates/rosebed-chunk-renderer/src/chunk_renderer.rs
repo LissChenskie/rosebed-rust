@@ -7,20 +7,21 @@
 //! The port follows the rest of the Rust port where Rust differs:
 //! - the GL entry points come from the workspace [`rosebed_gl::Gl`] trait,
 //!   threaded through as `&mut dyn Gl`;
-//! - allocation failures abort, so only [`ChunkRenderer::flush`] can fail, with
-//!   [`chunk_mesher::BuildError`];
+//! - allocation failures abort; the real mesher is infallible, so
+//!   [`ChunkRenderer::flush`]'s [`chunk_mesher::BuildError`] is never produced
+//!   (the `Result` is kept for its callers);
 //! - `std.AutoHashMapUnmanaged` becomes [`HashMap`]/[`HashSet`];
 //! - Zig's explicit `deinit` calls become drops where the original only frees
 //!   memory.
 //!
-//! Adapters marked `PORT-STUB:` stand in for modules that are still being
-//! ported.
+//! Only the rebuild-deadline clock is still adapted, marked `PORT-STUB:` with
+//! the exact reason.
 
 use std::cmp::Ordering;
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
-use rosebed_chunk::chunk::{Chunk, HEIGHT, WIDTH};
+use rosebed_chunk::chunk::{HEIGHT, WIDTH};
 use rosebed_core::math::Frustum;
 use rosebed_gl::constants::{ANY_SAMPLES_PASSED, FALSE, QUERY_RESULT, QUERY_RESULT_AVAILABLE, TRUE};
 use rosebed_gl::{GLenum, GLsizei, GLuint, Gl};
@@ -33,45 +34,32 @@ use crate::gpu_mesh::GpuMesh;
 
 // PORT-STUB: `sdl3.timer.getNanosecondsSinceInit` is only compiled in
 // `rosebed-sdl3` with its `runtime` feature, which requires linking SDL3; the
-// workspace default is `no-link`, so this crate must not enable it. The ported
-// epoch clock (`rosebed_sdl3::time::Time::get_current`, pure Rust) behaves the
-// same for the deadline comparisons in [`ChunkRenderer::flush`].
+// workspace default is `no-link`, so this crate cannot call it. The pure-Rust
+// epoch clock (`rosebed_sdl3::time::Time::get_current`) keeps the deadline
+// comparisons in [`ChunkRenderer::flush`] working when the caller derives its
+// deadline from the same clock (as the tests do), but it is not SDL's tick
+// epoch: a runtime caller passing an SDL-based deadline (rosebed-client-app
+// does) always sees it as past, so distant rebuilds stay capped at the batch
+// size instead of spending the frame budget.
 fn now_ns() -> u64 {
     rosebed_sdl3::time::Time::get_current()
         .map(|time| time.value as u64)
         .unwrap_or(0)
 }
 
-// PORT-STUB: `rosebed-chunk-mesher`'s `build_into` still takes its own shim
-// `World`/`Chunk`/`Colorizer` types (`rosebed_chunk_mesher::shims`), not the
-// real `rosebed-world`, `rosebed-chunk` and `rosebed-render-gl` values this
-// renderer holds, so it cannot be called with this world without deep-copying
-// and converting every chunk. The scratch `Mesh`, `Options` and buffer
-// handling are the real crate's; only the call stays adapted here.
+// The mesher is the real workspace port: it already takes `rosebed-world`'s
+// `World`, `rosebed-chunk`'s `Chunk` and `rosebed-render-gl`'s `Colorizer`, so
+// the renderer calls it directly.
 pub mod chunk_mesher {
-    pub use rosebed_chunk_mesher::chunk_mesher::{Mesh, Options};
+    pub use rosebed_chunk_mesher::chunk_mesher::{Mesh, Options, build_into};
 
-    use super::{Chunk, Colorizer, World};
-
-    /// The non-allocation errors `buildInto` can produce; the original's
-    /// inferred error set includes `NoSuchCorner`.
+    /// The error type of [`ChunkRenderer::flush`], kept for its callers.
+    /// `build_into` is infallible in the Rust port: allocation failures abort,
+    /// and Zig's `NoSuchCorner` only occurs in the mesher's own test helper,
+    /// so no value of this type is ever produced.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub enum BuildError {
         NoSuchCorner,
-    }
-
-    /// `chunk_mesher.buildInto`. PORT-STUB: see the module comment; this
-    /// clears the scratch mesh exactly as the original does before it starts.
-    pub fn build_into(
-        mesh: &mut Mesh,
-        world_map: &World,
-        chunk: &Chunk,
-        colorizer: &Colorizer<'_>,
-        options: Options,
-    ) -> Result<(), BuildError> {
-        let _ = (world_map, chunk, colorizer, options);
-        mesh.clear_retaining_capacity();
-        Ok(())
     }
 }
 
@@ -286,13 +274,7 @@ impl ChunkRenderer {
                 continue;
             };
 
-            chunk_mesher::build_into(
-                &mut self.scratch,
-                world_map,
-                chunk,
-                colorizer,
-                options,
-            )?;
+            chunk_mesher::build_into(&mut self.scratch, world_map, chunk, colorizer, options);
 
             match self.meshes.entry(entry.coord) {
                 Entry::Occupied(mut slot) => {
@@ -788,6 +770,40 @@ mod tests {
 
         assert!(!renderer.dirty.contains(&ChunkCoord { x: 0, z: 0 }));
         assert!(!renderer.dirty.contains(&ChunkCoord { x: 0, z: 1 }));
+
+        world_map.deinit();
+        renderer.deinit(&mut gl);
+    }
+
+    #[test]
+    fn a_flush_meshes_a_loaded_chunk_with_the_real_mesher() {
+        use rosebed_chunk_mesher::shims::world::block::Block;
+
+        let mut gl = NullGl;
+        let mut renderer = ChunkRenderer::default();
+        let mut world_map = World::init();
+        world_map
+            .create_chunk(0, 0)
+            .set_block(8, 1, 8, Block::stone);
+        renderer.mark_dirty(0, 0);
+
+        let rebuilt = renderer
+            .flush(
+                &mut gl,
+                &world_map,
+                &UNTINTED,
+                chunk_mesher::Options::default(),
+                8.0,
+                8.0,
+                0,
+            )
+            .unwrap();
+
+        assert_eq!(1, rebuilt);
+        assert!(renderer.has_mesh(0, 0));
+        // A lone stone cube shows all six faces, four vertices each.
+        assert_eq!(6 * 4, renderer.scratch.solid.vertices.len());
+        assert!(renderer.scratch.translucent.vertices.is_empty());
 
         world_map.deinit();
         renderer.deinit(&mut gl);
