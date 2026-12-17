@@ -817,7 +817,7 @@ pub mod shim {
             }
 
             fn placedBlock(self) -> Option<block::Block> {
-                self.placed_block().map(|id| block::Block::fromId(id.raw()))
+                self.placed_block().map(|id| block::Block::from_id(id.id()))
             }
 
             fn eql(self, other: Item) -> bool {
@@ -1484,7 +1484,7 @@ pub mod shim {
                                     continue;
                                 }
                                 top = y as u8;
-                                target.set_block(x, y, z, rosebed_map::map::Block(id.id()));
+                                target.set_block(x, y, z, rosebed_map::map::Block::from_id(id.id()));
                             }
                             target.set_height_value(x, z, top);
                         }
@@ -4277,10 +4277,11 @@ pub mod shim {
     /// routed through the `gl::with` bridge. `GpuMesh` and `ChunkRenderer`
     /// (`rosebed-chunk-renderer`), `SkyRenderer` (`rosebed-sky`) and the
     /// screens whose drawing only needs the real `Ui` (`rosebed-screens-*`)
-    /// are real as well. What remains adapted here is the shader handle, and
-    /// the screens still typed to the app's own `Settings`/`Stats`/
-    /// `Inventory`/sign models or to `rosebed-screens-misc`'s local `Ui`
-    /// shim, each marked `PORT-STUB` with its reason.
+    /// are real as well, including the title and texture-pack screens from
+    /// `rosebed-screens-misc`. What remains adapted here is the shader
+    /// handle, and the screens still typed to the app's own
+    /// `Settings`/`Stats`/`Inventory`/sign models, each marked `PORT-STUB`
+    /// with its reason.
     pub mod render {
         use super::*;
 
@@ -6141,10 +6142,13 @@ pub mod shim {
             // app's real `Ui` and the GL calls go through `gl::with`.
             pub use rosebed_screens_simple::{confirm, death, loading, mojang};
 
+            // The title screen is the real port in `rosebed-screens-misc`;
+            // this adapter keeps the app's enum names and routes the GL draw
+            // through `gl::with`.
             pub mod title {
                 use super::*;
 
-                #[derive(Clone, Copy, PartialEq, Eq)]
+                #[derive(Clone, Copy, Debug, PartialEq, Eq)]
                 pub enum Action {
                     singleplayer,
                     multiplayer,
@@ -6154,26 +6158,47 @@ pub mod shim {
                     github,
                 }
 
-                pub fn actionAt(
-                    _mouse_x: f32,
-                    _mouse_y: f32,
-                    _res: gui::Scaled,
-                ) -> Option<Action> {
-                    None
+                impl From<rosebed_screens_misc::title::Action> for Action {
+                    fn from(action: rosebed_screens_misc::title::Action) -> Action {
+                        use rosebed_screens_misc::title::Action as Ported;
+                        match action {
+                            Ported::Singleplayer => Action::singleplayer,
+                            Ported::Multiplayer => Action::multiplayer,
+                            Ported::TexturePacks => Action::texture_packs,
+                            Ported::Options => Action::options,
+                            Ported::Quit => Action::quit,
+                            Ported::Github => Action::github,
+                        }
+                    }
+                }
+
+                pub fn actionAt(mouse_x: f32, mouse_y: f32, res: gui::Scaled) -> Option<Action> {
+                    rosebed_screens_misc::title::action_at(mouse_x, mouse_y, res).map(Action::from)
                 }
 
                 pub fn draw(
-                    _ui: Ui,
-                    _splash: &str,
-                    _now_ms: u64,
-                    _github_icon: Option<Atlas>,
+                    ui: Ui,
+                    splash: &str,
+                    now_ms: u64,
+                    github_icon: Option<Atlas>,
                 ) -> Result<()> {
+                    gl::with(|gl| {
+                        rosebed_screens_misc::title::draw(
+                            gl,
+                            &ui,
+                            splash.as_bytes(),
+                            now_ms,
+                            github_icon,
+                        )
+                    });
                     Ok(())
                 }
             }
-
             pub use rosebed_screens_world::select_world;
 
+            // The texture-pack list is the real port in
+            // `rosebed-screens-misc`; this adapter keeps the app's hit names
+            // and routes the GL draw through `gl::with`.
             pub mod texture_packs {
                 use super::*;
 
@@ -6184,47 +6209,72 @@ pub mod shim {
                     done,
                 }
 
-                pub const entry_height: f32 = 36.0;
-
-                pub fn scrollbarAt(
-                    _mouse_x: f32,
-                    _mouse_y: f32,
-                    _res: gui::Scaled,
-                    _count: usize,
-                ) -> bool {
-                    false
+                impl From<rosebed_screens_misc::texture_packs::Hit> for Hit {
+                    fn from(hit: rosebed_screens_misc::texture_packs::Hit) -> Hit {
+                        use rosebed_screens_misc::texture_packs::Hit as Ported;
+                        match hit {
+                            Ported::Entry(index) => Hit::entry(index),
+                            Ported::OpenFolder => Hit::open_folder,
+                            Ported::Done => Hit::done,
+                        }
+                    }
                 }
 
-                pub fn clampScroll(_res: gui::Scaled, _count: usize, scroll: f32) -> f32 {
-                    scroll.max(0.0)
+                pub const entry_height: f32 =
+                    rosebed_screens_misc::texture_packs::ENTRY_HEIGHT;
+
+                pub fn scrollbarAt(
+                    mouse_x: f32,
+                    mouse_y: f32,
+                    res: gui::Scaled,
+                    count: usize,
+                ) -> bool {
+                    rosebed_screens_misc::texture_packs::scrollbar_at(mouse_x, mouse_y, res, count)
+                }
+
+                pub fn clampScroll(res: gui::Scaled, count: usize, scroll: f32) -> f32 {
+                    rosebed_screens_misc::texture_packs::clamp_scroll(res, count, scroll)
                 }
 
                 pub fn dragScroll(
-                    _res: gui::Scaled,
-                    _count: usize,
+                    res: gui::Scaled,
+                    count: usize,
                     scroll: f32,
                     dy: f32,
                 ) -> f32 {
-                    (scroll - dy).max(0.0)
+                    rosebed_screens_misc::texture_packs::drag_scroll(res, count, scroll, dy)
                 }
 
                 pub fn hitAt(
-                    _mouse_x: f32,
-                    _mouse_y: f32,
-                    _res: gui::Scaled,
-                    _count: usize,
-                    _scroll: f32,
+                    mouse_x: f32,
+                    mouse_y: f32,
+                    res: gui::Scaled,
+                    count: usize,
+                    scroll: f32,
                 ) -> Option<Hit> {
-                    None
+                    rosebed_screens_misc::texture_packs::hit_at(
+                        mouse_x, mouse_y, res, count, scroll,
+                    )
+                    .map(Hit::from)
                 }
 
                 pub fn draw(
-                    _ui: Ui,
-                    _packs: &[texture_pack::Pack],
-                    _thumbnails: &[Atlas],
-                    _selected: Option<usize>,
-                    _scroll: f32,
+                    ui: Ui,
+                    packs: &[texture_pack::Pack],
+                    thumbnails: &[Atlas],
+                    selected: Option<usize>,
+                    scroll: f32,
                 ) -> Result<()> {
+                    gl::with(|gl| {
+                        rosebed_screens_misc::texture_packs::draw(
+                            gl,
+                            &ui,
+                            packs,
+                            thumbnails,
+                            selected,
+                            scroll,
+                        )
+                    });
                     Ok(())
                 }
             }
@@ -14996,6 +15046,69 @@ pub fn quit(app_state: Option<&mut AppState>, _result: sdl3::AppResult) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn title_buttons_hit_their_actions() {
+        use render::screen::title::{actionAt, Action};
+
+        let res = render::gui::scaled_resolution(854.0, 480.0, 1.0);
+        assert_eq!(1.0, res.factor);
+
+        // The menu column is centred and starts a quarter of the way down,
+        // exactly like `rosebed_screens_misc::title`.
+        let cx = (res.width / 2.0).floor();
+        let top = (res.height / 4.0).floor() + 48.0;
+        let at = |x: f32, y: f32| actionAt(x * res.factor, y * res.factor, res);
+
+        assert_eq!(Some(Action::singleplayer), at(cx, top + 10.0));
+        assert_eq!(Some(Action::multiplayer), at(cx, top + 34.0));
+        assert_eq!(Some(Action::texture_packs), at(cx, top + 58.0));
+        // Options and Quit share the bottom row, side by side.
+        assert_eq!(Some(Action::options), at(cx - 51.0, top + 94.0));
+        assert_eq!(Some(Action::quit), at(cx + 51.0, top + 94.0));
+        assert_eq!(None, at(cx, top + 200.0));
+        assert_eq!(None, at(cx - 300.0, top + 10.0));
+    }
+
+    #[test]
+    fn title_actions_agree_with_the_ported_screen() {
+        use render::screen::title::Action;
+        use rosebed_screens_misc::title::Action as PortedAction;
+
+        let pairs = [
+            (PortedAction::Singleplayer, Action::singleplayer),
+            (PortedAction::Multiplayer, Action::multiplayer),
+            (PortedAction::TexturePacks, Action::texture_packs),
+            (PortedAction::Options, Action::options),
+            (PortedAction::Quit, Action::quit),
+            (PortedAction::Github, Action::github),
+        ];
+        for (ported, app) in pairs {
+            assert_eq!(app, Action::from(ported));
+        }
+    }
+
+    #[test]
+    fn texture_pack_hits_agree_with_the_ported_screen() {
+        use render::screen::texture_packs::Hit;
+        use rosebed_screens_misc::texture_packs::Hit as Ported;
+
+        assert!(matches!(Hit::from(Ported::Entry(3)), Hit::entry(3)));
+        assert!(matches!(Hit::from(Ported::OpenFolder), Hit::open_folder));
+        assert!(matches!(Hit::from(Ported::Done), Hit::done));
+
+        assert_eq!(
+            render::screen::texture_packs::entry_height,
+            rosebed_screens_misc::texture_packs::ENTRY_HEIGHT
+        );
+        let res = render::gui::scaled_resolution(854.0, 480.0, 1.0);
+        for count in [0usize, 3, 40] {
+            assert_eq!(
+                rosebed_screens_misc::texture_packs::clamp_scroll(res, count, 25.0),
+                render::screen::texture_packs::clampScroll(res, count, 25.0)
+            );
+        }
+    }
 
     #[test]
     fn a_sound_outside_the_fade_distance_never_reaches_the_sound_system() {
