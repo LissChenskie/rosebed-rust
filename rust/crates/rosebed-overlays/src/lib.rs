@@ -4,17 +4,15 @@
 //! full-screen quad draw), [`portal_overlay`], [`pumpkin_blur`] and
 //! [`underwater`].
 //!
-//! The overlays draw through `gl`, `Atlas`, `GpuMesh`, `MeshBuilder`, `Shader`
-//! and `TextureFx`, none of which are ported yet in this crate's dependency
-//! set. [`shims`] carries the smallest local extraction of exactly what these
-//! modules use, each marked `PORT-STUB:`.
+//! The overlays draw through the workspace [`rosebed_gl::Gl`] trait and the
+//! real `Shader` (`rosebed-render-gl`), `Atlas` (`rosebed-atlas`), `GpuMesh`
+//! (`rosebed-chunk-renderer`) and `MeshBuilder` (`rosebed-render-core`) types,
+//! so callers pass the same objects the rest of the render code uses.
 
 pub mod overlay;
 pub mod portal_overlay;
 pub mod pumpkin_blur;
 pub mod underwater;
-
-pub mod shims;
 
 #[cfg(test)]
 pub(crate) mod test_support;

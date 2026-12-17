@@ -544,6 +544,7 @@ dependencies = [
  "rosebed-block",
  "rosebed-chunk",
  "rosebed-core",
+ "rosebed-entity",
  "rosebed-held-item",
  "rosebed-item",
  "rosebed-mob-model",

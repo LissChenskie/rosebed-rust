@@ -4,9 +4,12 @@
 //! submerged. The four-tile texture drifts with the view direction and is
 //! tinted by the local brightness.
 
+use rosebed_atlas::atlas::Atlas;
+use rosebed_gl::Gl;
+use rosebed_render_gl::shader::Shader;
+
 use crate::clamp;
 use crate::overlay;
-use crate::shims::{atlas::Atlas, gl::Gl, gpu_mesh::GpuMeshBackend, shader::Shader};
 
 /// `tiles` in the original: how many texture repeats fit on screen.
 const TILES: f32 = 4.0;
@@ -16,22 +19,20 @@ const DRIFT: f32 = 64.0;
 const ALPHA: u8 = 128;
 
 /// `underwater.draw`.
-pub fn draw<C>(
-    ctx: &mut C,
-    shader: &dyn Shader,
-    texture: &dyn Atlas,
+pub fn draw(
+    gl: &mut dyn Gl,
+    shader: &Shader,
+    texture: &Atlas,
     yaw: f32,
     pitch: f32,
     brightness: f32,
-) where
-    C: Gl + GpuMeshBackend,
-{
+) {
     let u = -yaw / DRIFT;
     let v = pitch / DRIFT;
     let level: u8 = (clamp(brightness, 0.0, 1.0) * 255.0) as u8;
 
     overlay::draw_quad(
-        ctx,
+        gl,
         shader,
         texture,
         [
@@ -48,16 +49,12 @@ pub fn draw<C>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{Call, MockAtlas, MockContext, MockShader, uploaded};
+    use crate::test_support::{Call, MockGl, mock_atlas, mock_shader, uploaded};
 
     fn draw_vertices(yaw: f32, pitch: f32, brightness: f32) -> (Vec<[f32; 2]>, [u8; 4]) {
-        let mut ctx = MockContext::default();
-        let shader = MockShader {
-            log: ctx.log.clone(),
-        };
-        let atlas = MockAtlas {
-            log: ctx.log.clone(),
-        };
+        let mut ctx = MockGl::default();
+        let shader = mock_shader(&ctx.log);
+        let atlas = mock_atlas();
 
         draw(&mut ctx, &shader, &atlas, yaw, pitch, brightness);
 
@@ -72,16 +69,10 @@ mod tests {
     fn the_texture_drifts_against_yaw_and_with_pitch() {
         // yaw = -64 gives u = 1, pitch = 64 gives v = 1.
         let (uvs, _) = draw_vertices(-64.0, 64.0, 1.0);
-        assert_eq!(
-            vec![[5.0, 5.0], [1.0, 5.0], [1.0, 1.0], [5.0, 1.0]],
-            uvs
-        );
+        assert_eq!(vec![[5.0, 5.0], [1.0, 5.0], [1.0, 1.0], [5.0, 1.0]], uvs);
 
         let (uvs, _) = draw_vertices(-32.0, -128.0, 1.0);
-        assert_eq!(
-            vec![[4.5, 2.0], [0.5, 2.0], [0.5, -2.0], [4.5, -2.0]],
-            uvs
-        );
+        assert_eq!(vec![[4.5, 2.0], [0.5, 2.0], [0.5, -2.0], [4.5, -2.0]], uvs);
     }
 
     #[test]
@@ -94,13 +85,9 @@ mod tests {
 
     #[test]
     fn depth_is_written_so_the_depth_mask_is_left_alone() {
-        let mut ctx = MockContext::default();
-        let shader = MockShader {
-            log: ctx.log.clone(),
-        };
-        let atlas = MockAtlas {
-            log: ctx.log.clone(),
-        };
+        let mut ctx = MockGl::default();
+        let shader = mock_shader(&ctx.log);
+        let atlas = mock_atlas();
 
         draw(&mut ctx, &shader, &atlas, 0.0, 0.0, 1.0);
 

@@ -7,4 +7,9 @@ license = "GPL-3.0-only"
 repository = "https://github.com/LissChenskie/rosebed-rust"
 
 [dependencies]
+rosebed-atlas = { path = "../rosebed-atlas" }
+rosebed-chunk-renderer = { path = "../rosebed-chunk-renderer" }
 rosebed-core = { path = "../rosebed-core" }
+rosebed-gl = { path = "../rosebed-gl" }
+rosebed-render-core = { path = "../rosebed-render-core" }
+rosebed-render-gl = { path = "../rosebed-render-gl" }

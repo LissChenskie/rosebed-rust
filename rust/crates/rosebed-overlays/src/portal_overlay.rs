@@ -3,25 +3,21 @@
 //! Draws the swirling portal texture over the screen while the player stands
 //! in a nether portal, fading in with the portal progress.
 
+use rosebed_atlas::atlas::{self, Atlas};
+use rosebed_gl::Gl;
+use rosebed_render_gl::shader::Shader;
+
 use crate::clamp;
 use crate::overlay;
-use crate::shims::{
-    atlas::{self, Atlas},
-    gl::Gl,
-    gpu_mesh::GpuMeshBackend,
-    shader::Shader,
-    texture_fx,
-};
+
+// PORT-STUB: `TextureFx.portal_tile` is `PORTAL_TILE` in
+// `rosebed_textures::texture_fx`, which is not a dependency of this crate
+// (rosebed-textures pulls the whole texture loader in for one constant), so
+// the value is repeated here. `rosebed-textures` keeps the same number.
+const PORTAL_TILE: u8 = 14;
 
 /// `portal_overlay.draw`.
-pub fn draw<C>(
-    ctx: &mut C,
-    shader: &dyn Shader,
-    terrain: &dyn Atlas,
-    progress: f32,
-) where
-    C: Gl + GpuMeshBackend,
-{
+pub fn draw(gl: &mut dyn Gl, shader: &Shader, terrain: &Atlas, progress: f32) {
     let mut strength = progress;
     if strength < 1.0 {
         strength *= strength;
@@ -29,9 +25,9 @@ pub fn draw<C>(
         strength = strength * 0.8 + 0.2;
     }
 
-    let uv = atlas::tile_uv(texture_fx::PORTAL_TILE);
+    let uv = atlas::tile_uv(PORTAL_TILE);
     overlay::draw_quad(
-        ctx,
+        gl,
         shader,
         terrain,
         [
@@ -48,16 +44,12 @@ pub fn draw<C>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{MockAtlas, MockContext, MockShader, uploaded};
+    use crate::test_support::{MockGl, mock_atlas, mock_shader, uploaded};
 
     fn draw_alpha(progress: f32) -> u8 {
-        let mut ctx = MockContext::default();
-        let shader = MockShader {
-            log: ctx.log.clone(),
-        };
-        let atlas = MockAtlas {
-            log: ctx.log.clone(),
-        };
+        let mut ctx = MockGl::default();
+        let shader = mock_shader(&ctx.log);
+        let atlas = mock_atlas();
 
         draw(&mut ctx, &shader, &atlas, progress);
 
@@ -82,18 +74,14 @@ mod tests {
 
     #[test]
     fn the_portal_tile_is_drawn_upside_down_with_opaque_white() {
-        let mut ctx = MockContext::default();
-        let shader = MockShader {
-            log: ctx.log.clone(),
-        };
-        let atlas = MockAtlas {
-            log: ctx.log.clone(),
-        };
+        let mut ctx = MockGl::default();
+        let shader = mock_shader(&ctx.log);
+        let atlas = mock_atlas();
 
         draw(&mut ctx, &shader, &atlas, 1.0);
 
         let (vertices, _) = uploaded(&ctx.log.borrow());
-        let uv = atlas::tile_uv(texture_fx::PORTAL_TILE);
+        let uv = atlas::tile_uv(PORTAL_TILE);
         let expected = [
             [uv.u0, uv.v1],
             [uv.u1, uv.v1],

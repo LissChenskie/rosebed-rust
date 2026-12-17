@@ -4,33 +4,31 @@
 //! then restores the GL state. The original takes a `gpa` allocator, a
 //! `Shader`, an `Atlas`, the quad's UVs, a color and whether depth writes stay
 //! enabled; Rust collections own their memory, so the allocator is dropped.
-//! The GL entry points and the `GpuMesh` upload are threaded in through the
-//! [`Gl`] + [`GpuMeshBackend`] shims.
+//! The GL entry points come from [`rosebed_gl`] and the shader, atlas, mesh and
+//! GPU-mesh types from the render crates.
 
+use rosebed_atlas::atlas::Atlas;
+use rosebed_chunk_renderer::gpu_mesh::GpuMesh;
 use rosebed_core::math::Mat4;
-
-use crate::shims::{
-    atlas::Atlas,
-    gl::{self, Gl},
-    gpu_mesh::{GpuMesh, GpuMeshBackend},
-    mesh_builder::MeshBuilder,
-    shader::{Shader, Uniform},
+use rosebed_gl::Gl;
+use rosebed_gl::constants::{
+    BLEND, DEPTH_TEST, FALSE, ONE_MINUS_SRC_ALPHA, SRC_ALPHA, TEXTURE0, TRUE,
 };
+use rosebed_render_core::mesh_builder::MeshBuilder;
+use rosebed_render_gl::shader::{Shader, Uniform};
 
 /// The Zig `identity` matrix: `Mat4::IDENTITY` is the same column-major array.
 const IDENTITY: [f32; 16] = Mat4::IDENTITY.m;
 
 /// `overlay.drawQuad`.
-pub fn draw_quad<C>(
-    ctx: &mut C,
-    shader: &dyn Shader,
-    texture: &dyn Atlas,
+pub fn draw_quad(
+    gl: &mut dyn Gl,
+    shader: &Shader,
+    texture: &Atlas,
     uv: [[f32; 2]; 4],
     color: [u8; 4],
     depth_write: bool,
-) where
-    C: Gl + GpuMeshBackend,
-{
+) {
     let mut mesh = MeshBuilder::default();
     mesh.quad(
         [
@@ -43,42 +41,44 @@ pub fn draw_quad<C>(
         color,
     );
 
-    let gpu = ctx.upload(&mesh);
+    let gpu = GpuMesh::upload(gl, &mesh);
 
-    ctx.disable(gl::DEPTH_TEST);
+    gl.disable(DEPTH_TEST);
     if !depth_write {
-        ctx.depth_mask(gl::FALSE);
+        gl.depth_mask(FALSE);
     }
-    ctx.enable(gl::BLEND);
-    ctx.blend_func(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA);
+    gl.enable(BLEND);
+    gl.blend_func(SRC_ALPHA, ONE_MINUS_SRC_ALPHA);
 
-    shader.use_program();
-    ctx.active_texture(gl::TEXTURE0);
-    texture.bind();
-    shader.set_int(Uniform::UAtlas, 0);
-    shader.set_int(Uniform::UFogEnabled, 0);
-    shader.set_int(Uniform::UAlphaTest, 0);
-    shader.set_int(Uniform::UTextured, 1);
-    shader.set_vec4(Uniform::UTint, [1.0, 1.0, 1.0, 1.0]);
-    shader.set_mat4(Uniform::UViewProj, IDENTITY);
-    gpu.draw();
+    shader.use_program(gl);
+    gl.active_texture(TEXTURE0);
+    texture.bind(gl);
+    shader.set_int(gl, Uniform::UAtlas, 0);
+    shader.set_int(gl, Uniform::UFogEnabled, 0);
+    shader.set_int(gl, Uniform::UAlphaTest, 0);
+    shader.set_int(gl, Uniform::UTextured, 1);
+    shader.set_vec4(gl, Uniform::UTint, [1.0, 1.0, 1.0, 1.0]);
+    shader.set_mat4(gl, Uniform::UViewProj, IDENTITY);
+    gpu.draw(gl);
 
-    ctx.disable(gl::BLEND);
+    gl.disable(BLEND);
     if !depth_write {
-        ctx.depth_mask(gl::TRUE);
+        gl.depth_mask(TRUE);
     }
-    ctx.enable(gl::DEPTH_TEST);
+    gl.enable(DEPTH_TEST);
 
     // `defer gpu.deinit();` then `defer mesh.deinit(gpa);`, so in that order.
-    gpu.deinit();
+    gpu.deinit(gl);
     mesh.deinit();
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shims::mesh_builder::Vertex;
-    use crate::test_support::{Call, MockAtlas, MockContext, MockShader};
+    use rosebed_gl::constants as gl;
+    use rosebed_render_core::mesh_builder::Vertex;
+
+    use crate::test_support::{Call, MockGl, mock_atlas, mock_shader};
 
     const UV: [[f32; 2]; 4] = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
     const COLOR: [u8; 4] = [10, 20, 30, 40];
@@ -105,13 +105,9 @@ mod tests {
 
     #[test]
     fn draw_quad_uploads_the_full_screen_quad_and_issues_the_exact_gl_sequence() {
-        let mut ctx = MockContext::default();
-        let shader = MockShader {
-            log: ctx.log.clone(),
-        };
-        let atlas = MockAtlas {
-            log: ctx.log.clone(),
-        };
+        let mut ctx = MockGl::default();
+        let shader = mock_shader(&ctx.log);
+        let atlas = mock_atlas();
 
         draw_quad(&mut ctx, &shader, &atlas, UV, COLOR, false);
 
@@ -144,13 +140,9 @@ mod tests {
 
     #[test]
     fn depth_write_leaves_the_depth_mask_untouched() {
-        let mut ctx = MockContext::default();
-        let shader = MockShader {
-            log: ctx.log.clone(),
-        };
-        let atlas = MockAtlas {
-            log: ctx.log.clone(),
-        };
+        let mut ctx = MockGl::default();
+        let shader = mock_shader(&ctx.log);
+        let atlas = mock_atlas();
 
         draw_quad(&mut ctx, &shader, &atlas, UV, COLOR, true);
 
@@ -162,13 +154,9 @@ mod tests {
 
     #[test]
     fn the_quad_is_drawn_before_the_state_is_restored() {
-        let mut ctx = MockContext::default();
-        let shader = MockShader {
-            log: ctx.log.clone(),
-        };
-        let atlas = MockAtlas {
-            log: ctx.log.clone(),
-        };
+        let mut ctx = MockGl::default();
+        let shader = mock_shader(&ctx.log);
+        let atlas = mock_atlas();
 
         draw_quad(&mut ctx, &shader, &atlas, UV, COLOR, false);
 
