@@ -4,9 +4,8 @@
 //! banner with the achievement title, or a hint with the wrapped description.
 //! `text_wrap` is the real `rosebed-render-gl` port, `MeshBuilder` is the real
 //! `rosebed-render-core` port and the GL bindings are the real `rosebed-gl`
-//! crate; `gui` and `Font` are the real `rosebed-gui` and `rosebed-font` ports,
-//! while `game.achievements` still comes from the local `PORT-STUB` shim; see
-//! the crate root.
+//! crate; `gui`, `Font` and `achievements` are the real `rosebed-gui`,
+//! `rosebed-font` and `rosebed-achievements` ports.
 
 use rosebed_gl::Gl;
 use rosebed_render_core::mesh_builder::MeshBuilder;
@@ -106,7 +105,7 @@ pub fn slide_offset(at: f64) -> f64 {
 
 /// `achievement_toast.draw`: the toast window, its text and the achievement
 /// icon.
-pub fn draw(gl: &mut dyn Gl, ui: Ui, state: State, now_ms: f64, inventory_key: &[u8]) {
+pub fn draw(gl: &mut dyn Gl, ui: Ui, state: State, now_ms: f64, inventory_key: &str) {
     let Some(id) = state.shown else {
         return;
     };
@@ -144,11 +143,7 @@ pub fn draw(gl: &mut dyn Gl, ui: Ui, state: State, now_ms: f64, inventory_key: &
         Kind::Hint => {
             let mut buffer = [0u8; text_wrap::BUFFER_BYTES];
             let described = achievements::describe(&mut buffer, id, inventory_key);
-            let wrapped = text_wrap::wrap(
-                &crate::font_shim::WrapFont(&ui.font),
-                described,
-                DESCRIPTION_WIDTH,
-            );
+            let wrapped = text_wrap::wrap(&ui.font, described.as_bytes(), DESCRIPTION_WIDTH);
             for index in 0..wrapped.count {
                 let line_y = y + FIRST_LINE_Y + index as f32 * text_wrap::LINE_HEIGHT;
                 gui::append_text_color(
@@ -195,11 +190,7 @@ pub fn draw(gl: &mut dyn Gl, ui: Ui, state: State, now_ms: f64, inventory_key: &
         &mut bars,
         &mut counts,
         &ui.font,
-        crate::game_shim::world::Stack {
-            id: entry.icon,
-            count: 1,
-            meta: 0,
-        },
+        crate::game_shim::Stack::new(inventory_id(entry.icon), 1),
         x + ICON_X,
         y + ICON_Y,
         ui.res,
@@ -208,6 +199,12 @@ pub fn draw(gl: &mut dyn Gl, ui: Ui, state: State, now_ms: f64, inventory_key: &
     gui::draw_textured_mesh(gl, &items, &ui.shader, &ui.textures.items);
 
     gui::end_overlay(gl);
+}
+
+/// Maps the achievement icon (a block/item id from the real world registry)
+/// onto the `rosebed-inventory` id `append_stack_icon` renders.
+fn inventory_id(id: achievements::world::Id) -> rosebed_inventory::inventory::Id {
+    rosebed_inventory::inventory::Id::from_numeric(id.numeric())
 }
 
 /// `achievement_toast.argb`: unpack a packed ARGB integer into RGBA bytes.

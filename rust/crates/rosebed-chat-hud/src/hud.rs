@@ -5,7 +5,8 @@
 //! stack icons and the sleep veil. The GL bindings are the real `rosebed-gl`
 //! crate, `MeshBuilder` is the real `rosebed-render-core` port and
 //! `JavaRandom` is the real `rosebed-core` port; `gui` is the real
-//! `rosebed-gui` port and `game` still comes from the local `PORT-STUB` shim.
+//! `rosebed-gui` port, `inventory`/`player` are the real `rosebed-inventory`
+//! and `rosebed-player` ports.
 
 use rosebed_core::world::JavaRandom;
 use rosebed_gl::constants as gl;
@@ -114,8 +115,8 @@ pub fn hotbar_slot_at(gx: f32, gy: f32, res: gui::Scaled) -> Option<u8> {
 pub fn draw(
     gl: &mut dyn Gl,
     ui: Ui,
-    inventory: game::Inventory,
-    player: game::Player,
+    inventory: &game::Inventory,
+    player: &game::Player,
     submerged: bool,
     update_counter: i32,
 ) {
@@ -239,7 +240,7 @@ pub fn draw(
     let mut bars = MeshBuilder::default();
     let mut text = MeshBuilder::default();
 
-    for i in 0..game::Inventory::HOTBAR_SIZE {
+    for i in 0..game::hotbar_size as usize {
         let Some(stack) = inventory.slots[i] else {
             continue;
         };
