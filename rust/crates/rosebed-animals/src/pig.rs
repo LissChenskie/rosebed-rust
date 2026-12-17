@@ -263,7 +263,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs Animal movement/fall physics and World collision, which are not ported yet"]
     fn a_pig_that_died_of_something_other_than_a_hit_still_drops() {
         let w = crate::shims::world::testing::flat_world(1);
 

@@ -348,7 +348,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs Animal movement/fall physics and World collision, which are not ported yet"]
     fn a_sheep_that_dies_with_its_fleece_on_drops_a_single_wool_of_its_colour() {
         let w = crate::shims::world::testing::flat_world(1);
 

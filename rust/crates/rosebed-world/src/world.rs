@@ -1354,7 +1354,7 @@ impl World {
     pub fn play_note_at(&mut self, pos: BlockPos, instrument: note::Instrument, pitch: u8) {
         self.play_sound_effect(
             pos.center(),
-            instrument.sound_name(),
+            instrument.sound_name().into(),
             Self::NOTE_VOLUME,
             note::pitch_of(pitch),
         );

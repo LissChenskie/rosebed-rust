@@ -1,15 +1,17 @@
-//! PORT-STUB: stands in for `src/world/gen/TerrainGenerator.zig` (and
+//! PORT-STUB (kept): bridge for `src/world/gen/TerrainGenerator.zig` (and
 //! `src/world/gen/Climate.zig` for the sample it returns).
 //!
 //! `World.zig` only ever calls `generateShape`, `decorateChunk` and
-//! `sampleClimate` on its generator. `sample_climate` now returns the real
+//! `sampleClimate` on its generator. `sample_climate` returns the real
 //! `rosebed_worldgen::climate::Sample`. The shape/decorate entry points stay
-//! behind this trait because `rosebed-terrain`'s `Generator` is written
-//! against its own concrete `shim::chunk::Chunk`/`shim::world::World` types
-//! (not traits), and the test generator still needs to inject a deterministic
-//! flat shape without dragging the whole terrain stack into every world test.
-//! Replace the trait with `rosebed_terrain::generator::Generator` once that
-//! crate accepts `rosebed-chunk`/`rosebed-world` types directly.
+//! behind this trait because `rosebed-terrain` cannot depend on this crate
+//! (`rosebed-world` -> `rosebed-light` -> `rosebed-terrain`): its
+//! `decorate_chunk` takes that crate's own `shim::world::World`, and its shape
+//! pass takes the compat `shim::chunk::Chunk` wrapper around the real chunk.
+//! The test generator also needs to inject a deterministic flat shape without
+//! dragging the whole terrain stack into every world test. Replace the trait
+//! with `rosebed_terrain::generator::Generator` once that crate is written
+//! against `rosebed-chunk`/`rosebed-world` types directly.
 
 use rosebed_block::block::Block;
 use rosebed_chunk::chunk::{Chunk, WIDTH};

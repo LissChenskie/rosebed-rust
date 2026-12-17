@@ -2,13 +2,17 @@
 //!
 //! Everything shareable is the real port: `Id`, the vanilla type ids,
 //! `FLAGS_KEY`/`BURNING_FLAG`, `Drops` and the `Metadata`/`Watched` payloads all
-//! come from `rosebed-mobs` (which re-exports `rosebed-net`'s metadata types).
+//! come from `rosebed-mobs` (which re-exports `rosebed-net`'s metadata types),
+//! and every entry's identity (`name`, `wire_id`) is read back from that real
+//! registry.
 //!
-//! The `Type` table below stays local because the real registry's function
-//! pointers are typed over `rosebed-mobs`' own `Animal` adapter
-//! (`rosebed_mobs::shim::animal::Animal`), while these animals embed
-//! `rosebed-animal`'s `Animal`. `rosebed-animal` depends on `rosebed-mobs`, so
-//! the two `Animal` types cannot be unified without a dependency cycle.
+//! Only the function pointers stay local: the real registry's `Type` is typed
+//! over `rosebed-mobs`' own `Animal` adapter
+//! (`rosebed_mobs::shim::animal::Animal`, itself a `PORT-STUB` for
+//! `src/game/entity/Animal.zig`), while these animals embed the real
+//! `rosebed_animal::animal::Animal`. `rosebed-animal` depends on
+//! `rosebed-mobs`, so the two `Animal` types cannot be unified without a
+//! dependency cycle.
 
 pub use rosebed_mobs::mob::{
     BURNING_FLAG, CHICKEN, COW, CREEPER, Drops, FLAGS_KEY, GHAST, GIANT, Id, PIG, PIG_ZOMBIE, SHEEP,
@@ -74,23 +78,27 @@ pub fn adopt(type_id: Id, animal: &mut Animal, metadata: Metadata) {
 }
 
 /// PORT-STUB: the full registry lives in `rosebed-mobs`; this table only
-/// dispatches the four animal types this crate ports, and the rest resolve to
-/// a no-op entry. The real `get` returns a `Type` over a different `Animal`
-/// (see the module note).
+/// dispatches the four animal types this crate ports. Every other id keeps the
+/// real registry's identity but resolves to placeholder callbacks, because the
+/// real callbacks are typed over a different `Animal` (see the module note).
 pub fn get(id: Id) -> Type {
     match id {
         PIG => crate::pig::MOB_TYPE,
         SHEEP => crate::sheep::MOB_TYPE,
         COW => crate::cow::MOB_TYPE,
         CHICKEN => crate::chicken::MOB_TYPE,
-        _ => unported_type(),
+        _ => unported_type(id),
     }
 }
 
-fn unported_type() -> Type {
+/// The real registry entry's `name`/`wire_id`, with callbacks that report the
+/// type as unported: the bodies of the other mob families live in the crates
+/// that own them, over their own `Animal` types.
+fn unported_type(id: Id) -> Type {
+    let real = rosebed_mobs::mob::get(id);
     Type {
-        name: "",
-        wire_id: None,
+        name: real.name,
+        wire_id: real.wire_id,
         spawn: unported_spawn,
         tick: unported_tick,
         take_drops: unported_take_drops,
@@ -128,3 +136,44 @@ fn unported_load(_entity: Compound) -> Result<Option<*mut Animal>, Error> {
 }
 
 fn unported_destroy(_animal: *mut Animal) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const VANILLA: [Id; 14] = [
+        PIG, SHEEP, COW, CHICKEN, SLIME, WOLF, GHAST, CREEPER, SKELETON, SPIDER, ZOMBIE,
+        PIG_ZOMBIE, SQUID, GIANT,
+    ];
+
+    #[test]
+    fn every_entry_keeps_the_real_registrys_name_and_wire_id() {
+        for id in VANILLA {
+            let real = rosebed_mobs::mob::get(id);
+            let local = get(id);
+            assert_eq!(real.name, local.name, "id {id} name");
+            assert_eq!(real.wire_id, local.wire_id, "id {id} wire id");
+        }
+    }
+
+    #[test]
+    fn an_unported_type_reports_itself_instead_of_pretending_to_spawn() {
+        let mut rand = JavaRandom::new(0);
+        let unported = get(SLIME);
+
+        assert!((unported.spawn)(Vec3::new(1.0, 2.0, 3.0), &mut rand).is_err());
+        assert!((unported.load)(Compound::new()).is_err());
+    }
+
+    #[test]
+    fn watching_an_unported_type_still_records_the_burning_flag() {
+        let mut animal =
+            rosebed_animal::animal::spawn(Vec3::ZERO, rosebed_animal::animal::Spec::default());
+        animal.fire = 5;
+
+        let mut watched = Watched::default();
+        watch(SLIME, &animal, &mut watched);
+
+        assert_eq!(1, watched.view().byte_at(FLAGS_KEY).unwrap());
+    }
+}

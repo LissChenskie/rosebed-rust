@@ -1,10 +1,29 @@
-//! PORT-STUB: stands in for the tile-entity modules of `src/world/`
-//! (`tile.zig`, `furnace.zig`, `chest.zig`, `sign.zig`, `jukebox.zig`,
-//! `note.zig`, `dispenser.zig`, `mob_spawner.zig`, `piston.zig`).
+//! PORT-STUB (kept): tile-entity states used by [`World`](crate::world::World),
+//! re-using the real `rosebed-tiles` ports wherever their shims match.
 //!
-//! Each submodule keeps exactly the state and methods `World.zig` touches,
-//! plus the NBT store/load pair so tile entities can still round-trip through
-//! a save. `furnace::Furnace::tick` is the real cooking loop, since
+//! `rosebed-tiles` is the real port of `tile.zig`, `chest.zig`, `sign.zig`,
+//! `furnace.zig`, `dispenser.zig`, `jukebox.zig` and `note.zig`, and it is
+//! already in the dependency graph through `rosebed-save`. Its stack-free
+//! modules are re-used here: [`sign`] in full, the state/NBT half of
+//! [`jukebox`] and [`note`] (the rest of those modules is typed to
+//! `rosebed-tiles`' own `World` shim), and `tile`'s header/kind/position
+//! helpers.
+//!
+//! What stays local, and why:
+//!
+//! - [`chest`], [`dispenser`], [`furnace`] and the `Items` codec in [`tile`]
+//!   hold [`crate::stack_shim::Stack`], while `rosebed-tiles` types the same
+//!   containers with its own `shims::block::Stack`. `stack_shim` is the public
+//!   pair a dozen workspace crates consume, with `numeric`/`from_numeric`/
+//!   `block_meta` accessors the tiles shim does not expose, so swapping it
+//!   would change their API.
+//! - [`mob_spawner`] is the canonical state type re-exported by
+//!   `rosebed-mobs`, which depends on this crate; its real ticker therefore
+//!   cannot be pulled back in here without a cycle.
+//! - [`piston`]'s real port (`rosebed-piston-rail`) is typed to that crate's
+//!   own block and world shims rather than `rosebed_block::block::Block`.
+//!
+//! `furnace::Furnace::tick` is the real cooking loop, since
 //! `World.tickFurnaces` is tested directly.
 
 #![allow(non_upper_case_globals)]
@@ -24,27 +43,8 @@ use rosebed_item::item::Item;
 pub mod tile {
     use super::*;
 
-    pub fn header(compound: &mut Compound, id_key: &[u8], pos: BlockPos) {
-        nbt::put_duped(compound, b"id", Tag::String(id_key.to_vec()));
-        nbt::put_duped(compound, b"x", Tag::Int(pos.x));
-        nbt::put_duped(compound, b"y", Tag::Int(pos.y));
-        nbt::put_duped(compound, b"z", Tag::Int(pos.z));
-    }
-
-    pub fn is_kind(compound: &Compound, id_key: &[u8]) -> bool {
-        match compound.get(b"id".as_slice()) {
-            Some(Tag::String(value)) => value == id_key,
-            _ => false,
-        }
-    }
-
-    pub fn position(compound: &Compound) -> Option<BlockPos> {
-        Some(BlockPos::new(
-            nbt::int_field(compound, b"x")?,
-            nbt::int_field(compound, b"y")?,
-            nbt::int_field(compound, b"z")?,
-        ))
-    }
+    // The shared header/kind/position helpers come from the real port.
+    pub use rosebed_tiles::tile::{header, is_kind, position};
 
     fn stored_id(stack: Stack) -> i16 {
         match stack.id {
@@ -133,14 +133,20 @@ pub mod furnace {
 
     pub fn smelting_result(id: Id) -> Option<Stack> {
         match id {
-            Id::Block(b) => match b.id() {
-                15 => Some(Stack::new(Id::Item(Item::ingot_iron), 1)), // ore_iron
-                14 => Some(Stack::new(Id::Item(Item::ingot_iron), 1)), // ore_gold (item not declared)
-                56 => Some(Stack::new(Id::Item(Item::diamond), 1)),    // ore_diamond
-                12 => Some(Stack::new(Id::Block(Block::glass), 1)),    // sand
-                4 => Some(Stack::new(Id::Block(Block::stone), 1)),     // cobblestone
-                81 => Some(Stack::new(Id::Item(Item::dye), 1)),        // cactus
-                17 => Some(Stack::new(Id::Item(Item::coal), 1)),       // log
+            Id::Block(b) => match b {
+                Block::ore_iron => Some(Stack::new(Id::Item(Item::ingot_iron), 1)),
+                Block::ore_gold => Some(Stack::new(Id::Item(Item::ingot_gold), 1)),
+                Block::ore_diamond => Some(Stack::new(Id::Item(Item::diamond), 1)),
+                Block::sand => Some(Stack::new(Id::Block(Block::glass), 1)),
+                Block::cobblestone => Some(Stack::new(Id::Block(Block::stone), 1)),
+                Block::cactus => Some(Stack {
+                    meta: rosebed_item::item::DYE_META_CACTUS,
+                    ..Stack::new(Id::Item(Item::dye), 1)
+                }),
+                Block::log => Some(Stack {
+                    meta: rosebed_item::item::COAL_META_CHARCOAL,
+                    ..Stack::new(Id::Item(Item::coal), 1)
+                }),
                 _ => None,
             },
             Id::Item(i) => match i {
@@ -378,146 +384,20 @@ pub mod chest {
 // sign.zig
 // ---------------------------------------------------------------------------
 
-pub mod sign {
-    use super::*;
-
-    pub const id_key: &[u8] = b"Sign";
-    pub const line_count: usize = 4;
-    pub const max_line_length: usize = 15;
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub struct Sign {
-        pub lines: [[u8; max_line_length]; line_count],
-        pub lengths: [u8; line_count],
-    }
-
-    impl Default for Sign {
-        fn default() -> Self {
-            Sign {
-                lines: [[0; max_line_length]; line_count],
-                lengths: [0; line_count],
-            }
-        }
-    }
-
-    impl Sign {
-        pub fn line(&self, index: usize) -> &[u8] {
-            &self.lines[index][0..self.lengths[index] as usize]
-        }
-
-        pub fn set_line(&mut self, index: usize, text: &[u8]) {
-            let kept = text.len().min(max_line_length);
-            self.lines[index][0..kept].copy_from_slice(&text[0..kept]);
-            self.lengths[index] = kept as u8;
-        }
-
-        pub fn append(&mut self, index: usize, char: u8) {
-            if self.lengths[index] as usize >= max_line_length {
-                return;
-            }
-            self.lines[index][self.lengths[index] as usize] = char;
-            self.lengths[index] += 1;
-        }
-
-        pub fn backspace(&mut self, index: usize) {
-            if self.lengths[index] == 0 {
-                return;
-            }
-            self.lengths[index] -= 1;
-        }
-    }
-
-    const line_keys: [&[u8]; line_count] = [b"Text1", b"Text2", b"Text3", b"Text4"];
-
-    pub fn store(pos: BlockPos, state: &Sign) -> Tag {
-        let mut compound = Compound::new();
-        tile::header(&mut compound, id_key, pos);
-        for (key, index) in line_keys.iter().zip(0..) {
-            nbt::put_duped(&mut compound, key, Tag::String(state.line(index).to_vec()));
-        }
-        Tag::Compound(compound)
-    }
-
-    #[derive(Clone, Copy, Debug)]
-    pub struct Placed {
-        pub pos: BlockPos,
-        pub state: Sign,
-    }
-
-    pub fn is_sign(compound: &Compound) -> bool {
-        tile::is_kind(compound, id_key)
-    }
-
-    fn string_field<'a>(compound: &'a Compound, key: &[u8]) -> &'a [u8] {
-        match compound.get(key) {
-            Some(Tag::String(value)) => value,
-            _ => b"",
-        }
-    }
-
-    pub fn load(compound: &Compound) -> Option<Placed> {
-        if !is_sign(compound) {
-            return None;
-        }
-        let mut state = Sign::default();
-        for (key, index) in line_keys.iter().zip(0..) {
-            state.set_line(index, string_field(compound, key));
-        }
-        Some(Placed {
-            pos: tile::position(compound)?,
-            state,
-        })
-    }
-}
+// The real port has no world or item dependencies, so the module is re-used
+// whole.
+pub use rosebed_tiles::sign;
 
 // ---------------------------------------------------------------------------
 // jukebox.zig
 // ---------------------------------------------------------------------------
 
 pub mod jukebox {
-    use super::*;
+    //! State and NBT codec from the real `rosebed-tiles` port. Its
+    //! world-coupled `insert_record`/`take_record` are not re-exported: they
+    //! take `rosebed-tiles`' own `World` shim.
 
-    pub const id_key: &[u8] = b"RecordPlayer";
-
-    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-    pub struct Jukebox {
-        pub record: Option<Item>,
-    }
-
-    pub fn store(pos: BlockPos, state: &Jukebox) -> Tag {
-        let mut compound = Compound::new();
-        tile::header(&mut compound, id_key, pos);
-        if let Some(record) = state.record {
-            nbt::put_duped(&mut compound, b"Record", Tag::Int(record.raw() as i32));
-        }
-        Tag::Compound(compound)
-    }
-
-    #[derive(Clone, Copy, Debug)]
-    pub struct Placed {
-        pub pos: BlockPos,
-        pub state: Jukebox,
-    }
-
-    pub fn is_jukebox(compound: &Compound) -> bool {
-        tile::is_kind(compound, id_key)
-    }
-
-    pub fn load(compound: &Compound) -> Option<Placed> {
-        if !is_jukebox(compound) {
-            return None;
-        }
-        let raw = nbt::int_field(compound, b"Record").unwrap_or(0);
-        let record = if raw > 0 && raw <= u16::MAX as i32 {
-            Some(Item::from_raw(raw as u16))
-        } else {
-            None
-        };
-        Some(Placed {
-            pos: tile::position(compound)?,
-            state: Jukebox { record },
-        })
-    }
+    pub use rosebed_tiles::jukebox::{id_key, is_jukebox, load, store, Jukebox, Placed};
 }
 
 // ---------------------------------------------------------------------------
@@ -525,84 +405,13 @@ pub mod jukebox {
 // ---------------------------------------------------------------------------
 
 pub mod note {
-    use super::*;
+    //! State, instrument and pitch helpers from the real `rosebed-tiles`
+    //! port. Its world-coupled interaction functions are not re-exported:
+    //! they take `rosebed-tiles`' own `World` shim.
 
-    pub const id_key: &[u8] = b"Music";
-    pub const pitch_count: u8 = 25;
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    #[repr(u8)]
-    pub enum Instrument {
-        Harp = 0,
-        BassDrum = 1,
-        Snare = 2,
-        Click = 3,
-        Bass = 4,
-    }
-
-    impl Instrument {
-        pub fn sound_name(self) -> crate::assets_shim::Sound {
-            use crate::assets_shim::sounds::note;
-            match self {
-                Instrument::Harp => note::harp,
-                Instrument::BassDrum => note::bd,
-                Instrument::Snare => note::snare,
-                Instrument::Click => note::hat,
-                Instrument::Bass => note::bassattack,
-            }
-        }
-    }
-
-    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-    pub struct Note {
-        pub note: u8,
-        pub powered: bool,
-    }
-
-    pub fn pitch_of(note: u8) -> f32 {
-        let step = (note as f64 - 12.0) / 12.0;
-        2.0f64.powf(step) as f32
-    }
-
-    pub fn store(pos: BlockPos, state: &Note) -> Tag {
-        let mut compound = Compound::new();
-        tile::header(&mut compound, id_key, pos);
-        nbt::put_duped(&mut compound, b"note", Tag::Byte(state.note as i8));
-        Tag::Compound(compound)
-    }
-
-    #[derive(Clone, Copy, Debug)]
-    pub struct Placed {
-        pub pos: BlockPos,
-        pub state: Note,
-    }
-
-    pub fn is_note(compound: &Compound) -> bool {
-        tile::is_kind(compound, id_key)
-    }
-
-    fn byte_field(compound: &Compound, key: &[u8]) -> Option<i8> {
-        match compound.get(key) {
-            Some(Tag::Byte(value)) => Some(*value),
-            _ => None,
-        }
-    }
-
-    pub fn load(compound: &Compound) -> Option<Placed> {
-        if !is_note(compound) {
-            return None;
-        }
-        let raw = byte_field(compound, b"note").unwrap_or(0);
-        let note = if raw < 0 {
-            0
-        } else {
-            (raw as u8).min(pitch_count - 1)
-        };
-        Some(Placed {
-            pos: tile::position(compound)?,
-            state: Note { note, powered: false },
-        })
-    }
+    pub use rosebed_tiles::note::{
+        id_key, is_note, load, pitch_count, pitch_of, store, Instrument, Note, Placed,
+    };
 }
 
 // ---------------------------------------------------------------------------
@@ -851,6 +660,25 @@ pub mod piston {
             self.offset_at(self.render_progress(partial_ticks))
         }
 
+        pub fn shove_along(&self, amount: f32) -> rosebed_core::math::Vec3 {
+            let delta = self.facing.step();
+            rosebed_core::math::Vec3::new(
+                amount as f64 * delta[0] as f64,
+                amount as f64 * delta[1] as f64,
+                amount as f64 * delta[2] as f64,
+            )
+        }
+
+        pub fn displacement(&self, partial_ticks: f32) -> [f32; 3] {
+            let along = self.offset(partial_ticks);
+            let delta = self.facing.step();
+            [
+                along * delta[0] as f32,
+                along * delta[1] as f32,
+                along * delta[2] as f32,
+            ]
+        }
+
         pub fn render_progress(&self, partial_ticks: f32) -> f32 {
             let t = partial_ticks.min(1.0);
             self.prev_progress + (self.progress - self.prev_progress) * t
@@ -862,7 +690,7 @@ pub mod piston {
     }
 
     pub fn facing_value(side: Side) -> u8 {
-        side as u8
+        rosebed_block::block::piston_facing_value(side)
     }
 
     pub fn store(pos: BlockPos, state: &Moving) -> Tag {
@@ -918,16 +746,11 @@ pub mod piston {
         let state = Moving {
             stored,
             stored_metadata: (nbt::int_field(compound, b"blockData").unwrap_or(0) as u32 & 15) as u8,
-            facing: match nbt::int_field(compound, b"facing").unwrap_or(0) as u8 {
-                0 => Side::Down,
-                1 => Side::Up,
-                2 => Side::North,
-                3 => Side::South,
-                4 => Side::West,
-                _ => Side::East,
-            },
+            facing: rosebed_block::block::piston_facing(
+                (nbt::int_field(compound, b"facing").unwrap_or(0) as u32 & 15) as u8,
+            ),
             extending: bool_field(compound, b"extending"),
-            source: false,
+            source: stored.is_piston_base(),
             progress,
             prev_progress: progress,
         };
@@ -935,5 +758,78 @@ pub mod piston {
             pos: tile::position(compound)?,
             state,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_smelting_list_matches_furnace_zig() {
+        assert_eq!(
+            Id::Item(Item::ingot_iron),
+            furnace::smelting_result(Id::Block(Block::ore_iron)).unwrap().id
+        );
+        assert_eq!(
+            Id::Item(Item::ingot_gold),
+            furnace::smelting_result(Id::Block(Block::ore_gold)).unwrap().id
+        );
+        assert_eq!(
+            Id::Item(Item::diamond),
+            furnace::smelting_result(Id::Block(Block::ore_diamond)).unwrap().id
+        );
+        assert_eq!(
+            Id::Block(Block::glass),
+            furnace::smelting_result(Id::Block(Block::sand)).unwrap().id
+        );
+        assert_eq!(
+            Id::Block(Block::stone),
+            furnace::smelting_result(Id::Block(Block::cobblestone)).unwrap().id
+        );
+        assert_eq!(
+            Id::Item(Item::pork_cooked),
+            furnace::smelting_result(Id::Item(Item::pork_raw)).unwrap().id
+        );
+        assert_eq!(
+            Id::Item(Item::brick),
+            furnace::smelting_result(Id::Item(Item::clay_ball)).unwrap().id
+        );
+
+        let green = furnace::smelting_result(Id::Block(Block::cactus)).unwrap();
+        assert_eq!(rosebed_item::item::DYE_META_CACTUS, green.meta);
+        let charcoal = furnace::smelting_result(Id::Block(Block::log)).unwrap();
+        assert_eq!(rosebed_item::item::COAL_META_CHARCOAL, charcoal.meta);
+
+        assert!(furnace::smelting_result(Id::Block(Block::dirt)).is_none());
+        assert!(furnace::smelting_result(Id::Item(Item::stick)).is_none());
+    }
+
+    #[test]
+    fn a_moving_piston_keeps_its_stored_block_and_facing_across_nbt() {
+        let original = piston::Moving {
+            stored: Block::stone,
+            stored_metadata: 3,
+            facing: rosebed_block::block::Side::East,
+            extending: true,
+            source: false,
+            progress: 0.5,
+            prev_progress: 0.25,
+        };
+
+        let tag = piston::store(BlockPos::new(3, 40, -7), &original);
+        let Tag::Compound(compound) = &tag else {
+            panic!("expected a compound tag");
+        };
+        let loaded = piston::load(compound).unwrap();
+
+        assert_eq!(BlockPos::new(3, 40, -7), loaded.pos);
+        assert_eq!(original.stored, loaded.state.stored);
+        assert_eq!(original.stored_metadata, loaded.state.stored_metadata);
+        assert_eq!(original.facing, loaded.state.facing);
+        assert_eq!(original.extending, loaded.state.extending);
+        // `store` persists `prev_progress`, and `load` seeds both from it.
+        assert_eq!(original.prev_progress, loaded.state.progress);
+        assert_eq!(original.prev_progress, loaded.state.prev_progress);
     }
 }

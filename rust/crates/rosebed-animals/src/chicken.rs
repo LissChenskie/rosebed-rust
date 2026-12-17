@@ -353,7 +353,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs Animal movement/fall physics and World collision, which are not ported yet"]
     fn a_chicken_flutters_down_instead_of_falling_and_lands_unhurt() {
         let w = testing::flat_world(1);
 
@@ -376,7 +375,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs Animal movement/fall physics and World collision, which are not ported yet"]
     fn the_wings_beat_while_the_chicken_is_in_the_air_and_settle_once_it_lands() {
         let w = testing::flat_world(1);
 

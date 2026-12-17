@@ -14,4 +14,5 @@ rosebed-item = { path = "../rosebed-item" }
 rosebed-light = { path = "../rosebed-light" }
 rosebed-map = { path = "../rosebed-map" }
 rosebed-save = { path = "../rosebed-save" }
+rosebed-tiles = { path = "../rosebed-tiles" }
 rosebed-worldgen = { path = "../rosebed-worldgen" }

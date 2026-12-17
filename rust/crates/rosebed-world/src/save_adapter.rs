@@ -1,10 +1,11 @@
-//! PORT-STUB: thin adapter onto the real `rosebed-save` port.
+//! Adapter onto the real `rosebed-save` port.
 //!
 //! `rosebed-save` owns world folders, the session lock, region-backed chunk
-//! storage and the `data/` payloads. Its chunk entry points speak the real
-//! `rosebed-chunk` types now, so this adapter only flattens `SaveError` into
-//! the `std::io::Result` the World port returns. No save format logic is
-//! duplicated here.
+//! storage and the `data/` payloads, and its chunk entry points already speak
+//! the real `rosebed-chunk` types. The only thing left here is flattening
+//! `SaveError` into the `std::io::Result` that `World`'s persistence API
+//! returns; no save format logic is duplicated. [`TempDir`] stands in for
+//! Zig's `std.testing.tmpDir` in tests.
 
 use std::fs;
 use std::io;

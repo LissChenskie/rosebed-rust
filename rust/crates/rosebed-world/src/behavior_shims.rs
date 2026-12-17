@@ -245,10 +245,63 @@ pub mod block_update {
             return;
         }
 
-        // PORT-STUB: `id.drop(metadata, rand)` item drops are not ported.
-        if id == Block::sign_post || id == Block::wall_sign {
+        // `block.zig`'s `drop` is fully ported in `rosebed-block`, so the pop
+        // hands back exactly what the block would drop, metadata and random
+        // rolls included.
+        if let Some(stack) = id.drop(world.get_block_metadata(pos), &mut world.rand) {
+            world.dropped.push(crate::world::DroppedBlock {
+                pos: BlockPos::new(pos.x, pos.y, pos.z),
+                stack: crate::stack_shim::Stack {
+                    id: crate::stack_shim::Id::from_numeric(stack.id.numeric()),
+                    count: stack.count,
+                    meta: stack.meta,
+                },
+            });
+        }
+        if id.is_sign() {
             let _ = world.remove_sign(pos);
         }
         world.set_block_with_notify(pos, Block::air);
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::stack_shim::Id;
+
+        #[test]
+        fn an_unsupported_block_pops_and_drops_itself() {
+            let mut world = World::new();
+            world.create_chunk(0, 0);
+
+            let at = BlockPos::new(8, 5, 8);
+            // A redstone wire with nothing under it cannot stay.
+            world.set_block(at, Block::redstone_wire);
+            pop_if_unsupported(&mut world, at, Block::redstone_wire);
+
+            assert_eq!(Block::air, world.get_block(at));
+            assert_eq!(1, world.dropped.len());
+            let dropped = world.dropped[0];
+            assert_eq!(at, dropped.pos);
+            match dropped.stack.id {
+                Id::Item(item) => assert_eq!(rosebed_item::item::Item::redstone, item),
+                other => panic!("expected a redstone item, got {other:?}"),
+            }
+            assert_eq!(1, dropped.stack.count);
+        }
+
+        #[test]
+        fn a_supported_block_stays_put_and_drops_nothing() {
+            let mut world = World::new();
+            world.create_chunk(0, 0);
+
+            let at = BlockPos::new(8, 5, 8);
+            world.set_block(BlockPos::new(8, 4, 8), Block::stone);
+            world.set_block(at, Block::redstone_wire);
+            pop_if_unsupported(&mut world, at, Block::redstone_wire);
+
+            assert_eq!(Block::redstone_wire, world.get_block(at));
+            assert!(world.dropped.is_empty());
+        }
     }
 }

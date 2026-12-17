@@ -1,12 +1,16 @@
-//! PORT-STUB: thin adapter for the `Id`/`Stack` pair `World.zig` passes around.
+//! PORT-STUB (kept): the `Id`/`Stack` pair `World.zig` passes around, kept as
+//! the shared public type of this crate.
 //!
 //! `rosebed-block` is the real port of `block.zig` and provides `Block`,
 //! `Side`, `Material` and `Def`, all re-used here directly. Its `Id`/`Stack`,
 //! however, wrap `rosebed_block::item::Item`, which is itself a local stub of
 //! `item.zig`, while the world's inventories use the real `rosebed-item` type
-//! (`rosebed_item::item::Item`). Keeping these two small wrappers over the real
-//! `Block` and `Item` avoids maintaining two item id spaces; everything else
-//! comes straight from `rosebed-block`.
+//! (`rosebed_item::item::Item`). `rosebed-tiles`' `shims::block` has the same
+//! pair over the real item id space, but it lacks the `numeric`,
+//! `from_numeric` and `block_meta` accessors that many workspace crates call
+//! on this type, so re-exporting it would change their API. Keeping these two
+//! small wrappers over the real `Block` and `Item` avoids maintaining two item
+//! id spaces; everything else comes straight from `rosebed-block`.
 
 use rosebed_block::block::Block;
 use rosebed_item::item::Item;
