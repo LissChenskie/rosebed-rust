@@ -14,6 +14,9 @@ default = []
 sdl-mixer = ["dep:rosebed-sdl3", "rosebed-sdl3/runtime", "rosebed-sdl3/mixer"]
 
 [dependencies]
+# The generated asset registry (the Zig build's `src/assets/root.zig`): embeds
+# the fetched resources, including the real sound bytes.
+rosebed-assets = { path = "../rosebed-assets" }
 rosebed-core = { path = "../rosebed-core" }
 # Reuses the already-ported `Pool` from `src/audio/Pool.zig`.
 rosebed-runtime = { path = "../rosebed-runtime" }

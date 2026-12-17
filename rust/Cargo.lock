@@ -280,6 +280,7 @@ dependencies = [
 name = "rosebed-audio"
 version = "0.1.0"
 dependencies = [
+ "rosebed-assets",
  "rosebed-core",
  "rosebed-runtime",
  "rosebed-sdl3",
@@ -404,6 +405,7 @@ name = "rosebed-client-link"
 version = "0.1.0"
 dependencies = [
  "rosebed-core",
+ "rosebed-level",
  "rosebed-net",
  "rosebed-remote",
 ]

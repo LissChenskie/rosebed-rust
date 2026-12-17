@@ -13,11 +13,13 @@
 //!   cannot do that under Rust's borrow rules, so the same logic runs on voice
 //!   indices and a small pool selector instead. Observable behavior is
 //!   identical.
-//! * `sdl3` and the generated `assets` module have no Rust ports yet; the
-//!   `PORT-STUB` shims below cover exactly what this file uses. The SDL audio
-//!   objects sit behind traits so a real SDL3_mixer backend can implement
-//!   them: [`crate::sdl_mixer`] does that over `rosebed_sdl3::mixer` behind
-//!   the `sdl-mixer` feature.
+//! * `sdl3` has no Rust port yet; the `PORT-STUB` shims below cover exactly
+//!   what this file uses. The SDL audio objects sit behind traits so a real
+//!   SDL3_mixer backend can implement them: [`crate::sdl_mixer`] does that
+//!   over `rosebed_sdl3::mixer` behind the `sdl-mixer` feature.
+//! * The generated `assets` module is the [`rosebed_assets`] registry, which
+//!   embeds the fetched resource tree exactly like the Zig build's
+//!   `src/assets/root.zig`.
 
 #![allow(non_upper_case_globals)]
 
@@ -197,74 +199,15 @@ pub mod sdl3 {
     }
 }
 
-/// PORT-STUB: stands in for the generated `assets` module
-/// (`src/assets/root.zig`, written by `tools/fetch_assets.zig`).
-///
-/// The asset pipeline is not ported and the real tree has hundreds of sounds;
-/// only the sounds `Manager.zig` names are declared here, one variant each,
-/// with empty bytes. `Asset.path` is the resource path and `Asset.bytes` is
-/// what `@embedFile` would return.
-pub mod assets {
-    #![allow(non_upper_case_globals)]
+/// The generated asset registry (`src/assets/root.zig` in the Zig tree),
+/// provided by the [`rosebed_assets`] crate: one nested module per path
+/// component, an `Asset` per file and a grouped `Sound` per sound key.
+pub use rosebed_assets as assets;
 
-    /// PORT-STUB: `assets.Asset`.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub struct Asset {
-        pub path: &'static str,
-        pub bytes: &'static [u8],
-    }
-
-    /// PORT-STUB: `assets.Sound`, a group key plus its variants.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub struct Sound {
-        pub key: &'static str,
-        pub variants: &'static [Asset],
-    }
-
-    pub mod sounds {
-        pub mod step {
-            use super::super::{Asset, Sound};
-
-            pub const grass: Sound = Sound {
-                key: "step/grass",
-                variants: &[Asset {
-                    path: "step/grass1.ogg",
-                    bytes: &[],
-                }],
-            };
-        }
-
-        pub mod ambient {
-            pub mod cave {
-                use super::super::super::{Asset, Sound};
-
-                pub const cave: Sound = Sound {
-                    key: "ambient/cave/cave",
-                    variants: &[Asset {
-                        path: "ambient/cave/cave1.ogg",
-                        bytes: &[],
-                    }],
-                };
-            }
-        }
-
-        pub mod note {
-            use super::super::{Asset, Sound};
-
-            pub const bd: Sound = Sound {
-                key: "note/bd",
-                variants: &[Asset {
-                    path: "note/bd.ogg",
-                    bytes: &[],
-                }],
-            };
-        }
-    }
-}
-
-/// `Manager.collectGroups` walks the generated namespace at comptime; with the
-/// static shim tree there is nothing to reflect, so the same list is written
-/// out in declaration order.
+/// `Manager.collectGroups` walks the generated namespace at comptime; Rust
+/// cannot reflect over module trees, so the groups this crate plays are listed
+/// by hand. Every variant of each listed group is registered in the sounds
+/// pool.
 pub const sound_groups: &[assets::Sound] = &[
     assets::sounds::step::grass,
     assets::sounds::ambient::cave::cave,
@@ -898,7 +841,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs real SDL3_mixer output and the embedded OGG assets; the asset pipeline is not ported, the shim assets are empty, and the default build has no SDL backend"]
+    #[ignore = "needs real SDL3_mixer output: the embedded OGG bytes now come from rosebed-assets, but the fake backend never decodes or mixes them (generate returns silence), so no non-zero samples can be observed"]
     fn an_embedded_sound_decodes_and_reaches_the_mix() {
         let mut manager: Manager<FakeMixer> = match Manager::init_offline(0, spec) {
             Ok(manager) => manager,
@@ -927,7 +870,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs real SDL3_mixer track durations: it relies on the cave ambient outlasting the notes while the short notes finish, which the fake backend (tracks never end) cannot model"]
+    #[ignore = "needs real SDL3_mixer track durations: it relies on the cave ambient outlasting the notes while the short notes finish, and the fake backend's tracks never end"]
     fn a_sound_still_playing_is_left_alone_while_another_voice_is_free() {
         let mut manager: Manager<FakeMixer> = match Manager::init_offline(0, spec) {
             Ok(manager) => manager,
