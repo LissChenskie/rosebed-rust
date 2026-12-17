@@ -2,9 +2,9 @@
 //!
 //! The chat backlog: lines fade out over [`FADE_TICKS`] ticks, history is
 //! navigated by depth (newest first) and the open input line is drawn with a
-//! blinking cursor. The GL bindings are the real `rosebed-gl` crate and
-//! `MeshBuilder` is the real `rosebed-render-core` port; `gui` and `Font`
-//! still come from the local `PORT-STUB` shims; see the crate root.
+//! blinking cursor. The GL bindings are the real `rosebed-gl` crate,
+//! `MeshBuilder` is the real `rosebed-render-core` port, and `gui` and `Font`
+//! are the real `rosebed-gui` and `rosebed-font` ports; see the crate root.
 
 use rosebed_gl::Gl;
 use rosebed_render_core::mesh_builder::MeshBuilder;
@@ -321,7 +321,7 @@ pub fn draw(gl: &mut dyn Gl, ui: Ui, state: &State) {
         );
         gui::append_text_color(
             &mut text,
-            ui.font,
+            &ui.font,
             line.text(),
             2.0,
             y,
@@ -354,7 +354,7 @@ pub fn draw(gl: &mut dyn Gl, ui: Ui, state: &State) {
         }
         gui::append_text_color(
             &mut text,
-            ui.font,
+            &ui.font,
             &shown[..shown_len],
             4.0,
             ui.res.height - 12.0,
@@ -363,8 +363,8 @@ pub fn draw(gl: &mut dyn Gl, ui: Ui, state: &State) {
         );
     }
 
-    gui::draw_color_mesh(gl, &backgrounds, ui.shader);
-    gui::draw_textured_mesh(gl, &text, ui.shader, ui.font);
+    gui::draw_color_mesh(gl, &backgrounds, &ui.shader);
+    gui::draw_textured_mesh(gl, &text, &ui.shader, &ui.font);
 
     gui::end_overlay(gl);
 }

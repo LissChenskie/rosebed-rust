@@ -4,8 +4,8 @@
 //! (with armour, damage flash and low-health jitter), air bubbles, hotbar
 //! stack icons and the sleep veil. The GL bindings are the real `rosebed-gl`
 //! crate, `MeshBuilder` is the real `rosebed-render-core` port and
-//! `JavaRandom` is the real `rosebed-core` port; `game` and `gui` still come
-//! from the local `PORT-STUB` shims.
+//! `JavaRandom` is the real `rosebed-core` port; `gui` is the real
+//! `rosebed-gui` port and `game` still comes from the local `PORT-STUB` shim.
 
 use rosebed_core::world::JavaRandom;
 use rosebed_gl::constants as gl;
@@ -159,7 +159,7 @@ pub fn draw(
         ),
         ui.res,
     );
-    gui::draw_textured_mesh(gl, &chrome, ui.shader, ui.textures.gui);
+    gui::draw_textured_mesh(gl, &chrome, &ui.shader, &ui.textures.gui);
 
     draw_crosshair(
         gl,
@@ -232,7 +232,7 @@ pub fn draw(
             append_icon(&mut hearts, ui, bubble_u, BUBBLE_ROW_V, bubble_x, bubble_y);
         }
     }
-    gui::draw_textured_mesh(gl, &hearts, ui.shader, ui.textures.icons);
+    gui::draw_textured_mesh(gl, &hearts, &ui.shader, &ui.textures.icons);
 
     let mut block_icons = MeshBuilder::default();
     let mut item_icons = MeshBuilder::default();
@@ -250,7 +250,7 @@ pub fn draw(
             &mut item_icons,
             &mut bars,
             &mut text,
-            ui.font,
+            &ui.font,
             stack,
             slot_x,
             slot_y,
@@ -258,10 +258,10 @@ pub fn draw(
         );
     }
 
-    gui::draw_textured_mesh(gl, &block_icons, ui.shader, ui.textures.terrain);
-    gui::draw_textured_mesh(gl, &item_icons, ui.shader, ui.textures.items);
-    gui::draw_color_mesh(gl, &bars, ui.shader);
-    gui::draw_textured_mesh(gl, &text, ui.shader, ui.font);
+    gui::draw_textured_mesh(gl, &block_icons, &ui.shader, &ui.textures.terrain);
+    gui::draw_textured_mesh(gl, &item_icons, &ui.shader, &ui.textures.items);
+    gui::draw_color_mesh(gl, &bars, &ui.shader);
+    gui::draw_textured_mesh(gl, &text, &ui.shader, &ui.font);
 
     let fade = player.sleep_fade();
     if fade > 0.0 {
@@ -282,7 +282,7 @@ pub fn draw(
             ],
             ui.res,
         );
-        gui::draw_textured_mesh(gl, &veil, ui.shader, ui.textures.gui);
+        gui::draw_textured_mesh(gl, &veil, &ui.shader, &ui.textures.gui);
     }
 
     gui::end_overlay(gl);
@@ -308,7 +308,7 @@ fn draw_crosshair(gl: &mut dyn Gl, ui: Ui, centre_x: f32, centre_y: f32) {
     );
     gl.blend_func(gl::ONE_MINUS_DST_COLOR, gl::ONE_MINUS_SRC_COLOR);
     gl.color_mask(gl::TRUE, gl::TRUE, gl::TRUE, gl::FALSE);
-    gui::draw_textured_mesh(gl, &crosshair, ui.shader, ui.textures.icons);
+    gui::draw_textured_mesh(gl, &crosshair, &ui.shader, &ui.textures.icons);
     gl.color_mask(gl::TRUE, gl::TRUE, gl::TRUE, gl::TRUE);
     gl.blend_func(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA);
 }

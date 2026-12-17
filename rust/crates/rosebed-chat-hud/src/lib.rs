@@ -2,13 +2,14 @@
 //!
 //! [`chat`], [`hud`] and [`achievement_toast`] mirror `src/render/chat.zig`,
 //! `src/render/hud.zig` and `src/render/achievement_toast.zig` operation for
-//! operation. The render dependencies that are already ported are the real
-//! crates: `rosebed_gl` for the `gl` bindings ([`rosebed_gl::Gl`] plus
-//! [`rosebed_gl::constants`]), `rosebed_render_core` for `MeshBuilder` and
-//! `rosebed_render_gl` for `text_wrap`. The remaining not-yet-ported pieces
-//! (`gui.zig`, `Font.zig`, `Atlas.zig` and the `game`/`world` pieces) stay as
-//! the small local shims below, each marked `PORT-STUB` with the reason.
-//! `rosebed_core` supplies the already-ported `JavaRandom`.
+//! operation. The render dependencies are the real ports: `rosebed_gl` for the
+//! `gl` bindings ([`rosebed_gl::Gl`] plus [`rosebed_gl::constants`]),
+//! `rosebed_render_core` for `MeshBuilder`, `rosebed_render_gl` for
+//! `text_wrap`, `rosebed_gui::gui` for `gui.zig` and `rosebed_font::font` for
+//! `Font.zig`. The remaining not-yet-ported pieces (`Atlas.zig` and the
+//! `game`/`world` pieces) stay as the small local shims below, each marked
+//! `PORT-STUB` with the reason. `rosebed_core` supplies the already-ported
+//! `JavaRandom`.
 
 pub mod achievement_toast;
 pub mod chat;

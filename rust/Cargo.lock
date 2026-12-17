@@ -320,7 +320,10 @@ name = "rosebed-chat-hud"
 version = "0.1.0"
 dependencies = [
  "rosebed-core",
+ "rosebed-font",
  "rosebed-gl",
+ "rosebed-gui",
+ "rosebed-inventory",
  "rosebed-render-core",
  "rosebed-render-gl",
 ]
@@ -822,7 +825,12 @@ dependencies = [
 name = "rosebed-overlays"
 version = "0.1.0"
 dependencies = [
+ "rosebed-atlas",
+ "rosebed-chunk-renderer",
  "rosebed-core",
+ "rosebed-gl",
+ "rosebed-render-core",
+ "rosebed-render-gl",
 ]
 
 [[package]]

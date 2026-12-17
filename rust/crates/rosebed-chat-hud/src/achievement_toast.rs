@@ -4,14 +4,14 @@
 //! banner with the achievement title, or a hint with the wrapped description.
 //! `text_wrap` is the real `rosebed-render-gl` port, `MeshBuilder` is the real
 //! `rosebed-render-core` port and the GL bindings are the real `rosebed-gl`
-//! crate; `game.achievements`, `Atlas`, `gui` and `Font` still come from the
-//! local `PORT-STUB` shims; see the crate root.
+//! crate; `gui` and `Font` are the real `rosebed-gui` and `rosebed-font` ports,
+//! while `game.achievements` still comes from the local `PORT-STUB` shim; see
+//! the crate root.
 
 use rosebed_gl::Gl;
 use rosebed_render_core::mesh_builder::MeshBuilder;
 use rosebed_render_gl::text_wrap;
 
-use crate::atlas_shim::Uv;
 use crate::game_shim::achievements;
 use crate::gui_shim::{self as gui, Ui};
 
@@ -104,17 +104,6 @@ pub fn slide_offset(at: f64) -> f64 {
     -(eased * DROP_HEIGHT)
 }
 
-fn window_uv() -> Uv {
-    gui::pixel_uv(
-        WINDOW_U,
-        WINDOW_V,
-        WINDOW_WIDTH,
-        WINDOW_HEIGHT,
-        TEXTURE_SIZE,
-        TEXTURE_SIZE,
-    )
-}
-
 /// `achievement_toast.draw`: the toast window, its text and the achievement
 /// icon.
 pub fn draw(gl: &mut dyn Gl, ui: Ui, state: State, now_ms: f64, inventory_key: &[u8]) {
@@ -138,22 +127,33 @@ pub fn draw(gl: &mut dyn Gl, ui: Ui, state: State, now_ms: f64, inventory_key: &
         y,
         WINDOW_WIDTH,
         WINDOW_HEIGHT,
-        window_uv(),
+        gui::pixel_uv(
+            WINDOW_U,
+            WINDOW_V,
+            WINDOW_WIDTH,
+            WINDOW_HEIGHT,
+            TEXTURE_SIZE,
+            TEXTURE_SIZE,
+        ),
         ui.res,
     );
-    gui::draw_textured_mesh(gl, &window, ui.shader, ui.textures.achievement);
+    gui::draw_textured_mesh(gl, &window, &ui.shader, &ui.textures.achievement);
 
     let mut text = MeshBuilder::default();
     match state.kind {
         Kind::Hint => {
             let mut buffer = [0u8; text_wrap::BUFFER_BYTES];
             let described = achievements::describe(&mut buffer, id, inventory_key);
-            let wrapped = text_wrap::wrap(&ui.font, described, DESCRIPTION_WIDTH);
+            let wrapped = text_wrap::wrap(
+                &crate::font_shim::WrapFont(&ui.font),
+                described,
+                DESCRIPTION_WIDTH,
+            );
             for index in 0..wrapped.count {
                 let line_y = y + FIRST_LINE_Y + index as f32 * text_wrap::LINE_HEIGHT;
                 gui::append_text_color(
                     &mut text,
-                    ui.font,
+                    &ui.font,
                     wrapped.line(index),
                     x + TEXT_X,
                     line_y,
@@ -165,7 +165,7 @@ pub fn draw(gl: &mut dyn Gl, ui: Ui, state: State, now_ms: f64, inventory_key: &
         Kind::Taken => {
             gui::append_text_color(
                 &mut text,
-                ui.font,
+                &ui.font,
                 achievements::GET_BANNER.as_bytes(),
                 x + TEXT_X,
                 y + FIRST_LINE_Y,
@@ -174,7 +174,7 @@ pub fn draw(gl: &mut dyn Gl, ui: Ui, state: State, now_ms: f64, inventory_key: &
             );
             gui::append_text_color(
                 &mut text,
-                ui.font,
+                &ui.font,
                 entry.title.as_bytes(),
                 x + TEXT_X,
                 y + SECOND_LINE_Y,
@@ -183,7 +183,7 @@ pub fn draw(gl: &mut dyn Gl, ui: Ui, state: State, now_ms: f64, inventory_key: &
             );
         }
     }
-    gui::draw_textured_mesh(gl, &text, ui.shader, ui.font);
+    gui::draw_textured_mesh(gl, &text, &ui.shader, &ui.font);
 
     let mut blocks = MeshBuilder::default();
     let mut items = MeshBuilder::default();
@@ -194,7 +194,7 @@ pub fn draw(gl: &mut dyn Gl, ui: Ui, state: State, now_ms: f64, inventory_key: &
         &mut items,
         &mut bars,
         &mut counts,
-        ui.font,
+        &ui.font,
         crate::game_shim::world::Stack {
             id: entry.icon,
             count: 1,
@@ -204,8 +204,8 @@ pub fn draw(gl: &mut dyn Gl, ui: Ui, state: State, now_ms: f64, inventory_key: &
         y + ICON_Y,
         ui.res,
     );
-    gui::draw_textured_mesh(gl, &blocks, ui.shader, ui.textures.terrain);
-    gui::draw_textured_mesh(gl, &items, ui.shader, ui.textures.items);
+    gui::draw_textured_mesh(gl, &blocks, &ui.shader, &ui.textures.terrain);
+    gui::draw_textured_mesh(gl, &items, &ui.shader, &ui.textures.items);
 
     gui::end_overlay(gl);
 }
