@@ -290,6 +290,7 @@ dependencies = [
 name = "rosebed-bed-tnt"
 version = "0.1.0"
 dependencies = [
+ "rosebed-assets",
  "rosebed-core",
 ]
 
@@ -391,6 +392,7 @@ dependencies = [
  "rosebed-chat-hud",
  "rosebed-chunk",
  "rosebed-chunk-mesher",
+ "rosebed-chunk-renderer",
  "rosebed-core",
  "rosebed-debug-render",
  "rosebed-entities",
@@ -413,6 +415,11 @@ dependencies = [
  "rosebed-render-gl",
  "rosebed-runtime",
  "rosebed-save",
+ "rosebed-screens-container",
+ "rosebed-screens-menu",
+ "rosebed-screens-misc",
+ "rosebed-screens-simple",
+ "rosebed-screens-world",
  "rosebed-sdl3",
  "rosebed-sky",
  "rosebed-terrain",
@@ -478,6 +485,7 @@ dependencies = [
  "rosebed-achievements",
  "rosebed-animal",
  "rosebed-animals",
+ "rosebed-assets",
  "rosebed-block",
  "rosebed-chunk",
  "rosebed-core",
@@ -519,6 +527,7 @@ dependencies = [
 name = "rosebed-entity-fx"
 version = "0.1.0"
 dependencies = [
+ "rosebed-assets",
  "rosebed-block",
  "rosebed-chunk",
  "rosebed-core",
@@ -597,6 +606,7 @@ dependencies = [
 name = "rosebed-gameplay"
 version = "0.1.0"
 dependencies = [
+ "rosebed-assets",
  "rosebed-core",
 ]
 
@@ -846,6 +856,7 @@ dependencies = [
 name = "rosebed-piston-rail"
 version = "0.1.0"
 dependencies = [
+ "rosebed-assets",
  "rosebed-core",
 ]
 
@@ -883,6 +894,7 @@ dependencies = [
 name = "rosebed-redstone"
 version = "0.1.0"
 dependencies = [
+ "rosebed-assets",
  "rosebed-core",
 ]
 
@@ -891,6 +903,7 @@ name = "rosebed-remote"
 version = "0.1.0"
 dependencies = [
  "rosebed-animal",
+ "rosebed-assets",
  "rosebed-bed-tnt",
  "rosebed-block",
  "rosebed-chunk",
@@ -923,6 +936,7 @@ dependencies = [
 name = "rosebed-render-gl"
 version = "0.1.0"
 dependencies = [
+ "rosebed-assets",
  "rosebed-core",
  "rosebed-gl",
 ]

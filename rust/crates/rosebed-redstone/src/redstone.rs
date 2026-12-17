@@ -1356,22 +1356,34 @@ pub mod block {
     }
 }
 
-// PORT-STUB: stands in for the generated `assets` module (`src/assets/root.zig`,
-// produced by the `fetch-assets` step). Only the sound handles redstone.zig
-// plays are provided; `Sound` keeps just the `key` field the tests inspect
-// (`variants` is not needed here).
+// Adapter over the generated `rosebed-assets` registry, the Rust home of the
+// `assets` module the Zig build wrote to `src/assets/root.zig`. It re-exports
+// the real `Sound { key, variants }` and the sound handles redstone.zig plays,
+// so call sites keep using `assets::sounds::random::{click, fizz}` and
+// `assets::Sound`.
 pub mod assets {
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-    pub struct Sound {
-        pub key: &'static str,
-    }
+    pub use rosebed_assets::{Asset, Sound};
 
     pub mod sounds {
         pub mod random {
-            use super::super::Sound;
+            pub use rosebed_assets::sounds::random::{click, fizz};
+        }
+    }
 
-            pub const click: Sound = Sound { key: "random.click" };
-            pub const fizz: Sound = Sound { key: "random.fizz" };
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn sound_handles_come_from_the_generated_registry() {
+            assert_eq!(
+                rosebed_assets::sounds::random::click.key,
+                sounds::random::click.key
+            );
+            assert_eq!(
+                rosebed_assets::sounds::random::fizz.key,
+                sounds::random::fizz.key
+            );
         }
     }
 }
