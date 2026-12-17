@@ -14,18 +14,17 @@
 //!
 //! # `rosebed-client-main`
 //!
-//! `rosebed-client-main` is the port of `src/client/main.zig`, but it was
-//! written before `rosebed-client-app` and `rosebed-sdl3` existed: its `App`
-//! trait takes its own stand-in `Init`, `AppResult` and `Event` types
-//! (`PORT-STUB` in its `shims` module). Those stand-ins cannot carry the real
-//! SDL values - `Event` is an opaque unit struct and `Init` is an opaque token
-//! only SDL can create - so delegating through it would drop every event and
-//! lose the SDL init handle. Existing crates must not be modified, so this
-//! crate implements SDL's callback trait directly over
-//! `rosebed_client_app::app`; the four methods mirror
-//! `rosebed-client-main::main::{init, iterate, event, quit}` one to one.
+//! `rosebed-client-main` is the port of `src/client/main.zig` and uses the
+//! real `rosebed-sdl3` types. Its `App` trait is the seam standing in for
+//! `src/client/app.zig`: that crate cannot link the app tree (it must stay
+//! buildable without SDL3 and without the crates still mid-port), so the trait
+//! is where an app implementation plugs in. This crate can link the app, so it
+//! implements the seam over the real [`rosebed_client_app::app`] and drives
+//! the four SDL callbacks through `rosebed-client-main::main`, exactly like
+//! the Zig `main.zig` forwards to `app.zig`.
 
 use rosebed_client_app::app::{self, AppState};
+use rosebed_client_main::shims::app::App as ClientMainApp;
 use rosebed_sdl3::events::Event;
 use rosebed_sdl3::init::{AppResult, Init};
 use rosebed_sdl3::main_callbacks::{AppMainCallbacks, run_main_callbacks};
@@ -93,10 +92,39 @@ fn install_diagnostics() {
     }));
 }
 
+/// The `rosebed-client-main` app seam, implemented over the real app port.
+///
+/// `rosebed-client-main` keeps its [`ClientMainApp`] trait because it cannot
+/// link `rosebed-client-app`; this crate can, so the trait methods are plain
+/// forwards to the matching free functions of `rosebed_client_app::app`.
+struct ClientApp;
+
+impl ClientMainApp for ClientApp {
+    type AppState = AppState;
+    // The app's entry points are typed to its own error set.
+    type Error = app::shim::Error;
+
+    fn init(init: Init) -> Result<(AppState, AppResult), Self::Error> {
+        app::init(init)
+    }
+
+    fn iterate(state: &mut AppState) -> Result<AppResult, Self::Error> {
+        app::iterate(state)
+    }
+
+    fn event(state: &mut AppState, event: Event) -> Result<AppResult, Self::Error> {
+        app::event(state, event)
+    }
+
+    fn quit(state: Option<&mut AppState>, result: AppResult) {
+        app::quit(state, result);
+    }
+}
+
 /// Adapter from the ported app to SDL's main-callback API.
 ///
 /// SDL owns the process and calls the four [`AppMainCallbacks`] methods; each
-/// one forwards to the matching free function of `rosebed_client_app::app`,
+/// one forwards to the matching free function of `rosebed_client_main::main`,
 /// exactly like `src/client/main.zig` forwards to `app.zig`.
 pub struct RosebedApp;
 
@@ -107,7 +135,7 @@ impl AppMainCallbacks for RosebedApp {
         // The `?` inside the app already converted SDL errors into the app's
         // own error set; turn them back for SDL's callback contract.
         log_line(&format!("rosebed: app init starting"));
-        match app::init(init) {
+        match rosebed_client_main::main::init::<ClientApp>(init) {
             Ok((state, result)) => {
                 log_line(&format!("rosebed: app init ok ({result:?})"));
                 Ok((state, result))
@@ -120,28 +148,29 @@ impl AppMainCallbacks for RosebedApp {
     }
 
     fn iterate(&mut self, state: &mut AppState) -> SdlResult<AppResult> {
-        let result = app::iterate(state).map_err(convert_error);
+        let result = rosebed_client_main::main::iterate::<ClientApp>(state).map_err(convert_error);
         log_callback("iterate", &result);
         result
     }
 
     fn event(&mut self, state: &mut AppState, event: Event) -> SdlResult<AppResult> {
-        let result = app::event(state, event).map_err(convert_error);
+        let result =
+            rosebed_client_main::main::event::<ClientApp>(state, event).map_err(convert_error);
         log_callback("event", &result);
         result
     }
 
     fn quit(&mut self, state: Option<&mut AppState>, result: AppResult) {
-        app::quit(state, result);
+        rosebed_client_main::main::quit::<ClientApp>(state, result);
     }
 }
 
 /// Converts the app's error set into the one SDL's callback contract uses.
 ///
-/// `rosebed-client-app` keeps its own `shim::Error` (it was ported before the
-/// SDL error type was available). Variants with an SDL counterpart map onto
-/// it; everything else is reported as an SDL error string so no information
-/// is lost.
+/// `rosebed-client-app`'s entry points are typed to its own `shim::Error`;
+/// this crate cannot change another crate's public API, so it adapts here.
+/// Variants with an SDL counterpart map onto it; everything else is reported
+/// as an SDL error string so no information is lost.
 pub fn convert_error(error: app::shim::Error) -> SdlError {
     match error {
         app::shim::Error::NoInternalStorage => SdlError::NoInternalStorage,

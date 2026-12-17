@@ -20,4 +20,5 @@ path = "src/main.rs"
 
 [dependencies]
 rosebed-client-app = { path = "../rosebed-client-app" }
+rosebed-client-main = { path = "../rosebed-client-main" }
 rosebed-sdl3 = { path = "../rosebed-sdl3", features = ["runtime"] }
