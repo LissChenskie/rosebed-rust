@@ -1,9 +1,10 @@
-//! PORT-STUB: minimal local stand-in for `src/world/testing.zig`.
+//! PORT-STUB: the local copy of `src/world/testing.zig`'s helpers.
 //!
 //! `flatWorld` and the recording `HeardSound` sink are extracted from the
-//! original. `stoneFloor` and the allocator plumbing are not shimmed. The
-//! sound sink is shared through `Rc<RefCell<..>>` so a test can keep reading
-//! what the world heard after handing the sink over.
+//! original. `rosebed-world`'s equivalents are private to its own test module,
+//! so there is no public port to share. `stoneFloor` and the allocator plumbing
+//! are not shimmed. The sound sink is shared through `Rc<RefCell<..>>` so a
+//! test can keep reading what the world heard after handing the sink over.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -22,7 +23,7 @@ pub fn flat_world(floor_height: u32) -> World {
         for x in 0..WIDTH as u32 {
             for z in 0..WIDTH as u32 {
                 for y in 0..floor_height {
-                    chunk.set_block(x, y, z, Block::Stone);
+                    chunk.set_block(x, y, z, Block::stone);
                 }
             }
         }

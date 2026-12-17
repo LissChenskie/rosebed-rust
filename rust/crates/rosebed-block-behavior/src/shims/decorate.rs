@@ -1,19 +1,23 @@
-//! PORT-STUB: minimal local stand-in for `src/world/gen/decorate.zig`.
+//! PORT-STUB: the tree generators of `src/world/gen/decorate.zig`.
 //!
-//! Only the tree generators `random_tick.rs` and `farming.rs` reach are
-//! extracted: the oak/birch variant generator, the spruce generator and the
-//! big-tree generator. Each is a straight port of the Zig original with the
-//! same random draws and the same order. The `JavaRandom` argument of the
-//! originals is folded into `World::rand` because Rust cannot lend the same
-//! world out twice.
+//! `rosebed-decorate` is the real port of the same file, but its generators
+//! take its own concrete `World`/`Chunk` shim types rather than a shared
+//! trait, so driving them from this crate's `World` would mean copying the
+//! whole world state in and out per call. Only the tree generators
+//! `random_tick.rs` and `farming.rs` reach are extracted here: the oak/birch
+//! variant generator, the spruce generator and the big-tree generator. Each is
+//! a straight port of the Zig original with the same random draws and the same
+//! order. The `JavaRandom` argument of the originals is folded into
+//! `World::rand` because Rust cannot lend the same world out twice.
 
 use rosebed_core::math::util::floor_double;
 use rosebed_core::world::block_pos::BlockPos;
 use rosebed_core::world::java_random::JavaRandom;
 
 use crate::shims::block::Block;
-use crate::shims::chunk::HEIGHT;
 use crate::shims::world::World;
+
+const HEIGHT: i32 = crate::shims::chunk::HEIGHT as i32;
 
 pub fn generate_tree(world: &mut World, x: i32, y_in: i32, z: i32) -> bool {
     generate_tree_variant(world, x, y_in, z, 4, 0)
@@ -55,7 +59,7 @@ fn generate_tree_variant(
                     can_grow = false;
                 } else {
                     let id = world.get_block(BlockPos::new(x + dx, check_y, z + dz));
-                    if id != Block::Air && id != Block::Leaves {
+                    if id != Block::air && id != Block::leaves {
                         can_grow = false;
                     }
                 }
@@ -73,11 +77,11 @@ fn generate_tree_variant(
         return false;
     }
     let below = world.get_block(BlockPos::new(x, y_in - 1, z));
-    if (below != Block::Grass && below != Block::Dirt) || y_in >= HEIGHT - trunk_height - 1 {
+    if (below != Block::grass && below != Block::dirt) || y_in >= HEIGHT - trunk_height - 1 {
         return false;
     }
 
-    world.set_block(BlockPos::new(x, y_in - 1, z), Block::Dirt);
+    world.set_block(BlockPos::new(x, y_in - 1, z), Block::dirt);
 
     let mut ly = y_in - 3 + trunk_height;
     while ly <= y_in + trunk_height {
@@ -99,7 +103,7 @@ fn generate_tree_variant(
                     || (world.rand.next_int_bound(2) != 0 && dy != 0)
                 {
                     if !world.get_block(BlockPos::new(lx, ly, lz)).is_opaque_cube() {
-                        world.set_block(BlockPos::new(lx, ly, lz), Block::Leaves);
+                        world.set_block(BlockPos::new(lx, ly, lz), Block::leaves);
                         world.set_block_metadata(BlockPos::new(lx, ly, lz), wood_metadata);
                     }
                 }
@@ -118,8 +122,8 @@ fn generate_tree_variant(
             continue;
         }
         let id = world.get_block(BlockPos::new(x, ty, z));
-        if id == Block::Air || id == Block::Leaves {
-            world.set_block(BlockPos::new(x, ty, z), Block::Log);
+        if id == Block::air || id == Block::leaves {
+            world.set_block(BlockPos::new(x, ty, z), Block::log);
             world.set_block_metadata(BlockPos::new(x, ty, z), wood_metadata);
         }
         trunk_y += 1;
@@ -153,7 +157,7 @@ fn taiga_space_is_clear(
             let mut cz = pos.z - radius;
             while cz <= pos.z + radius {
                 let id = world.get_block(BlockPos::new(cx, cy, cz));
-                if id != Block::Air && id != Block::Leaves {
+                if id != Block::air && id != Block::leaves {
                     return false;
                 }
                 cz += 1;
@@ -167,7 +171,7 @@ fn taiga_space_is_clear(
 
 fn taiga_ground_is_suitable(world: &World, pos: BlockPos, height: i32) -> bool {
     let below = world.get_block(pos.offset(0, -1, 0));
-    (below == Block::Grass || below == Block::Dirt) && pos.y < HEIGHT - height - 1
+    (below == Block::grass || below == Block::dirt) && pos.y < HEIGHT - height - 1
 }
 
 fn place_taiga_leaf_layer(world: &mut World, pos: BlockPos, radius: i32) {
@@ -183,7 +187,7 @@ fn place_taiga_leaf_layer(world: &mut World, pos: BlockPos, radius: i32) {
                 cz += 1;
                 continue;
             }
-            world.set_block(BlockPos::new(cx, pos.y, cz), Block::Leaves);
+            world.set_block(BlockPos::new(cx, pos.y, cz), Block::leaves);
             world.set_block_metadata(BlockPos::new(cx, pos.y, cz), TAIGA_WOOD_METADATA);
             cz += 1;
         }
@@ -195,8 +199,8 @@ fn place_taiga_trunk(world: &mut World, pos: BlockPos, height: i32) {
     let mut i: i32 = 0;
     while i < height {
         let id = world.get_block(pos.offset(0, i, 0));
-        if id == Block::Air || id == Block::Leaves {
-            world.set_block(pos.offset(0, i, 0), Block::Log);
+        if id == Block::air || id == Block::leaves {
+            world.set_block(pos.offset(0, i, 0), Block::log);
             world.set_block_metadata(pos.offset(0, i, 0), TAIGA_WOOD_METADATA);
         }
         i += 1;
@@ -216,7 +220,7 @@ pub fn generate_spruce_tree(world: &mut World, pos: BlockPos) -> bool {
         return false;
     }
 
-    world.set_block(pos.offset(0, -1, 0), Block::Dirt);
+    world.set_block(pos.offset(0, -1, 0), Block::dirt);
 
     let mut radius: i32 = world.rand.next_int_bound(2);
     let mut radius_limit: i32 = 1;
@@ -285,7 +289,7 @@ fn big_tree_line_is_clear(world: &World, from: [i32; 3], to: [i32; 3]) -> bool {
         at[first] = floor_double(from[first] as f64 + i as f64 * first_slope);
         at[second] = floor_double(from[second] as f64 + i as f64 * second_slope);
         let id = world.get_block(BlockPos::new(at[0], at[1], at[2]));
-        if id != Block::Air && id != Block::Leaves {
+        if id != Block::air && id != Block::leaves {
             return false;
         }
         i += step;
@@ -317,7 +321,7 @@ fn big_tree_draw_log_line(world: &mut World, from: [i32; 3], to: [i32; 3]) {
         at[dominant] = from[dominant] + i;
         at[first] = floor_double(from[first] as f64 + i as f64 * first_slope + 0.5);
         at[second] = floor_double(from[second] as f64 + i as f64 * second_slope + 0.5);
-        world.set_block(BlockPos::new(at[0], at[1], at[2]), Block::Log);
+        world.set_block(BlockPos::new(at[0], at[1], at[2]), Block::log);
         i += step;
     }
 }
@@ -335,11 +339,11 @@ fn big_tree_leaf_disc(world: &mut World, center: [i32; 3], radius: f32) {
                 continue;
             }
             let id = world.get_block(BlockPos::new(center[0] + dx, center[1], center[2] + dz));
-            if id != Block::Air && id != Block::Leaves {
+            if id != Block::air && id != Block::leaves {
                 dz += 1;
                 continue;
             }
-            world.set_block(BlockPos::new(center[0] + dx, center[1], center[2] + dz), Block::Leaves);
+            world.set_block(BlockPos::new(center[0] + dx, center[1], center[2] + dz), Block::leaves);
             dz += 1;
         }
         dx += 1;
@@ -385,14 +389,14 @@ pub fn generate_big_tree(world: &mut World, x: i32, y_in: i32, z: i32) -> bool {
     let mut trunk_size: i32 = 5 + rand.next_int_bound(12);
 
     let below = world.get_block(BlockPos::new(x, y_in - 1, z));
-    if below != Block::Grass && below != Block::Dirt {
+    if below != Block::grass && below != Block::dirt {
         return false;
     }
 
     let mut probed: i32 = 0;
     while probed < trunk_size {
         let id = world.get_block(BlockPos::new(x, y_in + probed, z));
-        if id == Block::Air || id == Block::Leaves {
+        if id == Block::air || id == Block::leaves {
             probed += 1;
             continue;
         }

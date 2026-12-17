@@ -5,4 +5,9 @@ edition = "2024"
 description = "Rust port of rosebed's block random-tick behavior (random_tick.zig, farming.zig)."
 
 [dependencies]
+rosebed-assets = { path = "../rosebed-assets" }
+rosebed-block = { path = "../rosebed-block" }
+rosebed-chunk = { path = "../rosebed-chunk" }
 rosebed-core = { path = "../rosebed-core" }
+rosebed-light = { path = "../rosebed-light" }
+rosebed-worldgen = { path = "../rosebed-worldgen" }

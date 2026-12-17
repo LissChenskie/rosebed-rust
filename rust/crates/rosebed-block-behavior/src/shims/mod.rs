@@ -1,9 +1,11 @@
-//! Minimal local stand-ins for the not-yet-ported modules that
-//! `random_tick.zig` and `farming.zig` import.
+//! The world-facing modules `random_tick.zig` and `farming.zig` import.
 //!
-//! Each module here covers exactly what the two ported files (and their
-//! carried-over tests) reach, extracted from the Zig original. Reductions are
-//! marked `PORT-STUB:`.
+//! `block`, `chunk` and `light` are thin adapters over the real workspace crates
+//! (`rosebed-block`, `rosebed-chunk`, `rosebed-light`). `world`, `block_update`,
+//! `decorate` and `testing` are kept as local stand-ins because the
+//! corresponding workspace crates are still bound to their own shim worlds or
+//! expose no shared trait this crate could implement. Each reduction is marked
+//! `PORT-STUB:` with its reason.
 
 pub mod block;
 pub mod block_update;
