@@ -16,10 +16,16 @@
 //! `Entities.zig` imports: `rosebed-block` (block), `rosebed-item` /
 //! `rosebed-inventory` (item, inventory), `rosebed-world` (World, Chunk),
 //! `rosebed-achievements`, `rosebed-game-physics` (physics, raycast),
-//! `rosebed-projectiles` (projectile helpers) and `rosebed-entity-fx`
-//! (Particle). The remaining pieces are still stood in for by the local
-//! [`shim`] module at the bottom of this file, each marked `// PORT-STUB:`
-//! with the Zig source it was extracted from and why it was kept.
+//! `rosebed-entity` (Entity), `rosebed-player` (Name and body dimensions),
+//! `rosebed-animal` (Animal and Attacker), `rosebed-animals` (sheep drops),
+//! `rosebed-mobs` (mob ids), `rosebed-monsters` (skeleton shot),
+//! `rosebed-monsters-rare` (ghast shot), `rosebed-entities-misc` (painting art
+//! and lightning constants), `rosebed-vehicles` (boat and minecart),
+//! `rosebed-projectiles` (arrow, thrown, fireball, projectile helpers) and
+//! `rosebed-entity-fx` (particle, fish hook, pickup effect). The remaining
+//! pieces are still stood in for by the local [`shim`] module at the bottom of
+//! this file, each marked `// PORT-STUB:` with the Zig source it was extracted
+//! from and why it was kept.
 
 use rosebed_achievements::achievements;
 use rosebed_core::math::util::{abs_max, floor_double};
@@ -247,7 +253,7 @@ impl Entities {
         macro_rules! stamp {
             ($list:expr) => {
                 for entity in $list.iter_mut() {
-                    if entity.base.id == Entity::NO_ID {
+                    if entity.base.id == entity::NO_ID {
                         entity.base.id = self.next_entity_id;
                         self.next_entity_id += 1;
                     }
@@ -264,7 +270,7 @@ impl Entities {
         stamp!(self.minecarts);
         stamp!(self.hooks);
         for hung in self.paintings.iter_mut() {
-            if hung.id == Entity::NO_ID {
+            if hung.id == entity::NO_ID {
                 hung.id = self.next_entity_id;
                 self.next_entity_id += 1;
             }
@@ -275,7 +281,7 @@ impl Entities {
         self.mobs
             .iter()
             .copied()
-            .find(|entry| unsafe { (*entry.animal).base.id } == id)
+            .find(|entry| unsafe { (&*entry.animal).base.id } == id)
     }
 
     pub fn mob_at(&self, target: &Target) -> Option<Mob> {
@@ -300,7 +306,7 @@ impl Entities {
     }
 
     pub fn cast_hook(&mut self, player: &shim::player::Player, rand: &mut JavaRandom) {
-        let mut hook = shim::fish_hook::FishHook::cast_by(player, rand);
+        let mut hook = shim::fish_hook::cast_by(player, rand);
         hook.base.id = self.take_id();
         self.hooks.push(hook);
     }
@@ -400,10 +406,10 @@ impl Entities {
     }
 
     pub fn spawn_minecart(&mut self, position: Vec3, kind: shim::minecart::Kind) -> entity::Id {
-        let mut cart = shim::minecart::Minecart::spawn(
+        let mut cart = shim::minecart::spawn(
             Vec3::new(
                 position.x,
-                position.y - shim::minecart::Minecart::Y_OFFSET,
+                position.y - shim::minecart::Y_OFFSET,
                 position.z,
             ),
             kind,
@@ -415,7 +421,7 @@ impl Entities {
     }
 
     pub fn spawn_boat(&mut self, position: Vec3) -> entity::Id {
-        let mut boat = shim::boat::Boat::spawn(position);
+        let mut boat = shim::boat::spawn(Vec3::new(position.x, position.y + shim::boat::Y_OFFSET, position.z));
         boat.base.id = self.take_id();
         let id = boat.base.id;
         self.boats.push(boat);
@@ -466,7 +472,7 @@ impl Entities {
         let animal = kind.spawn(position, rand);
         // SAFETY: `spawn` hands back a fresh heap allocation owned by the entry.
         unsafe {
-            (*animal).base.id = self.take_id();
+            (&mut *animal).base.id = self.take_id();
         }
         self.mobs.push(Mob { type_id, animal });
         animal
@@ -480,7 +486,7 @@ impl Entities {
     pub fn adopt_mob_as(&mut self, type_id: shim::mob::Id, animal: *mut Animal, id: entity::Id) {
         // SAFETY: the caller transfers ownership of a live heap allocation.
         unsafe {
-            (*animal).base.id = id;
+            (&mut *animal).base.id = id;
         }
         self.mobs.push(Mob { type_id, animal });
     }
@@ -779,7 +785,7 @@ pub fn view_of(player: &shim::player::Player) -> PlayerView {
         alive: player.health > 0,
         height: shim::player::Player::HEIGHT,
         held,
-        name: player.name.text().to_string(),
+        name: String::from_utf8_lossy(player.name.text()).into_owned(),
     }
 }
 
@@ -848,7 +854,7 @@ impl Entities {
             .position
             .add(Vec3::new(0.0, SHEAR_DROP_LIFT, 0.0));
         for _ in 0..drops.count {
-            let mut wool = shim::item_entity::ItemEntity::spawn(position, drops.stack(), rand);
+            let mut wool = shim::item_entity::ItemEntity::spawn(position, shim::sheep::stack(drops), rand);
             wool.base.motion.y += rand.next_float() as f64 * 0.05;
             wool.base.motion.x += (rand.next_float() - rand.next_float()) as f64 * 0.1;
             wool.base.motion.z += (rand.next_float() - rand.next_float()) as f64 * 0.1;
@@ -863,7 +869,7 @@ impl Entities {
             if !self.paintings[index].due_for_recheck() {
                 continue;
             }
-            if self.paintings[index].fits(world_map, &self.paintings, Some(index)) {
+            if shim::painting::fits(&self.paintings[index], world_map, &self.paintings, Some(index)) {
                 continue;
             }
 
@@ -943,8 +949,8 @@ impl Entities {
         let heading = Vec3::new(dx, DISPENSE_SHOT_LIFT, dz);
 
         if shot_item == Some(item::Item::arrow) {
-            let mut arrow = shim::arrow::Arrow::loosed_by(
-                Entity::NO_ID,
+            let mut arrow = shim::arrow::loosed_by(
+                entity::NO_ID,
                 muzzle,
                 heading,
                 DISPENSE_SHOT_SPEED,
@@ -954,7 +960,7 @@ impl Entities {
             arrow.from_player = true;
             self.arrows.push(arrow);
         } else if let Some(kind) = thrown_kind(shot_item) {
-            self.thrown.push(shim::thrown::Thrown::dispensed_from(
+            self.thrown.push(shim::thrown::dispensed_from(
                 kind,
                 muzzle,
                 heading,
@@ -1661,7 +1667,7 @@ impl Entities {
         }
     }
 
-    pub fn spawn_water_splash(&mut self, world_map: &World, base: Entity, rand: &mut JavaRandom) {
+    pub fn spawn_water_splash(&mut self, world_map: &World, base: &Entity, rand: &mut JavaRandom) {
         let impact: f32 = (base.motion.x * base.motion.x * 0.2
             + base.motion.y * base.motion.y
             + base.motion.z * base.motion.z * 0.2)
@@ -1725,7 +1731,7 @@ impl Entities {
 
 impl Entities {
     pub fn loose(&mut self, shot: shim::skeleton::Shot, rand: &mut JavaRandom) {
-        self.arrows.push(shim::arrow::Arrow::loosed_by(
+        self.arrows.push(shim::arrow::loosed_by(
             shot.owner,
             shot.from,
             shot.toward,
@@ -1736,7 +1742,7 @@ impl Entities {
     }
 
     pub fn shoot_arrow(&mut self, player: &shim::player::Player, rand: &mut JavaRandom) {
-        self.arrows.push(shim::arrow::Arrow::shot_by(player, rand));
+        self.arrows.push(shim::arrow::shot_by(player, rand));
     }
 }
 
@@ -1773,9 +1779,9 @@ impl Entities {
             best_distance: &mut f64,
         ) {
             let grown = box_.expand(
-                shim::arrow::Arrow::HIT_BORDER,
-                shim::arrow::Arrow::HIT_BORDER,
-                shim::arrow::Arrow::HIT_BORDER,
+                shim::arrow::HIT_BORDER,
+                shim::arrow::HIT_BORDER,
+                shim::arrow::HIT_BORDER,
             );
             let distance = match box_ray_distance(grown, origin, direction, reach) {
                 Some(distance) => distance,
@@ -1787,7 +1793,7 @@ impl Entities {
             }
         }
 
-        let shielded = arrow.ticks_in_air < shim::arrow::Arrow::OWNER_GRACE_TICKS;
+        let shielded = arrow.ticks_in_air < shim::arrow::OWNER_GRACE_TICKS;
 
         for entry in &self.mobs {
             let animal = entry.animal();
@@ -1833,7 +1839,7 @@ impl Entities {
 
     pub fn quarry_of(&self, source: Option<shim::animal::Attacker>) -> Option<shim::wolf::Quarry> {
         let from = source?;
-        if from.player != Entity::NO_ID {
+        if from.player != entity::NO_ID {
             return Some(shim::wolf::Quarry::Player(from.player));
         }
         let entry = self.mob_by_id(from.mob)?;
@@ -1940,8 +1946,8 @@ impl Entities {
         while index < self.minecarts.len() {
             self.jostle_bystanders(index, roster);
 
-            let reach = shim::minecart::Minecart::SPEED_CAP + CART_OBSTACLE_REACH;
-            let rolling = self.minecarts[index].base;
+            let reach = shim::minecart::SPEED_CAP + CART_OBSTACLE_REACH;
+            let rolling = self.minecarts[index].base.clone();
             let swept = rolling
                 .bounding_box()
                 .add_coord(rolling.motion.x, rolling.motion.y, rolling.motion.z)
@@ -1950,7 +1956,7 @@ impl Entities {
 
             let step = {
                 let cart = &mut self.minecarts[index];
-                cart.tick(world_map, &obstacles, cart.rider != Entity::NO_ID)
+                cart.tick(world_map, &obstacles, cart.rider != entity::NO_ID)
             };
             if self.minecarts[index].base.remote.is_none()
                 && shim::physics::touches_block(
@@ -1970,7 +1976,7 @@ impl Entities {
                 }
                 let smoke = Vec3::new(
                     cart.base.position.x,
-                    cart.base.position.y + shim::minecart::Minecart::Y_OFFSET + 0.8,
+                    cart.base.position.y + shim::minecart::Y_OFFSET + 0.8,
                     cart.base.position.z,
                 );
                 self.particles
@@ -1989,7 +1995,7 @@ impl Entities {
 
             if self.minecarts[index].dead {
                 let wreck = self.minecarts[index].clone();
-                self.release_rider(wreck.rider, wreck.base);
+                self.release_rider(wreck.rider, wreck.base.clone());
                 self.minecarts.remove(index);
                 self.break_up_minecart(wreck, rand);
                 continue;
@@ -1999,7 +2005,7 @@ impl Entities {
     }
 
     fn jostle_bystanders(&mut self, index: usize, roster: &[*mut shim::player::Player]) {
-        let reach = shim::minecart::Minecart::COLLISION_REACH;
+        let reach = shim::minecart::COLLISION_REACH;
         let box_ = self.minecarts[index]
             .base
             .bounding_box()
@@ -2020,7 +2026,7 @@ impl Entities {
             }
 
             let cart = &mut self.minecarts[index];
-            if animal.riding == Entity::NO_ID && cart.would_scoop() {
+            if animal.riding == entity::NO_ID && cart.would_scoop() {
                 animal.riding = cart.base.id;
                 cart.rider = animal.base.id;
             }
@@ -2044,7 +2050,7 @@ impl Entities {
     }
 
     fn shove_minecarts(&mut self, index: usize) {
-        let reach = shim::minecart::Minecart::COLLISION_REACH;
+        let reach = shim::minecart::COLLISION_REACH;
         let box_ = self.minecarts[index]
             .base
             .bounding_box()
@@ -2081,16 +2087,16 @@ impl Entities {
             None => return false,
         };
         let rider = self.minecarts[cart_index].rider;
-        if rider != Entity::NO_ID && rider != passenger {
+        if rider != entity::NO_ID && rider != passenger {
             let mut seated = match self.mob_by_id(rider) {
                 Some(seated) => seated,
                 None => return false,
             };
-            seated.animal_mut().riding = Entity::NO_ID;
+            seated.animal_mut().riding = entity::NO_ID;
         }
         for other in &mut self.minecarts {
             if other.rider == passenger {
-                other.rider = Entity::NO_ID;
+                other.rider = entity::NO_ID;
             }
         }
         self.minecarts[cart_index].rider = passenger;
@@ -2098,7 +2104,7 @@ impl Entities {
     }
 
     pub fn release_rider(&mut self, id: entity::Id, mount: Entity) {
-        if id == Entity::NO_ID {
+        if id == entity::NO_ID {
             return;
         }
         for mob_index in 0..self.mobs.len() {
@@ -2107,8 +2113,8 @@ impl Entities {
             if animal.base.id != id {
                 continue;
             }
-            animal.riding = Entity::NO_ID;
-            animal.base.position = Entity::dismount_position(&mount);
+            animal.riding = entity::NO_ID;
+            animal.base.position = entity::dismount_position(&mount);
             animal.base.prev_position = animal.base.position;
         }
     }
@@ -2136,7 +2142,9 @@ impl Entities {
             self.drop_stack(
                 BlockPos::new(x, y, z),
                 Stack {
-                    id: stack.id,
+                    // PORT-STUB: the real cart stores `rosebed-block`'s
+                    // stack pair; its numeric id is the same registry index.
+                    id: item::Id::from_numeric(stack.id.numeric()),
                     count: stack.count,
                     meta: stack.meta,
                 },
@@ -2147,7 +2155,7 @@ impl Entities {
         if cart.kind == shim::minecart::Kind::Empty {
             return;
         }
-        let extra = shim::minecart::Minecart::dropped_item(cart.kind);
+        let extra = item::Id::from_numeric(shim::minecart::Minecart::dropped_item(cart.kind).numeric());
         self.drop_stack(
             BlockPos::new(x, y, z),
             Stack {
@@ -2168,7 +2176,7 @@ pub struct BoatRider {
 
 impl Entities {
     fn shove_boats(&mut self, index: usize) {
-        let reach = shim::boat::Boat::COLLISION_REACH;
+        let reach = shim::boat::COLLISION_REACH;
         let box_ = self.boats[index]
             .base
             .bounding_box()
@@ -2197,7 +2205,7 @@ impl Entities {
         let y = floor_double(boat.base.position.y);
         let z = floor_double(boat.base.position.z);
 
-        for _ in 0..shim::boat::Boat::PLANK_DROPS {
+        for _ in 0..shim::boat::PLANK_DROPS {
             self.drop_stack(
                 BlockPos::new(x, y, z),
                 Stack {
@@ -2208,7 +2216,7 @@ impl Entities {
                 rand,
             );
         }
-        for _ in 0..shim::boat::Boat::STICK_DROPS {
+        for _ in 0..shim::boat::STICK_DROPS {
             self.drop_stack(
                 BlockPos::new(x, y, z),
                 Stack {
@@ -2273,7 +2281,7 @@ impl Entities {
 
             if self.boats[index].dead {
                 let wreck = self.boats.remove(index);
-                if step.broke_up || wreck.damage > shim::boat::Boat::BREAK_DAMAGE {
+                if step.broke_up || wreck.damage > shim::boat::BREAK_DAMAGE {
                     self.break_up_boat(wreck, rand);
                 }
                 continue;
@@ -2287,8 +2295,8 @@ fn play_arrow_impact(world_map: &World, arrow: &shim::arrow::Arrow, rand: &mut J
     world_map.play_sound_effect(
         arrow.base.position,
         shim::assets::sounds::random::DRR,
-        shim::arrow::Arrow::IMPACT_VOLUME,
-        shim::arrow::Arrow::impact_pitch(rand),
+        shim::arrow::IMPACT_VOLUME,
+        shim::arrow::impact_pitch(rand),
     );
 }
 
@@ -2323,7 +2331,7 @@ impl Entities {
                         ArrowStrike::Mob(target) => self.hurt_target(
                             world_map,
                             &target,
-                            shim::arrow::Arrow::DAMAGE,
+                            shim::arrow::DAMAGE,
                             source,
                             rand,
                         ),
@@ -2331,10 +2339,10 @@ impl Entities {
                             let mut landed = false;
                             if let Some(struck) = player_by_id(roster, id) {
                                 if !(!world_map.pvp && self.arrows[i].from_player) {
-                                    let absorbed = struck.absorbs_hit(shim::arrow::Arrow::DAMAGE);
+                                    let absorbed = struck.absorbs_hit(shim::arrow::DAMAGE);
                                     if world_map
                                         .difficulty
-                                        .scale_hostile_damage(shim::arrow::Arrow::DAMAGE)
+                                        .scale_hostile_damage(shim::arrow::DAMAGE)
                                         != 0
                                     {
                                         if let Some(shooter) = self.quarry_of(source) {
@@ -2348,7 +2356,7 @@ impl Entities {
                                     }
                                     struck.hurt_by_hostile(
                                         world_map,
-                                        shim::arrow::Arrow::DAMAGE,
+                                        shim::arrow::DAMAGE,
                                         None,
                                     );
                                     landed = !absorbed;
@@ -2369,7 +2377,7 @@ impl Entities {
                 }
 
                 if let Some(trail) = self.arrows[i].fly() {
-                    for _ in 0..shim::arrow::Arrow::BUBBLES_PER_TRAIL {
+                    for _ in 0..shim::arrow::BUBBLES_PER_TRAIL {
                         self.particles.push(shim::particle::spawn_bubble(
                             trail.position,
                             trail.drift,
@@ -2415,7 +2423,7 @@ impl Entities {
                         shim::item_entity::ItemEntity::pickup_pitch(rand),
                     );
                     self.pickups
-                        .push(shim::pickup_fx::PickupFx::spawn(collected));
+                        .push(shim::pickup_fx::spawn(collected));
                     self.arrows[i].dead = true;
                 }
                 break;
@@ -2437,7 +2445,7 @@ impl Entities {
         shot: shim::ghast::Shot,
         rand: &mut JavaRandom,
     ) {
-        self.fireballs.push(shim::fireball::Fireball::shot_by(
+        self.fireballs.push(shim::fireball::shot_by(
             shot.from,
             shooter,
             shot.toward,
@@ -2461,7 +2469,7 @@ impl Entities {
 
         let mut found: Option<ArrowStrike> = None;
         let mut nearest: f64 = 0.0;
-        let spent = ball.ticks_in_air >= shim::fireball::Fireball::OWNER_GRACE_TICKS;
+        let spent = ball.ticks_in_air >= shim::fireball::OWNER_GRACE_TICKS;
 
         for entry in &self.mobs {
             let animal = entry.animal();
@@ -2473,9 +2481,9 @@ impl Entities {
                 continue;
             }
             let grown = box_.expand(
-                shim::fireball::Fireball::HIT_BORDER,
-                shim::fireball::Fireball::HIT_BORDER,
-                shim::fireball::Fireball::HIT_BORDER,
+                shim::fireball::HIT_BORDER,
+                shim::fireball::HIT_BORDER,
+                shim::fireball::HIT_BORDER,
             );
             let distance = match box_ray_distance(grown, start, along, limit) {
                 Some(distance) => distance,
@@ -2498,9 +2506,9 @@ impl Entities {
                 continue;
             }
             let grown = box_.expand(
-                shim::fireball::Fireball::HIT_BORDER,
-                shim::fireball::Fireball::HIT_BORDER,
-                shim::fireball::Fireball::HIT_BORDER,
+                shim::fireball::HIT_BORDER,
+                shim::fireball::HIT_BORDER,
+                shim::fireball::HIT_BORDER,
             );
             let distance = match box_ray_distance(grown, start, along, limit) {
                 Some(distance) => distance,
@@ -2560,15 +2568,15 @@ impl Entities {
                     world_map,
                     roster,
                     ball.base.position,
-                    shim::fireball::Fireball::EXPLOSION_SIZE,
-                    shim::fireball::Fireball::EXPLOSION_IS_FLAMING,
+                    shim::fireball::EXPLOSION_SIZE,
+                    shim::fireball::EXPLOSION_IS_FLAMING,
                     rand,
                 );
                 ball.dead = true;
             }
 
             if let Some(trail) = ball.fly() {
-                for _ in 0..shim::fireball::Fireball::BUBBLES_PER_TRAIL {
+                for _ in 0..shim::fireball::BUBBLES_PER_TRAIL {
                     self.particles.push(shim::particle::spawn_bubble(
                         trail.position,
                         trail.drift,
@@ -2599,7 +2607,7 @@ impl Entities {
         rand: &mut JavaRandom,
     ) {
         self.thrown
-            .push(shim::thrown::Thrown::thrown_by(kind, player, rand));
+            .push(shim::thrown::thrown_by(kind, player, rand));
     }
 
     fn thrown_strike(
@@ -2618,7 +2626,7 @@ impl Entities {
 
         let mut found: Option<ArrowStrike> = None;
         let mut nearest: f64 = 0.0;
-        let spent = projectile.ticks_in_air >= shim::thrown::Thrown::OWNER_GRACE_TICKS;
+        let spent = projectile.ticks_in_air >= shim::thrown::OWNER_GRACE_TICKS;
 
         for entry in &self.mobs {
             let animal = entry.animal();
@@ -2630,9 +2638,9 @@ impl Entities {
                 continue;
             }
             let grown = box_.expand(
-                shim::thrown::Thrown::HIT_BORDER,
-                shim::thrown::Thrown::HIT_BORDER,
-                shim::thrown::Thrown::HIT_BORDER,
+                shim::thrown::HIT_BORDER,
+                shim::thrown::HIT_BORDER,
+                shim::thrown::HIT_BORDER,
             );
             let distance = match box_ray_distance(grown, start, along, limit) {
                 Some(distance) => distance,
@@ -2655,9 +2663,9 @@ impl Entities {
                 continue;
             }
             let grown = box_.expand(
-                shim::thrown::Thrown::HIT_BORDER,
-                shim::thrown::Thrown::HIT_BORDER,
-                shim::thrown::Thrown::HIT_BORDER,
+                shim::thrown::HIT_BORDER,
+                shim::thrown::HIT_BORDER,
+                shim::thrown::HIT_BORDER,
             );
             let distance = match box_ray_distance(grown, start, along, limit) {
                 Some(distance) => distance,
@@ -2702,11 +2710,11 @@ impl Entities {
                 }
                 let broken = projectile.base.position;
                 if owned_here && projectile.kind == shim::thrown::Kind::Egg {
-                    for _ in 0..shim::thrown::Thrown::hatched(rand) {
+                    for _ in 0..shim::thrown::hatched(rand) {
                         self.spawn_chicken(broken, rand);
                     }
                 }
-                for _ in 0..shim::thrown::Thrown::POOF_PARTICLES {
+                for _ in 0..shim::thrown::POOF_PARTICLES {
                     self.particles
                         .push(shim::particle::spawn_item_poof(
                             broken,
@@ -2718,7 +2726,7 @@ impl Entities {
             }
 
             if let Some(trail) = projectile.fly() {
-                for _ in 0..shim::thrown::Thrown::BUBBLES_PER_TRAIL {
+                for _ in 0..shim::thrown::BUBBLES_PER_TRAIL {
                     self.particles.push(shim::particle::spawn_bubble(
                         trail.position,
                         trail.drift,
@@ -2903,7 +2911,7 @@ impl Entities {
                     );
                     self.items[i].stack.count = leftover;
                     self.pickups
-                        .push(shim::pickup_fx::PickupFx::spawn(self.items[i].clone()));
+                        .push(shim::pickup_fx::spawn(self.items[i].clone()));
                     picked_up = leftover == 0;
                     if picked_up {
                         self.collected.push(Collected {
@@ -3031,8 +3039,8 @@ impl Entities {
                 let zombie = self.spawn_mob(LIGHTNING_PIG_ZOMBIE, at, rand);
                 // SAFETY: `spawn_mob` returned a live allocation.
                 unsafe {
-                    (*zombie).yaw = facing;
-                    (*zombie).prev_yaw = facing;
+                    (&mut *zombie).yaw = facing;
+                    (&mut *zombie).prev_yaw = facing;
                 }
                 index += 1;
                 continue;
@@ -3102,7 +3110,7 @@ impl Entities {
             {
                 continue;
             }
-            out.push(shim::world::entity_nbt::store_arrow(arrow.to_record()));
+            out.push(shim::world::entity_nbt::store_arrow(shim::arrow::to_record(arrow)));
         }
         for painting in &self.paintings {
             if chunk_of(painting.position.x) != chunk_x || chunk_of(painting.position.z) != chunk_z
@@ -3110,7 +3118,7 @@ impl Entities {
                 continue;
             }
             out.push(shim::world::entity_nbt::store_painting(
-                painting.to_record(),
+                shim::painting::to_record(painting),
             ));
         }
         for boat in &self.boats {
@@ -3122,7 +3130,7 @@ impl Entities {
             {
                 continue;
             }
-            out.push(shim::world::entity_nbt::store_boat(boat.to_record()));
+            out.push(shim::world::entity_nbt::store_boat(shim::boat::to_record(boat)));
         }
         for cart in &self.minecarts {
             if cart.dead {
@@ -3133,7 +3141,7 @@ impl Entities {
             {
                 continue;
             }
-            out.push(shim::world::entity_nbt::store_minecart(cart.to_record()));
+            out.push(shim::world::entity_nbt::store_minecart(shim::minecart::to_record(cart)));
         }
     }
 
@@ -3153,17 +3161,17 @@ impl Entities {
             self.items
                 .push(shim::item_entity::ItemEntity::from_record(record));
         } else if let Some(record) = shim::world::entity_nbt::load_arrow(&entity) {
-            self.arrows.push(shim::arrow::Arrow::from_record(record));
+            self.arrows.push(shim::arrow::from_record(record));
         } else if let Some(record) = shim::world::entity_nbt::load_painting(&entity) {
-            if let Some(painting) = shim::painting::Painting::from_record(record) {
+            if let Some(painting) = shim::painting::from_record(record) {
                 self.spawn_painting(painting);
             }
         } else if let Some(record) = shim::world::entity_nbt::load_boat(&entity) {
-            let mut boat = shim::boat::Boat::from_record(record);
+            let mut boat = shim::boat::from_record(record);
             boat.base.id = self.take_id();
             self.boats.push(boat);
         } else if let Some(record) = shim::world::entity_nbt::load_minecart(&entity) {
-            let mut cart = shim::minecart::Minecart::from_record(record);
+            let mut cart = shim::minecart::from_record(record);
             cart.base.id = self.take_id();
             self.minecarts.push(cart);
         }
@@ -3256,7 +3264,7 @@ fn push_apart(pusher: &mut Animal, pushed: &mut Animal) {
 impl Entities {
     fn push_neighbours(&mut self, animal: *mut Animal) {
         let reach =
-            unsafe { (*animal).base.bounding_box() }.expand(MOB_PUSH_REACH, 0.0, MOB_PUSH_REACH);
+            unsafe { (&*animal).base.bounding_box() }.expand(MOB_PUSH_REACH, 0.0, MOB_PUSH_REACH);
         for index in 0..self.mobs.len() {
             let entry = self.mobs[index];
             if entry.animal == animal {
@@ -3264,8 +3272,8 @@ impl Entities {
             }
             // SAFETY: the entry owns a live allocation while it stays listed.
             let other = unsafe { &mut *entry.animal };
-            if other.riding == unsafe { (*animal).base.id }
-                || unsafe { (*animal).riding } == other.base.id
+            if other.riding == unsafe { (&*animal).base.id }
+                || unsafe { (&*animal).riding } == other.base.id
             {
                 continue;
             }
@@ -3571,131 +3579,41 @@ pub mod shim {
     }
 
     pub mod entity {
-        //! PARTIAL: `Id`, `Remote` and `Moved` are the real `rosebed-entity`
-        //! types. The `Entity` body stays local because the real `Entity` is
-        //! not `Copy`, and the entity kinds in this hub embed and copy their
-        //! bases.
+        //! The real `rosebed-entity` port of `src/game/Entity.zig`.
 
-        pub use rosebed_entity::entity::{Id, Moved, Remote, NO_ID};
+        pub use rosebed_entity::entity::{
+            dismount_position, Entity, Id, Moved, Remote, NO_ID,
+        };
 
-        use rosebed_core::math::{Aabb, Vec3};
+        use rosebed_core::math::Vec3;
 
-        #[derive(Clone, Copy, Debug, PartialEq)]
-        pub struct Entity {
-            pub id: Id,
-            pub position: Vec3,
-            pub prev_position: Vec3,
-            pub motion: Vec3,
-            pub on_ground: bool,
-            pub in_water: bool,
-            pub width: f64,
-            pub height: f64,
-            pub remote: Option<Remote>,
-        }
-
-        impl Default for Entity {
-            fn default() -> Entity {
-                Entity::init(Vec3::ZERO, 0.0, 0.0)
-            }
-        }
-
-        impl Entity {
-            pub const NO_ID: Id = NO_ID;
-
-            pub fn init(position: Vec3, width: f64, height: f64) -> Entity {
-                Entity {
-                    id: NO_ID,
-                    position,
-                    prev_position: position,
-                    motion: Vec3::ZERO,
-                    on_ground: false,
-                    in_water: false,
-                    width,
-                    height,
-                    remote: None,
-                }
-            }
-
-            pub fn bounding_box(&self) -> Aabb {
-                let half = self.width / 2.0;
-                Aabb::new(
-                    self.position.x - half,
-                    self.position.y,
-                    self.position.z - half,
-                    self.position.x + half,
-                    self.position.y + self.height,
-                    self.position.z + half,
-                )
-            }
-
-            pub fn dismount_position(mount: &Entity) -> Vec3 {
-                Vec3::new(
-                    mount.position.x,
-                    mount.position.y + mount.height,
-                    mount.position.z,
-                )
-            }
-
-            pub fn begin_tick(&mut self) {
-                self.prev_position = self.position;
-            }
-
-            /// PORT-STUB: the real `Entity.move` runs the full collision
-            /// physics; this hub keeps the motion-only body until the entity
-            /// kinds are consolidated.
-            pub fn r#move(&mut self, _world_map: &super::world::World) -> Moved {
-                let dx = self.motion.x;
-                let dy = self.motion.y;
-                let dz = self.motion.z;
-                self.position = Vec3::new(
-                    self.position.x + dx,
-                    self.position.y + dy,
-                    self.position.z + dz,
-                );
-                Moved {
-                    dx,
-                    dy,
-                    dz,
-                    blocked_x: false,
-                    blocked_y: false,
-                    blocked_z: false,
-                }
-            }
+        /// Rust stand-in for Zig's struct-literal defaults: the real
+        /// `Entity` has no `Default` (it owns more state than the reduced
+        /// stand-in did), so an empty body is an explicit `init`.
+        pub fn empty() -> Entity {
+            Entity::init(Vec3::ZERO, 0.0, 0.0)
         }
     }
     pub mod animal {
-        //! PORT-STUB: `rosebed-animal` ports `src/game/entity/Animal.zig`, but
-        //! its `Animal` has no sheep fleece/shear state and its
-        //! `spawn(position, Spec)`/`hurt` plumbing differs; the mob registry
-        //! here shares one `Animal` body across every kind.
+        //! Adapter over the real `rosebed-animal` port of
+        //! `src/game/entity/Animal.zig`.
+        //!
+        //! PORT-STUB: [`Animal`] wraps the real body and adds the only Sheep
+        //! state this manager reads (fleece colour and the sheared flag),
+        //! because in the real tree those live on `rosebed-animals`' `Sheep` 
+        //! rather than on `Animal`. `PlayerView` keeps an owned name because
+        //! the roster's shim `Player` carries one, so `Players` wraps it too;
+        //! the attacker shape is the real one.
 
         use rosebed_core::math::Vec3;
         use rosebed_core::world::java_random::JavaRandom;
 
+        pub use rosebed_animal::animal::Attacker;
+
         use super::entity::{self, Entity};
         use super::item::Item;
-        use super::mob;
         use super::sheep;
         use super::world::World;
-
-        #[derive(Clone, Copy, Debug, PartialEq)]
-        pub struct Attacker {
-            pub position: Vec3,
-            pub player: entity::Id,
-            pub mob: entity::Id,
-            pub mob_type: Option<mob::Id>,
-        }
-
-        impl Default for Attacker {
-            fn default() -> Attacker {
-                Attacker {
-                    position: Vec3::ZERO,
-                    player: Entity::NO_ID,
-                    mob: Entity::NO_ID,
-                    mob_type: None,
-                }
-            }
-        }
 
         #[derive(Clone, Debug, PartialEq)]
         pub struct PlayerView {
@@ -3719,29 +3637,32 @@ pub mod shim {
             }
         }
 
-        #[derive(Clone, Copy, Debug)]
+        /// The real animal body plus the Sheep state this manager reads.
+        ///
+        /// PORT-STUB: in the real tree the fleece colour and sheared flag
+        /// live on `rosebed-animals`' `Sheep`, not on `Animal`; the manager
+        /// lists one body type for every mob, so they ride along here.
         pub struct Animal {
-            pub base: Entity,
-            pub max_health: i32,
-            pub health: i32,
-            pub dead: bool,
-            pub riding: entity::Id,
-            pub yaw: f32,
-            pub prev_yaw: f32,
-            pub fire: i32,
-            pub drowned: bool,
-            pub killer: Option<Attacker>,
-            pub can_despawn: bool,
-            pub climbs_walls: bool,
-            pub air: i32,
-            // PORT-STUB: the only Sheep state this ported file touches.
+            inner: rosebed_animal::animal::Animal,
             pub fleece_color: u8,
             pub sheared: bool,
         }
 
-        impl Animal {
-            pub const DEATH_TICKS: i32 = 20;
+        impl std::ops::Deref for Animal {
+            type Target = rosebed_animal::animal::Animal;
 
+            fn deref(&self) -> &Self::Target {
+                &self.inner
+            }
+        }
+
+        impl std::ops::DerefMut for Animal {
+            fn deref_mut(&mut self) -> &mut Self::Target {
+                &mut self.inner
+            }
+        }
+
+        impl Animal {
             pub fn spawn_simple(
                 position: Vec3,
                 width: f64,
@@ -3749,54 +3670,22 @@ pub mod shim {
                 max_health: i32,
             ) -> Animal {
                 Animal {
-                    base: Entity::init(position, width, height),
-                    max_health,
-                    health: max_health,
-                    dead: false,
-                    riding: Entity::NO_ID,
-                    yaw: 0.0,
-                    prev_yaw: 0.0,
-                    fire: 0,
-                    drowned: false,
-                    killer: None,
-                    can_despawn: true,
-                    climbs_walls: false,
-                    air: 300,
+                    inner: rosebed_animal::animal::spawn(
+                        position,
+                        rosebed_animal::animal::Spec {
+                            width,
+                            height,
+                            max_health,
+                            ..Default::default()
+                        },
+                    ),
                     fleece_color: 0,
                     sheared: false,
                 }
             }
 
-            pub fn is_alive(&self) -> bool {
-                !self.dead && self.health > 0
-            }
-
-            /// PORT-STUB: keeps the health bookkeeping and the killer credit
-            /// that `Entities.zig` reads; the hurt timers and knockback live in
-            /// the full `Animal.zig`.
-            pub fn hurt(
-                &mut self,
-                _world_map: &World,
-                amount: i32,
-                source: Option<Attacker>,
-                _rand: &mut JavaRandom,
-            ) -> bool {
-                if self.health <= 0 || amount == 0 {
-                    return false;
-                }
-                self.health -= amount;
-                if self.health <= 0 {
-                    self.health = 0;
-                    if source.is_some() {
-                        self.killer = source;
-                    }
-                    self.dead = true;
-                }
-                true
-            }
-
             /// PORT-STUB: the Sheep body's `shear`, kept on the shared Animal
-            /// because the concrete kinds are not ported.
+            /// because the manager lists one body type for every mob.
             pub fn shear(&mut self, rand: &mut JavaRandom) -> Option<sheep::Drops> {
                 if self.sheared {
                     return None;
@@ -3816,11 +3705,13 @@ pub mod shim {
         pub use rosebed_inventory::inventory::Inventory;
     }
     pub mod player {
+        //! PARTIAL: `Name` and the body dimensions are the real
+        //! `rosebed-player` types.
+        //!
         //! PORT-STUB: `rosebed-player` ports `src/game/Player.zig`, but its
-        //! `Name` is byte-oriented, its `AchievementSet` is an opaque bitset
-        //! without the `count` the ported tests inspect, and its `Inventory`
-        //! is the full crate type. The manager keeps the reduced player shape
-        //! those tests drive.
+        //! `AchievementSet` is a fixed bitset without the `count` the ported
+        //! tests inspect, and its `Player` owns a full tick/AI surface. The
+        //! manager keeps the reduced player shape those tests drive.
 
         use rosebed_achievements::achievements;
         use rosebed_core::math::Vec3;
@@ -3829,20 +3720,7 @@ pub mod shim {
         use super::inventory::Inventory;
         use super::world::World;
 
-        #[derive(Clone, Debug, Default, PartialEq, Eq)]
-        pub struct Name {
-            pub bytes: String,
-        }
-
-        impl Name {
-            pub fn set(&mut self, value: &str) {
-                self.bytes = value.to_string();
-            }
-
-            pub fn text(&self) -> &str {
-                &self.bytes
-            }
-        }
+        pub use rosebed_player::player::Name;
 
         #[derive(Clone, Debug, Default)]
         pub struct Earned {
@@ -3880,16 +3758,16 @@ pub mod shim {
         }
 
         impl Player {
-            pub const WIDTH: f64 = 0.6;
-            pub const HEIGHT: f64 = 1.8;
-            pub const EYE_HEIGHT: f64 = 1.62;
+            pub const WIDTH: f64 = rosebed_player::player::WIDTH;
+            pub const HEIGHT: f64 = rosebed_player::player::HEIGHT;
+            pub const EYE_HEIGHT: f64 = rosebed_player::player::EYE_HEIGHT;
 
             pub fn spawn(position: Vec3) -> Player {
                 Player {
                     base: Entity::init(position, Self::WIDTH, Self::HEIGHT),
                     yaw: 0.0,
                     pitch: 0.0,
-                    health: 20,
+                    health: rosebed_player::player::MAX_HEALTH,
                     fire: 0,
                     hurt_resistance: 0,
                     last_damage: 0,
@@ -3901,6 +3779,18 @@ pub mod shim {
 
             pub fn earn(&mut self, id: achievements::Id) {
                 self.earned.insert(id);
+            }
+
+            /// Adapter for the real entity kinds: they launch from
+            /// `rosebed-player`'s `Player`, while the manager roster holds
+            /// this reduced shim. Only the launch inputs (position, id and
+            /// look angles) cross over.
+            pub fn as_real(&self) -> rosebed_player::player::Player {
+                let mut real = rosebed_player::player::Player::spawn(self.base.position);
+                real.base.id = self.base.id;
+                real.yaw = self.yaw;
+                real.pitch = self.pitch;
+                real
             }
 
             pub fn look_vector(&self) -> [f32; 3] {
@@ -3953,47 +3843,11 @@ pub mod shim {
 
     pub mod projectile {
         //! The real `rosebed-projectiles` port of
-        //! `src/game/entity/projectile.zig`, except `setHeading`.
+        //! `src/game/entity/projectile.zig`.
 
-        pub use rosebed_projectiles::projectile::{
-            BubbleTrail, DRAG, GRAVITY, ProjectileBody, ROTATION_SMOOTHING, SPREAD_SCALE, TRAIL_BACK,
-            VOID_FLOOR, WATER_DRAG, bubble_trail, flat_speed, fly, heading_pitch, heading_yaw,
-            smooth_rotation,
-        };
-
-        use rosebed_core::math::Vec3;
-        use rosebed_core::world::java_random::JavaRandom;
-
-        /// PORT-STUB: `projectile.setHeading` applied to a bare `Entity`. The
-        /// real helper takes a `ProjectileBody` (base plus yaw/pitch and their
-        /// previous values); the local entity kinds only carry the base.
-        pub fn set_heading(
-            base: &mut super::entity::Entity,
-            direction: Vec3,
-            speed: f32,
-            spread: f32,
-            rand: &mut JavaRandom,
-        ) -> (f32, f32) {
-            let length: f64 = rosebed_core::math::util::sqrt_f(
-                direction.x * direction.x + direction.y * direction.y + direction.z * direction.z,
-            ) as f64;
-
-            let mut x = direction.x / length;
-            let mut y = direction.y / length;
-            let mut z = direction.z / length;
-
-            x += rand.next_gaussian() * SPREAD_SCALE as f64 * spread as f64;
-            y += rand.next_gaussian() * SPREAD_SCALE as f64 * spread as f64;
-            z += rand.next_gaussian() * SPREAD_SCALE as f64 * spread as f64;
-
-            x *= speed as f64;
-            y *= speed as f64;
-            z *= speed as f64;
-
-            base.motion = Vec3::new(x, y, z);
-            (heading_yaw(x, z), heading_pitch(y, flat_speed(x, z)))
-        }
+        pub use rosebed_projectiles::projectile::*;
     }
+
     pub mod raycast {
         //! The real `rosebed-game-physics` port of `src/game/raycast.zig`.
 
@@ -4205,14 +4059,22 @@ pub mod shim {
     }
 
     pub mod mob {
-        //! PORT-STUB: `rosebed-mobs` ports `src/game/mob.zig`, but its `Mob`
-        //! is a tagged struct, while this manager drives a function-pointer
-        //! `Type` registry over shared [`super::animal::Animal`] bodies. The
-        //! vanilla types keep their ids and table entries; their bodies are
-        //! the shared Animal shim.
+        //! PARTIAL: the id type and vanilla table come from the real
+        //! `rosebed-mobs` port of `src/game/mob.zig`.
+        //!
+        //! PORT-STUB: `rosebed-mobs`' `mob::Type` is parameterised over that
+        //! crate's own shim `Animal` and `Players`, while this manager drives a
+        //! function-pointer `Type` registry over the shared
+        //! [`super::animal::Animal`] body. The registry below therefore stays
+        //! local; the ids index the same vanilla order as the real one.
 
         use rosebed_core::math::Vec3;
         use rosebed_core::world::java_random::JavaRandom;
+
+        pub use rosebed_mobs::mob::{
+            Id, CHICKEN, COW, CREEPER, GHAST, GIANT, PIG, PIG_ZOMBIE, SHEEP, SKELETON, SLIME,
+            SPIDER, SQUID, WOLF, ZOMBIE,
+        };
 
         use super::animal::{Animal, Attacker, Players};
         use super::entity::{self, Entity};
@@ -4222,23 +4084,10 @@ pub mod shim {
 
         use super::super::{Entities, player_by_id};
 
-        pub type Id = u16;
         pub const CAPACITY: usize = 64;
 
-        pub const PIG: Id = 0;
-        pub const SHEEP: Id = 1;
-        pub const COW: Id = 2;
-        pub const CHICKEN: Id = 3;
-        pub const SLIME: Id = 4;
-        pub const WOLF: Id = 5;
-        pub const GHAST: Id = 6;
-        pub const CREEPER: Id = 7;
-        pub const SKELETON: Id = 8;
-        pub const SPIDER: Id = 9;
-        pub const ZOMBIE: Id = 10;
-        pub const PIG_ZOMBIE: Id = 11;
-        pub const SQUID: Id = 12;
-        pub const GIANT: Id = 13;
+        /// The number of vanilla entries in the real table, which the local
+        /// registry mirrors in the same order.
         pub const VANILLA_COUNT: usize = 14;
 
         #[derive(Clone, Copy, Debug)]
@@ -4443,7 +4292,7 @@ pub mod shim {
         }
 
         fn spawn_pig(position: Vec3, _rand: &mut JavaRandom) -> *mut Animal {
-            spawn_animal(position, 0.9, 0.9, 10)
+            spawn_animal(position, rosebed_animals::pig::WIDTH, rosebed_animals::pig::HEIGHT, rosebed_animals::pig::MAX_HEALTH)
         }
 
         fn random_fleece_color(rand: &mut JavaRandom) -> u8 {
@@ -4464,57 +4313,67 @@ pub mod shim {
         }
 
         fn spawn_sheep(position: Vec3, rand: &mut JavaRandom) -> *mut Animal {
-            let mut animal = Animal::spawn_simple(position, 0.9, 1.3, 10);
+            let mut animal = Animal::spawn_simple(
+                position,
+                rosebed_animals::sheep::WIDTH,
+                rosebed_animals::sheep::HEIGHT,
+                rosebed_animals::sheep::MAX_HEALTH,
+            );
             animal.fleece_color = random_fleece_color(rand);
             Box::into_raw(Box::new(animal))
         }
 
         fn spawn_cow(position: Vec3, _rand: &mut JavaRandom) -> *mut Animal {
-            spawn_animal(position, 0.9, 1.3, 10)
+            spawn_animal(position, rosebed_animals::cow::WIDTH, rosebed_animals::cow::HEIGHT, rosebed_animals::cow::MAX_HEALTH)
         }
 
         fn spawn_chicken(position: Vec3, _rand: &mut JavaRandom) -> *mut Animal {
-            spawn_animal(position, 0.3, 0.4, 4)
+            spawn_animal(position, rosebed_animals::chicken::WIDTH, rosebed_animals::chicken::HEIGHT, rosebed_animals::chicken::MAX_HEALTH)
         }
 
         fn spawn_slime(position: Vec3, _rand: &mut JavaRandom) -> *mut Animal {
-            spawn_animal(position, 0.6, 0.6, 1)
+            spawn_animal(
+                position,
+                rosebed_monsters_rare::slime::size_scale,
+                rosebed_monsters_rare::slime::size_scale,
+                1,
+            )
         }
 
         fn spawn_wolf(position: Vec3, _rand: &mut JavaRandom) -> *mut Animal {
-            spawn_animal(position, 0.8, 0.8, 8)
+            spawn_animal(position, rosebed_monsters_rare::wolf::width, rosebed_monsters_rare::wolf::height, rosebed_monsters_rare::wolf::max_health)
         }
 
         fn spawn_ghast(position: Vec3, _rand: &mut JavaRandom) -> *mut Animal {
-            spawn_animal(position, 4.0, 4.0, 10)
+            spawn_animal(position, rosebed_monsters_rare::ghast::width, rosebed_monsters_rare::ghast::height, 10)
         }
 
         fn spawn_creeper(position: Vec3, _rand: &mut JavaRandom) -> *mut Animal {
-            spawn_animal(position, 0.6, 1.8, 20)
+            spawn_animal(position, rosebed_monsters::creeper::WIDTH, rosebed_monsters::creeper::HEIGHT, rosebed_monsters::creeper::MAX_HEALTH)
         }
 
         fn spawn_skeleton(position: Vec3, _rand: &mut JavaRandom) -> *mut Animal {
-            spawn_animal(position, 0.6, 1.8, 20)
+            spawn_animal(position, rosebed_monsters::skeleton::WIDTH, rosebed_monsters::skeleton::HEIGHT, rosebed_monsters::skeleton::MAX_HEALTH)
         }
 
         fn spawn_spider(position: Vec3, _rand: &mut JavaRandom) -> *mut Animal {
-            spawn_animal(position, 1.4, 0.9, 20)
+            spawn_animal(position, rosebed_monsters::spider::WIDTH, rosebed_monsters::spider::HEIGHT, rosebed_monsters::spider::MAX_HEALTH)
         }
 
         fn spawn_zombie(position: Vec3, _rand: &mut JavaRandom) -> *mut Animal {
-            spawn_animal(position, 0.6, 1.8, 20)
+            spawn_animal(position, rosebed_monsters::zombie::WIDTH, rosebed_monsters::zombie::HEIGHT, rosebed_monsters::zombie::MAX_HEALTH)
         }
 
         fn spawn_pig_zombie(position: Vec3, _rand: &mut JavaRandom) -> *mut Animal {
-            spawn_animal(position, 0.6, 1.8, 20)
+            spawn_animal(position, rosebed_monsters_rare::pig_zombie::width, rosebed_monsters_rare::pig_zombie::height, rosebed_monsters_rare::pig_zombie::max_health)
         }
 
         fn spawn_squid(position: Vec3, _rand: &mut JavaRandom) -> *mut Animal {
-            spawn_animal(position, 0.95, 0.95, 10)
+            spawn_animal(position, rosebed_monsters_rare::squid::width, rosebed_monsters_rare::squid::height, 10)
         }
 
         fn spawn_giant(position: Vec3, _rand: &mut JavaRandom) -> *mut Animal {
-            spawn_animal(position, 3.6, 10.8, 100)
+            spawn_animal(position, rosebed_monsters_rare::giant::width, rosebed_monsters_rare::giant::height, rosebed_monsters_rare::giant::max_health)
         }
 
         fn vanilla() -> Vec<Type> {
@@ -4527,39 +4386,39 @@ pub mod shim {
                     entry
                 }};
             }
-            let pig = typed!("Pig", spawn_pig, 90, store_pig, load_pig);
-            let sheep = typed!("Sheep", spawn_sheep, 91, store_sheep, load_sheep);
-            let cow = typed!("Cow", spawn_cow, 92, store_cow, load_cow);
-            let chicken = typed!("Chicken", spawn_chicken, 93, store_chicken, load_chicken);
-            let mut slime = typed!("Slime", spawn_slime, 55, store_slime, load_slime);
+            let pig = typed!("Pig", spawn_pig, rosebed_animals::pig::WIRE_ID, store_pig, load_pig);
+            let sheep = typed!("Sheep", spawn_sheep, rosebed_animals::sheep::WIRE_ID, store_sheep, load_sheep);
+            let cow = typed!("Cow", spawn_cow, rosebed_animals::cow::WIRE_ID, store_cow, load_cow);
+            let chicken = typed!("Chicken", spawn_chicken, rosebed_animals::chicken::WIRE_ID, store_chicken, load_chicken);
+            let mut slime = typed!("Slime", spawn_slime, rosebed_monsters_rare::slime::wire_id, store_slime, load_slime);
             slime.monster = true;
-            let wolf = typed!("Wolf", spawn_wolf, 95, store_wolf, load_wolf);
-            let mut ghast = typed!("Ghast", spawn_ghast, 56, store_ghast, load_ghast);
+            let wolf = typed!("Wolf", spawn_wolf, rosebed_monsters_rare::wolf::wire_id, store_wolf, load_wolf);
+            let mut ghast = typed!("Ghast", spawn_ghast, rosebed_monsters_rare::ghast::wire_id, store_ghast, load_ghast);
             ghast.monster = true;
-            let mut creeper = typed!("Creeper", spawn_creeper, 50, store_creeper, load_creeper);
+            let mut creeper = typed!("Creeper", spawn_creeper, rosebed_monsters::creeper::WIRE_ID, store_creeper, load_creeper);
             creeper.monster = true;
             let mut skeleton = typed!(
                 "Skeleton",
                 spawn_skeleton,
-                51,
+                rosebed_monsters::skeleton::WIRE_ID,
                 store_skeleton,
                 load_skeleton
             );
             skeleton.monster = true;
-            let mut spider = typed!("Spider", spawn_spider, 52, store_spider, load_spider);
+            let mut spider = typed!("Spider", spawn_spider, rosebed_monsters::spider::WIRE_ID, store_spider, load_spider);
             spider.monster = true;
-            let mut zombie = typed!("Zombie", spawn_zombie, 54, store_zombie, load_zombie);
+            let mut zombie = typed!("Zombie", spawn_zombie, rosebed_monsters::zombie::WIRE_ID, store_zombie, load_zombie);
             zombie.monster = true;
             let mut pig_zombie = typed!(
                 "PigZombie",
                 spawn_pig_zombie,
-                57,
+                rosebed_monsters_rare::pig_zombie::wire_id,
                 store_pig_zombie,
                 load_pig_zombie
             );
             pig_zombie.monster = true;
-            let squid = typed!("Squid", spawn_squid, 94, store_squid, load_squid);
-            let mut giant = typed!("Giant", spawn_giant, 53, store_giant, load_giant);
+            let squid = typed!("Squid", spawn_squid, rosebed_monsters_rare::squid::wire_id, store_squid, load_squid);
+            let mut giant = typed!("Giant", spawn_giant, rosebed_monsters_rare::giant::wire_id, store_giant, load_giant);
             giant.monster = true;
             vec![
                 pig, sheep, cow, chicken, slime, wolf, ghast, creeper, skeleton, spider, zombie,
@@ -4606,7 +4465,7 @@ pub mod shim {
         use super::entity::{self, Entity};
         use super::world::World;
 
-        #[derive(Clone, Copy, Debug)]
+        #[derive(Clone, Debug)]
         pub struct FallingBlock {
             pub base: Entity,
             pub block_id: Block,
@@ -4621,7 +4480,11 @@ pub mod shim {
         impl FallingBlock {
             pub fn spawn(position: Vec3, block_id: Block) -> FallingBlock {
                 FallingBlock {
-                    base: Entity::init(position, 0.98, 0.98),
+                    base: Entity::init(
+                        position,
+                        rosebed_entities_misc::falling_block::SIZE,
+                        rosebed_entities_misc::falling_block::SIZE,
+                    ),
                     block_id,
                 }
             }
@@ -4642,7 +4505,7 @@ pub mod shim {
         use super::entity::{self, Entity};
         use super::world::World;
 
-        #[derive(Clone, Copy, Debug)]
+        #[derive(Clone, Debug)]
         pub struct PrimedTnt {
             pub base: Entity,
             pub fuse: i32,
@@ -4655,15 +4518,15 @@ pub mod shim {
         }
 
         impl PrimedTnt {
-            pub const EXPLOSION_SIZE: f32 = 4.0;
-            pub const EXPLOSION_IS_FLAMING: bool = false;
+            pub const EXPLOSION_SIZE: f32 = rosebed_entities_misc::primed_tnt::EXPLOSION_SIZE;
+            pub const EXPLOSION_IS_FLAMING: bool = rosebed_entities_misc::primed_tnt::EXPLOSION_IS_FLAMING;
 
             pub fn spawn_in_block(pos: BlockPos, fuse: i32, _rand: &mut JavaRandom) -> PrimedTnt {
                 PrimedTnt {
                     base: Entity::init(
                         Vec3::new(pos.x as f64 + 0.5, pos.y as f64, pos.z as f64 + 0.5),
-                        0.98,
-                        0.98,
+                        rosebed_entities_misc::primed_tnt::SIZE,
+                        rosebed_entities_misc::primed_tnt::SIZE,
                     ),
                     fuse,
                 }
@@ -4693,39 +4556,25 @@ pub mod shim {
     }
 
     pub mod pickup_fx {
-        //! PORT-STUB: `src/game/entity/PickupFx.zig`; the swallow animation is
-        //! not modelled, only its lifetime.
+        //! The real `rosebed-entity-fx` port of
+        //! `src/game/entity/PickupFx.zig`.
+        //!
+        //! PORT-STUB: `spawn` converts the entity manager's full ItemEntity
+        //! (pickup delay, age, health, ...) into the minimal item snapshot the
+        //! swallow effect draws; both halves are already the same real
+        //! `rosebed-entity` base and `rosebed-inventory` stack.
+
+        pub use rosebed_entity_fx::pickup_fx::{DURATION, PickupFx, TARGET_OFFSET};
 
         use super::item_entity::ItemEntity;
 
-        #[derive(Clone, Debug)]
-        pub struct PickupFx {
-            pub item: ItemEntity,
-            pub age: u8,
-        }
-
-        impl PickupFx {
-            pub const DURATION: u8 = 3;
-
-            pub fn spawn(item: ItemEntity) -> PickupFx {
-                let mut frozen = item;
-                frozen.base.prev_position = frozen.base.position;
-                PickupFx {
-                    item: frozen,
-                    age: 0,
-                }
-            }
-
-            pub fn tick(&mut self) {
-                self.age += 1;
-            }
-
-            pub fn is_expired(&self) -> bool {
-                self.age >= Self::DURATION
-            }
+        pub fn spawn(item: ItemEntity) -> PickupFx {
+            rosebed_entity_fx::pickup_fx::spawn(rosebed_entity_fx::shims::item_entity::ItemEntity {
+                base: item.base,
+                stack: item.stack,
+            })
         }
     }
-
     pub mod item_entity {
         //! PORT-STUB: `src/game/entity/ItemEntity.zig`; the item tick keeps
         //! gravity and the pickup delay, not the full fire/lava handling.
@@ -4751,7 +4600,7 @@ pub mod shim {
         impl Default for ItemEntity {
             fn default() -> ItemEntity {
                 ItemEntity {
-                    base: Entity::default(),
+                    base: entity::empty(),
                     stack: Stack::new(super::item::Id::Block(super::block::Block::stone), 1),
                     age: 0,
                     health: Self::MAX_HEALTH,
@@ -4763,10 +4612,10 @@ pub mod shim {
         }
 
         impl ItemEntity {
-            pub const WIDTH: f64 = 0.25;
-            pub const HEIGHT: f64 = 0.25;
-            pub const MAX_HEALTH: i32 = 5;
-            pub const PICKUP_VOLUME: f32 = 0.2;
+            pub const WIDTH: f64 = rosebed_entities_misc::item_entity::WIDTH;
+            pub const HEIGHT: f64 = rosebed_entities_misc::item_entity::HEIGHT;
+            pub const MAX_HEALTH: i32 = rosebed_entities_misc::item_entity::MAX_HEALTH;
+            pub const PICKUP_VOLUME: f32 = rosebed_entities_misc::item_entity::PICKUP_VOLUME;
             const DESPAWN_AGE: u32 = 6000;
 
             pub fn spawn(position: Vec3, stack: Stack, rand: &mut JavaRandom) -> ItemEntity {
@@ -4818,7 +4667,7 @@ pub mod shim {
             }
 
             pub fn pickup_pitch(rand: &mut JavaRandom) -> f32 {
-                ((rand.next_float() - rand.next_float()) * 0.7 + 1.0) * 2.0
+                rosebed_entities_misc::item_entity::ItemEntity::pickup_pitch(rand)
             }
 
             pub fn to_record(&self) -> super::world::entity_nbt::Record {
@@ -4832,28 +4681,23 @@ pub mod shim {
     }
 
     pub mod sheep {
-        //! PORT-STUB: the `Drops` shape of `src/game/entity/Sheep.zig`.
+        //! PARTIAL: the drops and constants are the real `rosebed-animals`
+        //! port of `src/game/entity/Sheep.zig`.
+        //!
+        //! PORT-STUB: the real `Drops::stack` yields `rosebed-world`'s stack
+        //! adapter, while this manager carries `rosebed-inventory`'s `Stack`;
+        //! [`stack`] converts between them.
+
+        pub use rosebed_animals::sheep::{Drops, MAX_HEALTH, SHEARED_MIN_WOOL, WOOL_SPREAD};
 
         use super::block::Block;
         use super::item::{Id, Stack};
 
-        pub const SHEARED_MIN_WOOL: u8 = 2;
-        pub const WOOL_SPREAD: i32 = 3;
-        pub const MAX_HEALTH: i32 = 10;
-
-        #[derive(Clone, Copy, Debug, PartialEq)]
-        pub struct Drops {
-            pub count: u8,
-            pub color: u8,
-        }
-
-        impl Drops {
-            pub fn stack(self) -> Stack {
-                Stack {
-                    id: Id::Block(Block::wool),
-                    count: 1,
-                    meta: self.color as u16,
-                }
+        pub fn stack(drops: Drops) -> Stack {
+            Stack {
+                id: Id::Block(Block::wool),
+                count: 1,
+                meta: drops.color as u16,
             }
         }
     }
@@ -4867,15 +4711,14 @@ pub mod shim {
 
         use super::animal::Animal;
 
-        #[derive(Clone, Copy, Debug)]
         pub struct Slime {
             pub animal: Animal,
             pub size: u8,
         }
 
         impl Slime {
-            pub const SPLIT_COUNT: usize = 4;
-            pub const PARTICLES_PER_SIZE: usize = 8;
+            pub const SPLIT_COUNT: usize = rosebed_monsters_rare::slime::split_count;
+            pub const PARTICLES_PER_SIZE: usize = rosebed_monsters_rare::slime::particles_per_size;
 
             pub fn spawn(position: Vec3, _rand: &mut JavaRandom) -> Slime {
                 Slime {
@@ -4886,8 +4729,8 @@ pub mod shim {
 
             pub fn set_size(&mut self, size: u8) {
                 self.size = size;
-                self.animal.base.width = 0.6 * size as f64;
-                self.animal.base.height = 0.6 * size as f64;
+                self.animal.base.width = rosebed_monsters_rare::slime::size_scale * size as f64;
+                self.animal.base.height = rosebed_monsters_rare::slime::size_scale * size as f64;
                 self.animal.max_health = size as i32 * size as i32;
                 self.animal.health = self.animal.max_health;
             }
@@ -4895,39 +4738,21 @@ pub mod shim {
     }
 
     pub mod skeleton {
-        //! PORT-STUB: the `Shot` shape and constants of
-        //! `src/game/entity/Skeleton.zig`.
+        //! The `Shot` shape and constants of `src/game/entity/Skeleton.zig`,
+        //! from the real `rosebed-monsters` port.
 
-        use rosebed_core::math::Vec3;
-
-        use super::entity::{self, Entity};
-
-        pub const ARROW_SPEED: f32 = 0.6;
-        pub const ARROW_SPREAD: f32 = 12.0;
-        pub const ARROW_LIFT: f64 = 1.4;
-        pub const MAX_HEALTH: i32 = 20;
-
-        #[derive(Clone, Copy, Debug)]
-        pub struct Shot {
-            pub owner: entity::Id,
-            pub from: Vec3,
-            pub toward: Vec3,
-        }
+        pub use rosebed_monsters::skeleton::{
+            ARROW_LIFT, ARROW_SPEED, ARROW_SPREAD, MAX_HEALTH, Shot,
+        };
     }
 
     pub mod ghast {
-        //! PORT-STUB: the `Shot` shape and constants of
-        //! `src/game/entity/Ghast.zig`.
+        //! The `Shot` shape of `src/game/entity/Ghast.zig`, from the real
+        //! `rosebed-monsters-rare` port.
 
-        use rosebed_core::math::Vec3;
+        pub use rosebed_monsters_rare::ghast::Shot;
 
-        pub const RELOAD_AT: i32 = -40;
-
-        #[derive(Clone, Copy, Debug)]
-        pub struct Shot {
-            pub from: Vec3,
-            pub toward: Vec3,
-        }
+        pub const RELOAD_AT: i32 = rosebed_monsters_rare::ghast::reload_at;
     }
 
     pub mod wolf {
@@ -4953,9 +4778,9 @@ pub mod shim {
         pub struct Wolf;
 
         impl Wolf {
-            pub const TREAT_PARTICLES: usize = 7;
-            pub const BITE_DAMAGE: i32 = 2;
-            pub const TAMED_HEALTH: i32 = 20;
+            pub const TREAT_PARTICLES: usize = rosebed_monsters_rare::wolf::treat_particles;
+            pub const BITE_DAMAGE: i32 = rosebed_monsters_rare::wolf::bite_damage;
+            pub const TAMED_HEALTH: i32 = rosebed_monsters_rare::wolf::tamed_health;
 
             pub fn alert_owned(
                 _entities: &mut Entities,
@@ -4989,981 +4814,133 @@ pub mod shim {
         pub use rosebed_entity_fx::particle::*;
     }
     pub mod arrow {
-        //! PORT-STUB: `src/game/entity/Arrow.zig`; the launch, settle,
-        //! raycast and flight bookkeeping are the original's, the collision
-        //! move and water state are not.
+        //! The real `rosebed-projectiles` port of `src/game/entity/Arrow.zig`.
+        //!
+        //! PORT-STUB: `shot_by` is the one adapter kept here. The real launch
+        //! takes `rosebed-player`'s `Player`, while the entity manager's
+        //! roster is the reduced local player shim; the adapter reads the
+        //! shim's eye position and look angles and hands the heading to the
+        //! real `loosed_by`.
+        //!
+        //! The save record stays local too: per-kind entity NBT is not ported
+        //! (the save/load tests are ignored), so `to_record`/`from_record`
+        //! adapt the manager's reduced record.
+
+        pub use rosebed_projectiles::arrow::{
+            Arrow, BUBBLES_PER_TRAIL, DAMAGE, HIT_BORDER, IMPACT_VOLUME, OWNER_GRACE_TICKS,
+            SHAKE_TICKS, SIZE, impact_pitch, loosed_by,
+        };
 
         use rosebed_core::math::Vec3;
-        use rosebed_core::world::block_pos::BlockPos;
         use rosebed_core::world::java_random::JavaRandom;
 
-        use super::block::Block;
-        use super::entity::{self, Entity};
         use super::player::Player;
-        use super::projectile;
-        use super::raycast;
-        use super::raycast::Hit;
-        use super::world::World;
 
-        const GROUND_LIFETIME: i32 = 1200;
-        const POP_OUT_SCALE: f64 = 0.2;
-        const STICK_BACKOFF: f32 = 0.05;
-        const SHAKE_TICKS: i32 = 7;
-        const DEFLECT_REBOUND: f32 = -0.1;
-
-        #[derive(Clone, Copy, Debug)]
-        pub struct Arrow {
-            pub base: Entity,
-            pub yaw: f32,
-            pub pitch: f32,
-            pub prev_yaw: f32,
-            pub prev_pitch: f32,
-            pub owner: entity::Id,
-            pub from_player: bool,
-            pub ticks_in_air: i32,
-            pub ticks_in_ground: i32,
-            pub in_ground: bool,
-            pub in_tile: Block,
-            pub in_tile_metadata: u8,
-            pub tile: [i32; 3],
-            pub shake: i32,
-            pub dead: bool,
+        pub fn shot_by(player: &Player, rand: &mut JavaRandom) -> Arrow {
+            rosebed_projectiles::arrow::shot_by(&player.as_real(), rand)
         }
 
-        impl Default for Arrow {
-            fn default() -> Arrow {
-                Arrow {
-                    base: Entity::default(),
-                    yaw: 0.0,
-                    pitch: 0.0,
-                    prev_yaw: 0.0,
-                    prev_pitch: 0.0,
-                    owner: Entity::NO_ID,
-                    from_player: false,
-                    ticks_in_air: 0,
-                    ticks_in_ground: 0,
-                    in_ground: false,
-                    in_tile: Block::air,
-                    in_tile_metadata: 0,
-                    tile: [0, 0, 0],
-                    shake: 0,
-                    dead: false,
-                }
-            }
+        pub fn to_record(_arrow: &Arrow) -> super::world::entity_nbt::Record {
+            Default::default()
         }
 
-        impl Arrow {
-            pub const SIZE: f64 = 0.5;
-            pub const DAMAGE: i32 = 4;
-            pub const HIT_BORDER: f64 = 0.3;
-            pub const OWNER_GRACE_TICKS: i32 = 5;
-            pub const BUBBLES_PER_TRAIL: usize = 4;
-            pub const IMPACT_VOLUME: f32 = 1.0;
-
-            pub fn impact_pitch(rand: &mut JavaRandom) -> f32 {
-                1.2 / (rand.next_float() * 0.2 + 0.9)
-            }
-
-            pub fn shot_by(player: &Player, rand: &mut JavaRandom) -> Arrow {
-                let eye = Vec3::new(
-                    player.base.position.x,
-                    player.base.position.y + super::player::Player::EYE_HEIGHT,
-                    player.base.position.z,
-                );
-                let yaw_radians = player.yaw / 180.0 * std::f32::consts::PI;
-                let pitch_radians = player.pitch / 180.0 * std::f32::consts::PI;
-                let hand_offset: f32 = 0.16;
-                let eye_offset: f32 = 0.12;
-                let hand_drop: f32 = 0.1;
-
-                let position = Vec3::new(
-                    eye.x - (rosebed_core::math::util::cos(yaw_radians) * hand_offset) as f64,
-                    eye.y + eye_offset as f64 - hand_drop as f64,
-                    eye.z - (rosebed_core::math::util::sin(yaw_radians) * hand_offset) as f64,
-                );
-
-                let mut arrow = Arrow {
-                    base: Entity::init(position, Self::SIZE, Self::SIZE),
-                    from_player: true,
-                    owner: player.base.id,
-                    ..Arrow::default()
-                };
-
-                let heading = Vec3::new(
-                    -(rosebed_core::math::util::sin(yaw_radians)
-                        * rosebed_core::math::util::cos(pitch_radians)) as f64,
-                    -rosebed_core::math::util::sin(pitch_radians) as f64,
-                    (rosebed_core::math::util::cos(yaw_radians)
-                        * rosebed_core::math::util::cos(pitch_radians)) as f64,
-                );
-                let (yaw, pitch) =
-                    projectile::set_heading(&mut arrow.base, heading, 1.5, 1.0, rand);
-                arrow.yaw = yaw;
-                arrow.pitch = pitch;
-                arrow.prev_yaw = yaw;
-                arrow.prev_pitch = pitch;
-                arrow
-            }
-
-            pub fn loosed_by(
-                owner: entity::Id,
-                from: Vec3,
-                toward: Vec3,
-                speed: f32,
-                spread: f32,
-                rand: &mut JavaRandom,
-            ) -> Arrow {
-                let mut arrow = Arrow {
-                    base: Entity::init(from, Self::SIZE, Self::SIZE),
-                    owner,
-                    ..Arrow::default()
-                };
-                let (yaw, pitch) =
-                    projectile::set_heading(&mut arrow.base, toward, speed, spread, rand);
-                arrow.yaw = yaw;
-                arrow.pitch = pitch;
-                arrow.prev_yaw = yaw;
-                arrow.prev_pitch = pitch;
-                arrow.ticks_in_ground = 0;
-                arrow
-            }
-
-            pub fn settle(&mut self, world_map: &World, rand: &mut JavaRandom) -> bool {
-                self.base.begin_tick();
-                self.prev_yaw = self.yaw;
-                self.prev_pitch = self.pitch;
-                // PORT-STUB: `base.updateWaterState` is not modelled.
-                if self.base.position.y < projectile::VOID_FLOOR {
-                    self.dead = true;
-                }
-
-                if self.buried_in_tile(world_map) {
-                    self.in_ground = true;
-                }
-                if self.shake > 0 {
-                    self.shake -= 1;
-                }
-
-                if !self.in_ground {
-                    self.ticks_in_air += 1;
-                    return false;
-                }
-
-                let pos = BlockPos::new(self.tile[0], self.tile[1], self.tile[2]);
-                let block = world_map.get_block(pos);
-                let metadata = world_map.get_block_metadata(pos);
-                if block == self.in_tile && metadata == self.in_tile_metadata {
-                    self.ticks_in_ground += 1;
-                    if self.ticks_in_ground == GROUND_LIFETIME {
-                        self.dead = true;
-                    }
-                    return true;
-                }
-
-                self.in_ground = false;
-                self.base.motion.x *= rand.next_float() as f64 * POP_OUT_SCALE;
-                self.base.motion.y *= rand.next_float() as f64 * POP_OUT_SCALE;
-                self.base.motion.z *= rand.next_float() as f64 * POP_OUT_SCALE;
-                self.ticks_in_ground = 0;
-                self.ticks_in_air = 0;
-                true
-            }
-
-            fn buried_in_tile(&self, world_map: &World) -> bool {
-                let pos = BlockPos::new(self.tile[0], self.tile[1], self.tile[2]);
-                let block = world_map.get_block(pos);
-                if !block.is_solid() {
-                    return false;
-                }
-
-                let bounds = block.selection_bounds(world_map.get_block_metadata(pos));
-                let point = [
-                    self.base.position.x,
-                    self.base.position.y,
-                    self.base.position.z,
-                ];
-                for axis in 0..3 {
-                    let base: f64 = self.tile[axis] as f64;
-                    if point[axis] <= base + bounds.min[axis] as f64
-                        || point[axis] >= base + bounds.max[axis] as f64
-                    {
-                        return false;
-                    }
-                }
-                true
-            }
-
-            pub fn block_impact(&self, world_map: &World) -> Option<Hit> {
-                raycast::cast_collision(world_map, self.base.position, self.base.motion, 1.0)
-            }
-
-            pub fn reached_this_tick(&self, fraction: f64) -> Vec3 {
-                Vec3::new(
-                    self.base.position.x + self.base.motion.x * fraction,
-                    self.base.position.y + self.base.motion.y * fraction,
-                    self.base.position.z + self.base.motion.z * fraction,
-                )
-            }
-
-            pub fn stick_into(&mut self, world_map: &World, hit: Hit) {
-                self.tile = [hit.pos.x, hit.pos.y, hit.pos.z];
-                self.in_tile = world_map.get_block(hit.pos);
-                self.in_tile_metadata = world_map.get_block_metadata(hit.pos);
-
-                let reach = self.reached_this_tick(hit.distance);
-                let dx: f64 = (reach.x - self.base.position.x) as f32 as f64;
-                let dy: f64 = (reach.y - self.base.position.y) as f32 as f64;
-                let dz: f64 = (reach.z - self.base.position.z) as f32 as f64;
-                self.base.motion = Vec3::new(dx, dy, dz);
-
-                let length: f64 =
-                    rosebed_core::math::util::sqrt_f(dx * dx + dy * dy + dz * dz) as f64;
-                self.base.position.x -= dx / length * STICK_BACKOFF as f64;
-                self.base.position.y -= dy / length * STICK_BACKOFF as f64;
-                self.base.position.z -= dz / length * STICK_BACKOFF as f64;
-
-                self.in_ground = true;
-                self.shake = SHAKE_TICKS;
-            }
-
-            pub fn fly(&mut self) -> Option<projectile::BubbleTrail> {
-                self.base.position.x += self.base.motion.x;
-                self.base.position.y += self.base.motion.y;
-                self.base.position.z += self.base.motion.z;
-
-                self.yaw = projectile::heading_yaw(self.base.motion.x, self.base.motion.z);
-                self.pitch = projectile::heading_pitch(
-                    self.base.motion.y,
-                    projectile::flat_speed(self.base.motion.x, self.base.motion.z),
-                );
-
-                while self.pitch - self.prev_pitch < -180.0 {
-                    self.prev_pitch -= 360.0;
-                }
-                while self.pitch - self.prev_pitch >= 180.0 {
-                    self.prev_pitch += 360.0;
-                }
-                while self.yaw - self.prev_yaw < -180.0 {
-                    self.prev_yaw -= 360.0;
-                }
-                while self.yaw - self.prev_yaw >= 180.0 {
-                    self.prev_yaw += 360.0;
-                }
-                self.pitch = self.prev_pitch
-                    + (self.pitch - self.prev_pitch) * projectile::ROTATION_SMOOTHING;
-                self.yaw =
-                    self.prev_yaw + (self.yaw - self.prev_yaw) * projectile::ROTATION_SMOOTHING;
-
-                let trail = if self.base.in_water {
-                    Some(projectile::BubbleTrail {
-                        position: Vec3::new(
-                            self.base.position.x
-                                - self.base.motion.x * projectile::TRAIL_BACK as f64,
-                            self.base.position.y
-                                - self.base.motion.y * projectile::TRAIL_BACK as f64,
-                            self.base.position.z
-                                - self.base.motion.z * projectile::TRAIL_BACK as f64,
-                        ),
-                        drift: self.base.motion,
-                    })
-                } else {
-                    None
-                };
-
-                let factor: f64 = if self.base.in_water {
-                    projectile::WATER_DRAG as f64
-                } else {
-                    projectile::DRAG as f64
-                };
-                self.base.motion.x *= factor;
-                self.base.motion.y *= factor;
-                self.base.motion.z *= factor;
-                self.base.motion.y -= projectile::GRAVITY as f64;
-
-                trail
-            }
-
-            pub fn can_be_picked_up(&self) -> bool {
-                self.in_ground && self.from_player && self.shake <= 0
-            }
-
-            pub fn deflect(&mut self) {
-                self.base.motion.x *= DEFLECT_REBOUND as f64;
-                self.base.motion.y *= DEFLECT_REBOUND as f64;
-                self.base.motion.z *= DEFLECT_REBOUND as f64;
-                self.yaw += 180.0;
-                self.prev_yaw += 180.0;
-                self.ticks_in_air = 0;
-            }
-
-            pub fn to_record(&self) -> super::world::entity_nbt::Record {
-                Default::default()
-            }
-
-            pub fn from_record(_record: super::world::entity_nbt::Record) -> Arrow {
-                Arrow::default()
-            }
+        pub fn from_record(_record: super::world::entity_nbt::Record) -> Arrow {
+            Arrow::new(super::entity::Entity::init(Vec3::ZERO, SIZE, SIZE))
         }
     }
-
     pub mod thrown {
-        //! PORT-STUB: `src/game/entity/Thrown.zig`; the launch math is the
-        //! original's, the block raycast is not.
+        //! The real `rosebed-projectiles` port of `src/game/entity/Thrown.zig`.
+        //!
+        //! PORT-STUB: `thrown_by` is the one adapter kept: the real launch
+        //! takes `rosebed-player`'s `Player`, while the entity manager's
+        //! roster is the reduced local player shim. The bridge only copies
+        //! the launch inputs (position, id, look angles).
 
-        use rosebed_core::math::Vec3;
+        pub use rosebed_projectiles::thrown::{
+            Kind, Thrown, BUBBLES_PER_TRAIL, BROOD_CHANCE, BROOD_SIZE, HATCH_CHANCE, HIT_BORDER,
+            OWNER_GRACE_TICKS, POOF_PARTICLES, SIZE, dispensed_from, hatched,
+        };
+
         use rosebed_core::world::java_random::JavaRandom;
 
-        use super::entity::{self, Entity};
-        use super::item::Item;
         use super::player::Player;
-        use super::projectile;
-        use super::raycast::Hit;
-        use super::world::World;
 
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub enum Kind {
-            Egg,
-            Snowball,
-        }
-
-        impl Kind {
-            pub fn item(self) -> Item {
-                match self {
-                    Kind::Egg => Item::egg,
-                    Kind::Snowball => Item::snowball,
-                }
-            }
-        }
-
-        #[derive(Clone, Copy, Debug)]
-        pub struct Thrown {
-            pub kind: Kind,
-            pub base: Entity,
-            pub yaw: f32,
-            pub pitch: f32,
-            pub prev_yaw: f32,
-            pub prev_pitch: f32,
-            pub owner: entity::Id,
-            pub from_player: bool,
-            pub ticks_in_air: i32,
-            pub dead: bool,
-        }
-
-        impl Default for Thrown {
-            fn default() -> Thrown {
-                Thrown {
-                    kind: Kind::Egg,
-                    base: Entity::default(),
-                    yaw: 0.0,
-                    pitch: 0.0,
-                    prev_yaw: 0.0,
-                    prev_pitch: 0.0,
-                    owner: Entity::NO_ID,
-                    from_player: false,
-                    ticks_in_air: 0,
-                    dead: false,
-                }
-            }
-        }
-
-        impl Thrown {
-            pub const SIZE: f64 = 0.25;
-            pub const HIT_BORDER: f64 = 0.3;
-            pub const OWNER_GRACE_TICKS: i32 = 5;
-            pub const BUBBLES_PER_TRAIL: usize = 4;
-            pub const POOF_PARTICLES: usize = 8;
-
-            pub fn thrown_by(kind: Kind, player: &Player, rand: &mut JavaRandom) -> Thrown {
-                let eye = Vec3::new(
-                    player.base.position.x,
-                    player.base.position.y + super::player::Player::EYE_HEIGHT,
-                    player.base.position.z,
-                );
-                let yaw_radians = player.yaw / 180.0 * std::f32::consts::PI;
-                let pitch_radians = player.pitch / 180.0 * std::f32::consts::PI;
-                let hand_offset: f32 = 0.16;
-                let eye_offset: f32 = 0.12;
-                let hand_drop: f32 = 0.1;
-
-                let position = Vec3::new(
-                    eye.x - (rosebed_core::math::util::cos(yaw_radians) * hand_offset) as f64,
-                    eye.y + eye_offset as f64 - hand_drop as f64,
-                    eye.z - (rosebed_core::math::util::sin(yaw_radians) * hand_offset) as f64,
-                );
-
-                let mut thrown = Thrown {
-                    kind,
-                    base: Entity::init(position, Self::SIZE, Self::SIZE),
-                    owner: player.base.id,
-                    from_player: true,
-                    ..Thrown::default()
-                };
-
-                let heading = Vec3::new(
-                    -(rosebed_core::math::util::sin(yaw_radians)
-                        * rosebed_core::math::util::cos(pitch_radians)) as f64,
-                    -rosebed_core::math::util::sin(pitch_radians) as f64,
-                    (rosebed_core::math::util::cos(yaw_radians)
-                        * rosebed_core::math::util::cos(pitch_radians)) as f64,
-                );
-                let (yaw, pitch) =
-                    projectile::set_heading(&mut thrown.base, heading, 1.5, 1.0, rand);
-                thrown.yaw = yaw;
-                thrown.pitch = pitch;
-                thrown.prev_yaw = yaw;
-                thrown.prev_pitch = pitch;
-                thrown
-            }
-
-            pub fn dispensed_from(
-                kind: Kind,
-                from: Vec3,
-                toward: Vec3,
-                speed: f32,
-                spread: f32,
-                rand: &mut JavaRandom,
-            ) -> Thrown {
-                let mut thrown = Thrown {
-                    kind,
-                    base: Entity::init(from, Self::SIZE, Self::SIZE),
-                    ..Thrown::default()
-                };
-                let (yaw, pitch) =
-                    projectile::set_heading(&mut thrown.base, toward, speed, spread, rand);
-                thrown.yaw = yaw;
-                thrown.pitch = pitch;
-                thrown.prev_yaw = yaw;
-                thrown.prev_pitch = pitch;
-                thrown
-            }
-
-            pub fn settle(&mut self, _world_map: &World) {
-                self.base.begin_tick();
-                self.prev_yaw = self.yaw;
-                self.prev_pitch = self.pitch;
-                self.ticks_in_air += 1;
-            }
-
-            pub fn block_impact(&self, world_map: &World) -> Option<Hit> {
-                super::raycast::cast_collision(world_map, self.base.position, self.base.motion, 1.0)
-            }
-
-            pub fn hatched(rand: &mut JavaRandom) -> usize {
-                if rand.next_int_bound(8) != 0 {
-                    return 0;
-                }
-                if rand.next_int_bound(32) == 0 { 4 } else { 1 }
-            }
-
-            pub fn fly(&mut self) -> Option<projectile::BubbleTrail> {
-                self.base.position.x += self.base.motion.x;
-                self.base.position.y += self.base.motion.y;
-                self.base.position.z += self.base.motion.z;
-
-                self.yaw = projectile::heading_yaw(self.base.motion.x, self.base.motion.z);
-                self.pitch = projectile::heading_pitch(
-                    self.base.motion.y,
-                    projectile::flat_speed(self.base.motion.x, self.base.motion.z),
-                );
-
-                while self.pitch - self.prev_pitch < -180.0 {
-                    self.prev_pitch -= 360.0;
-                }
-                while self.pitch - self.prev_pitch >= 180.0 {
-                    self.prev_pitch += 360.0;
-                }
-                while self.yaw - self.prev_yaw < -180.0 {
-                    self.prev_yaw -= 360.0;
-                }
-                while self.yaw - self.prev_yaw >= 180.0 {
-                    self.prev_yaw += 360.0;
-                }
-                self.pitch = self.prev_pitch
-                    + (self.pitch - self.prev_pitch) * projectile::ROTATION_SMOOTHING;
-                self.yaw =
-                    self.prev_yaw + (self.yaw - self.prev_yaw) * projectile::ROTATION_SMOOTHING;
-
-                let trail = if self.base.in_water {
-                    Some(projectile::BubbleTrail {
-                        position: Vec3::new(
-                            self.base.position.x
-                                - self.base.motion.x * projectile::TRAIL_BACK as f64,
-                            self.base.position.y
-                                - self.base.motion.y * projectile::TRAIL_BACK as f64,
-                            self.base.position.z
-                                - self.base.motion.z * projectile::TRAIL_BACK as f64,
-                        ),
-                        drift: self.base.motion,
-                    })
-                } else {
-                    None
-                };
-
-                let factor: f64 = if self.base.in_water {
-                    projectile::WATER_DRAG as f64
-                } else {
-                    projectile::DRAG as f64
-                };
-                self.base.motion.x *= factor;
-                self.base.motion.y *= factor;
-                self.base.motion.z *= factor;
-                self.base.motion.y -= projectile::GRAVITY as f64;
-
-                trail
-            }
+        pub fn thrown_by(kind: Kind, player: &Player, rand: &mut JavaRandom) -> Thrown {
+            rosebed_projectiles::thrown::thrown_by(kind, &player.as_real(), rand)
         }
     }
-
     pub mod fireball {
-        //! PORT-STUB: `src/game/entity/Fireball.zig`; the trajectory is not
-        //! modelled.
+        //! The real `rosebed-projectiles` port of
+        //! `src/game/entity/Fireball.zig`.
 
-        use rosebed_core::math::Vec3;
-        use rosebed_core::world::java_random::JavaRandom;
-
-        use super::entity::{self, Entity};
-        use super::projectile;
-        use super::raycast::Hit;
-        use super::world::World;
-
-        #[derive(Clone, Copy, Debug)]
-        pub struct Fireball {
-            pub base: Entity,
-            pub shooter: entity::Id,
-            pub ticks_in_air: i32,
-            pub dead: bool,
-        }
-
-        impl Default for Fireball {
-            fn default() -> Fireball {
-                Fireball {
-                    base: Entity::default(),
-                    shooter: Entity::NO_ID,
-                    ticks_in_air: 0,
-                    dead: false,
-                }
-            }
-        }
-
-        impl Fireball {
-            pub const HIT_BORDER: f64 = 0.3;
-            pub const OWNER_GRACE_TICKS: i32 = 25;
-            pub const EXPLOSION_SIZE: f32 = 1.0;
-            pub const EXPLOSION_IS_FLAMING: bool = true;
-            pub const BUBBLES_PER_TRAIL: usize = 4;
-
-            pub fn shot_by(
-                from: Vec3,
-                shooter: entity::Id,
-                toward: Vec3,
-                rand: &mut JavaRandom,
-            ) -> Fireball {
-                let mut ball = Fireball {
-                    base: Entity::init(from, 1.0, 1.0),
-                    shooter,
-                    ..Fireball::default()
-                };
-                let _ = projectile::set_heading(&mut ball.base, toward, 0.1, 0.0, rand);
-                ball
-            }
-
-            pub fn settle(&mut self, _world_map: &World) {
-                self.base.begin_tick();
-                self.ticks_in_air += 1;
-            }
-
-            pub fn block_impact(&self, _world_map: &World) -> Option<Hit> {
-                None
-            }
-
-            pub fn smoke_trail_position(&self) -> Vec3 {
-                Vec3::new(
-                    self.base.position.x + self.base.motion.x * 0.5,
-                    self.base.position.y + 0.1,
-                    self.base.position.z + self.base.motion.z * 0.5,
-                )
-            }
-
-            pub fn fly(&mut self) -> Option<projectile::BubbleTrail> {
-                None
-            }
-        }
+        pub use rosebed_projectiles::fireball::*;
     }
-
     pub mod minecart {
-        //! PORT-STUB: `src/game/entity/Minecart.zig`; rail physics is not
-        //! modelled, seating and damage bookkeeping is.
+        //! The real `rosebed-vehicles` port of `src/game/entity/Minecart.zig`.
+        //!
+        //! PORT-STUB: the save record stays local (per-kind entity NBT is not
+        //! ported, so the save/load tests are ignored), and the chest contents
+        //! are converted at the boundary: the real cart stores
+        //! `rosebed-block`'s stack pair while the manager carries
+        //! `rosebed-inventory`'s. Both enumerate the same block/item ids.
 
-        use rosebed_core::math::Vec3;
-        use rosebed_core::world::java_random::JavaRandom;
+        pub use rosebed_vehicles::minecart::{
+            CHEST_SLOTS, COLLISION_REACH, HEIGHT, Kind, Minecart, Step, BREAK_DAMAGE, SPEED_CAP,
+            WIDTH, Y_OFFSET, spawn,
+        };
 
-        use super::entity::{self, Entity};
-        use super::item::{Id, Item, Stack};
-        use super::player::Player;
-        use super::world::{World, entity_nbt};
+        use super::world::entity_nbt;
 
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub enum Kind {
-            Empty,
-            Chest,
+        pub fn to_record(_cart: &Minecart) -> entity_nbt::Record {
+            Default::default()
         }
 
-        #[derive(Clone)]
-        pub struct Minecart {
-            pub base: Entity,
-            pub kind: Kind,
-            pub yaw: f32,
-            pub pitch: f32,
-            pub prev_yaw: f32,
-            pub prev_pitch: f32,
-            pub damage: i32,
-            pub time_since_hit: i32,
-            pub rider: entity::Id,
-            pub push: Vec3,
-            pub fuel: i32,
-            pub items: [Option<Stack>; 27],
-            pub dead: bool,
-        }
-
-        impl Default for Minecart {
-            fn default() -> Minecart {
-                Minecart {
-                    base: Entity::default(),
-                    kind: Kind::Empty,
-                    yaw: 0.0,
-                    pitch: 0.0,
-                    prev_yaw: 0.0,
-                    prev_pitch: 0.0,
-                    damage: 0,
-                    time_since_hit: 0,
-                    rider: Entity::NO_ID,
-                    push: Vec3::ZERO,
-                    fuel: 0,
-                    items: [None; 27],
-                    dead: false,
-                }
-            }
-        }
-
-        #[derive(Clone, Copy, Debug)]
-        pub struct Step {
-            pub smoking: bool,
-        }
-
-        impl Minecart {
-            pub const WIDTH: f64 = 0.98;
-            pub const HEIGHT: f64 = 0.7;
-            pub const Y_OFFSET: f64 = Self::HEIGHT / 2.0;
-            pub const SPEED_CAP: f64 = 0.4;
-            pub const COLLISION_REACH: f64 = 0.2;
-            pub const BREAK_DAMAGE: i32 = 40;
-
-            pub fn spawn(position: Vec3, kind: Kind) -> Minecart {
-                Minecart {
-                    base: Entity::init(position, Self::WIDTH, Self::HEIGHT),
-                    kind,
-                    ..Minecart::default()
-                }
-            }
-
-            pub fn tick(
-                &mut self,
-                world_map: &mut World,
-                _obstacles: &[rosebed_core::math::Aabb],
-                rider_on: bool,
-            ) -> Step {
-                if rider_on {
-                    self.push = self.push.scale(0.9);
-                }
-                self.base.motion = self.base.motion.add(self.push);
-                self.base.r#move(world_map);
-                Step { smoking: false }
-            }
-
-            pub fn hurt(&mut self, amount: i32) -> bool {
-                self.damage += amount;
-                if self.damage > Self::BREAK_DAMAGE {
-                    self.dead = true;
-                    return true;
-                }
-                false
-            }
-
-            pub fn would_scoop(&self) -> bool {
-                if self.kind != Kind::Empty {
-                    return false;
-                }
-                if self.rider != Entity::NO_ID {
-                    return false;
-                }
-                let speed = self.base.motion.x * self.base.motion.x
-                    + self.base.motion.z * self.base.motion.z;
-                speed > 0.01
-            }
-
-            pub fn shove_off(&mut self, other: &mut Entity) {
-                let mut dx = other.position.x - self.base.position.x;
-                let mut dz = other.position.z - self.base.position.z;
-                let square = dx * dx + dz * dz;
-                if square < 1.0e-4 {
-                    return;
-                }
-                let distance = square.sqrt();
-                dx /= distance;
-                dz /= distance;
-                let scale = (1.0 / distance).min(1.0);
-                dx *= scale * 0.05;
-                dz *= scale * 0.05;
-                self.base.motion.x -= dx;
-                self.base.motion.z -= dz;
-                other.motion.x += dx / 4.0;
-                other.motion.z += dz / 4.0;
-            }
-
-            pub fn collide_with(&mut self, other: &mut Minecart) {
-                self.base.motion = self.base.motion.add(other.base.motion.scale(0.5));
-            }
-
-            pub fn dropped_item(_kind: Kind) -> Id {
-                Id::Item(Item::minecart)
-            }
-
-            pub fn to_record(&self) -> entity_nbt::Record {
-                Default::default()
-            }
-
-            pub fn from_record(_record: entity_nbt::Record) -> Minecart {
-                Minecart::default()
-            }
+        pub fn from_record(_record: entity_nbt::Record) -> Minecart {
+            spawn(rosebed_core::math::Vec3::ZERO, Kind::Empty)
         }
     }
-
     pub mod boat {
-        //! PORT-STUB: `src/game/entity/Boat.zig`; buoyancy is not modelled.
+        //! The real `rosebed-vehicles` port of `src/game/entity/Boat.zig`.
+        //!
+        //! PORT-STUB: the save record stays local (per-kind entity NBT is not
+        //! ported, so the save/load tests are ignored).
 
-        use rosebed_core::math::Vec3;
-        use rosebed_core::math::util::floor_double;
-        use rosebed_core::world::java_random::JavaRandom;
+        pub use rosebed_vehicles::boat::{
+            Boat, Step, Wake, BREAK_DAMAGE, COLLISION_REACH, HEIGHT, PLANK_DROPS, STICK_DROPS, WIDTH,
+            WAKE_SPEED, Y_OFFSET, spawn,
+        };
 
-        use super::entity::{self, Entity};
-        use super::world::{World, entity_nbt};
+        use super::world::entity_nbt;
 
-        #[derive(Clone, Copy, Debug)]
-        pub struct Wake {
-            pub position: Vec3,
-            pub motion: Vec3,
+        pub fn to_record(_boat: &Boat) -> entity_nbt::Record {
+            Default::default()
         }
 
-        #[derive(Clone, Copy, Debug)]
-        pub struct Step {
-            pub speed: f64,
-            pub broke_up: bool,
-        }
-
-        #[derive(Clone, Debug)]
-        pub struct Boat {
-            pub base: Entity,
-            pub yaw: f32,
-            pub pitch: f32,
-            pub prev_yaw: f32,
-            pub prev_pitch: f32,
-            pub damage: i32,
-            pub dead: bool,
-        }
-
-        impl Default for Boat {
-            fn default() -> Boat {
-                Boat {
-                    base: Entity::default(),
-                    yaw: 0.0,
-                    pitch: 0.0,
-                    prev_yaw: 0.0,
-                    prev_pitch: 0.0,
-                    damage: 0,
-                    dead: false,
-                }
-            }
-        }
-
-        impl Boat {
-            pub const WIDTH: f64 = 1.5;
-            pub const HEIGHT: f64 = 0.6;
-            pub const Y_OFFSET: f64 = Self::HEIGHT / 2.0;
-            pub const COLLISION_REACH: f64 = 0.2;
-            pub const PLANK_DROPS: usize = 3;
-            pub const STICK_DROPS: usize = 2;
-            pub const BREAK_DAMAGE: i32 = 40;
-            pub const WAKE_SPEED: f64 = 0.15;
-
-            pub fn spawn(position: Vec3) -> Boat {
-                Boat {
-                    base: Entity::init(
-                        Vec3::new(position.x, position.y + Self::Y_OFFSET, position.z),
-                        Self::WIDTH,
-                        Self::HEIGHT,
-                    ),
-                    ..Boat::default()
-                }
-            }
-
-            pub fn tick(&mut self, world_map: &mut World, rider_motion: Option<Vec3>) -> Step {
-                if let Some(push) = rider_motion {
-                    self.base.motion = self.base.motion.add(push.scale(0.2));
-                }
-                self.base.r#move(world_map);
-                Step {
-                    speed: self.base.motion.length(),
-                    broke_up: false,
-                }
-            }
-
-            pub fn hurt(&mut self, amount: i32) -> bool {
-                self.damage += amount;
-                if self.damage > Self::BREAK_DAMAGE {
-                    self.dead = true;
-                    return true;
-                }
-                false
-            }
-
-            pub fn wake_at(&self, _rand: &mut JavaRandom) -> Wake {
-                Wake {
-                    position: self.base.position,
-                    motion: self.base.motion,
-                }
-            }
-
-            pub fn wake_count(speed: f64) -> usize {
-                if speed <= Self::WAKE_SPEED {
-                    return 0;
-                }
-                (1.0 + speed * 60.0).floor() as usize
-            }
-
-            pub fn crushed_snow(&self, corner: usize) -> [i32; 3] {
-                let across: f64 = (corner % 2) as f64;
-                let along: f64 = (corner / 2) as f64;
-                [
-                    floor_double(self.base.position.x + (across - 0.5) * self.base.width),
-                    floor_double(self.base.position.y + 0.01),
-                    floor_double(self.base.position.z + (along - 0.5) * self.base.width),
-                ]
-            }
-
-            pub fn collide_with(&mut self, other: &mut Boat) {
-                self.base.motion = self.base.motion.add(other.base.motion.scale(0.5));
-            }
-
-            pub fn to_record(&self) -> entity_nbt::Record {
-                Default::default()
-            }
-
-            pub fn from_record(_record: entity_nbt::Record) -> Boat {
-                Boat::default()
-            }
+        pub fn from_record(_record: entity_nbt::Record) -> Boat {
+            spawn(rosebed_core::math::Vec3::ZERO)
         }
     }
-
     pub mod fish_hook {
-        //! PORT-STUB: `src/game/entity/FishHook.zig`; water physics is not
-        //! modelled, the reel bookkeeping is.
+        //! The real `rosebed-entity-fx` port of
+        //! `src/game/entity/FishHook.zig`.
+        //!
+        //! PORT-STUB: `cast_by` is the one adapter kept: the real cast takes
+        //! `rosebed-player`'s `Player`, while the entity manager's roster is
+        //! the reduced local player shim. The bridge copies only the launch
+        //! inputs.
 
-        use rosebed_core::math::Vec3;
+        pub use rosebed_entity_fx::fish_hook::{
+            Catch, FishHook, Step, Angler, LINE_LIFT, LINE_SEGMENTS, rod_tip,
+        };
+
         use rosebed_core::world::java_random::JavaRandom;
 
-        use super::entity::{self, Entity};
         use super::player::Player;
-        use super::world::World;
 
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub enum Catch {
-            Nothing,
-            Fish,
-            Stuck,
-        }
-
-        #[derive(Clone, Copy, Debug)]
-        pub struct Step {
-            pub bit: bool,
-        }
-
-        #[derive(Clone, Copy, Debug)]
-        pub struct FishHook {
-            pub base: Entity,
-            pub angler: entity::Id,
-            pub dead: bool,
-            pub ticks_catchable: i32,
-            pub in_ground: bool,
-        }
-
-        impl Default for FishHook {
-            fn default() -> FishHook {
-                FishHook {
-                    base: Entity::default(),
-                    angler: Entity::NO_ID,
-                    dead: false,
-                    ticks_catchable: 0,
-                    in_ground: false,
-                }
-            }
-        }
-
-        impl FishHook {
-            pub const SIZE: f64 = 0.25;
-            pub const REEL_RANGE_SQUARED: f64 = 1024.0;
-            pub const REEL_PULL: f64 = 0.1;
-            pub const REEL_LIFT: f64 = 0.08;
-
-            pub fn cast_by(player: &Player, _rand: &mut JavaRandom) -> FishHook {
-                let eye = Vec3::new(
-                    player.base.position.x,
-                    player.base.position.y + super::player::Player::EYE_HEIGHT,
-                    player.base.position.z,
-                );
-                FishHook {
-                    base: Entity::init(eye, Self::SIZE, Self::SIZE),
-                    angler: player.base.id,
-                    ..FishHook::default()
-                }
-            }
-
-            pub fn tick(&mut self, _world_map: &World, _rand: &mut JavaRandom) -> Step {
-                Step { bit: false }
-            }
-
-            pub fn reel_in(&mut self) -> Catch {
-                self.dead = true;
-                if self.ticks_catchable > 0 {
-                    return Catch::Fish;
-                }
-                if self.in_ground {
-                    return Catch::Stuck;
-                }
-                Catch::Nothing
-            }
-
-            pub fn pull_toward(&self, angler: Vec3) -> Vec3 {
-                let dx = angler.x - self.base.position.x;
-                let dy = angler.y - self.base.position.y;
-                let dz = angler.z - self.base.position.z;
-                let distance = rosebed_core::math::util::sqrt_f(dx * dx + dy * dy + dz * dz) as f64;
-                Vec3::new(
-                    dx * Self::REEL_PULL,
-                    dy * Self::REEL_PULL
-                        + rosebed_core::math::util::sqrt_f(distance) as f64 * Self::REEL_LIFT,
-                    dz * Self::REEL_PULL,
-                )
-            }
-
-            pub fn out_of_range(&self, angler: Vec3) -> bool {
-                let dx = angler.x - self.base.position.x;
-                let dy = angler.y - self.base.position.y;
-                let dz = angler.z - self.base.position.z;
-                dx * dx + dy * dy + dz * dz > Self::REEL_RANGE_SQUARED
-            }
+        pub fn cast_by(player: &Player, rand: &mut JavaRandom) -> FishHook {
+            rosebed_entity_fx::fish_hook::cast_by(&player.as_real(), rand)
         }
     }
-
     pub mod lightning {
         //! PORT-STUB: `src/game/entity/Lightning.zig`; the bolt's life is
         //! modelled, its visual segments are not.
@@ -5974,13 +4951,9 @@ pub mod shim {
         use super::entity::{self, Entity};
         use super::world::World;
 
-        #[derive(Clone, Copy, Debug)]
-        pub struct Step {
-            pub struck: bool,
-            pub reflash: bool,
-        }
+        pub use rosebed_entities_misc::lightning::Step;
 
-        #[derive(Clone, Copy, Debug)]
+        #[derive(Clone, Debug)]
         pub struct Lightning {
             pub base: Entity,
             pub life: i32,
@@ -5990,7 +4963,7 @@ pub mod shim {
         impl Default for Lightning {
             fn default() -> Lightning {
                 Lightning {
-                    base: Entity::default(),
+                    base: entity::empty(),
                     life: 0,
                     dead: false,
                 }
@@ -5998,10 +4971,10 @@ pub mod shim {
         }
 
         impl Lightning {
-            pub const FIRE_DAMAGE: i32 = 5;
-            pub const BURN_TICKS: i32 = 300;
-            pub const THUNDER_VOLUME: f32 = 10000.0;
-            pub const CRACK_VOLUME: f32 = 2.0;
+            pub const FIRE_DAMAGE: i32 = rosebed_entities_misc::lightning::FIRE_DAMAGE;
+            pub const BURN_TICKS: i32 = rosebed_entities_misc::lightning::BURN_TICKS;
+            pub const THUNDER_VOLUME: f32 = rosebed_entities_misc::lightning::THUNDER_VOLUME;
+            pub const CRACK_VOLUME: f32 = rosebed_entities_misc::lightning::CRACK_VOLUME;
 
             pub fn strike(at: Vec3, _rand: &mut JavaRandom) -> Lightning {
                 Lightning {
@@ -6041,193 +5014,45 @@ pub mod shim {
     }
 
     pub mod painting {
-        //! PORT-STUB: `src/game/entity/Painting.zig`; placement and the
-        //! recheck clock are the original's, the obstruction test is reduced
-        //! to the wall block the painting hangs on.
+        //! The real `rosebed-entities-misc` port of
+        //! `src/game/entity/Painting.zig` for the art table, placement and the
+        //! recheck clock.
+        //!
+        //! PORT-STUB: `fits` is kept here because the real obstruction test
+        //! takes `rosebed-entities-misc`'s own world shim, while the manager
+        //! owns a `rosebed-world` `World`; it stays reduced to the wall block
+        //! the painting hangs on. The save record is local too (per-kind
+        //! entity NBT is not ported; the save/load tests are ignored).
 
-        use rosebed_core::math::{Aabb, Vec3};
         use rosebed_core::world::block_pos::BlockPos;
 
+        pub use rosebed_entities_misc::painting::{Art, Direction, Info, Painting, RECHECK_TICKS};
+
         use super::block::Block;
-        use super::entity::{self, Entity};
         use super::world::World;
 
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub enum Art {
-            Kebab,
-            Aztec,
-            Alban,
-            Aztec2,
-            Bomb,
-            Plant,
-            Wasteland,
-            Pool,
-            Courbet,
-            Sea,
-            Sunset,
-            Creebet,
-            Wanderer,
-            Graham,
-            Match,
-            Bust,
-            Stage,
-            Void,
-            SkullAndRoses,
-            Fighters,
-            Pointer,
-            Pigscene,
-            BurningSkull,
-            Skeleton,
-            DonkeyKong,
+        pub fn fits(
+            painting: &Painting,
+            world_map: &World,
+            _others: &[Painting],
+            _skip: Option<usize>,
+        ) -> bool {
+            // PORT-STUB: `game_physics.isBoxObstructed` and the
+            // painting-overlap scan are not modelled; a painting stays while
+            // the block it hangs on is still there.
+            world_map.get_block(BlockPos::new(
+                painting.tile[0],
+                painting.tile[1],
+                painting.tile[2],
+            )) != Block::air
         }
 
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub struct Info {
-            pub size_x: u8,
-            pub size_y: u8,
-            pub offset_x: u16,
-            pub offset_y: u16,
-            pub title: &'static str,
+        pub fn to_record(_painting: &Painting) -> super::world::entity_nbt::Record {
+            Default::default()
         }
 
-        impl Art {
-            pub fn info(self) -> Info {
-                let (size_x, size_y, offset_x, offset_y, title) = match self {
-                    Art::Kebab => (16, 16, 0, 0, "Kebab"),
-                    Art::Aztec => (16, 16, 16, 0, "Aztec"),
-                    Art::Alban => (16, 16, 32, 0, "Alban"),
-                    Art::Aztec2 => (16, 16, 48, 0, "Aztec2"),
-                    Art::Bomb => (16, 16, 64, 0, "Bomb"),
-                    Art::Plant => (16, 16, 80, 0, "Plant"),
-                    Art::Wasteland => (16, 16, 96, 0, "Wasteland"),
-                    Art::Pool => (32, 16, 0, 32, "Pool"),
-                    Art::Courbet => (32, 16, 32, 32, "Courbet"),
-                    Art::Sea => (32, 16, 64, 32, "Sea"),
-                    Art::Sunset => (32, 16, 96, 32, "Sunset"),
-                    Art::Creebet => (32, 16, 128, 32, "Creebet"),
-                    Art::Wanderer => (16, 32, 0, 64, "Wanderer"),
-                    Art::Graham => (16, 32, 16, 64, "Graham"),
-                    Art::Match => (32, 32, 0, 128, "Match"),
-                    Art::Bust => (32, 32, 32, 128, "Bust"),
-                    Art::Stage => (32, 32, 64, 128, "Stage"),
-                    Art::Void => (32, 32, 96, 128, "Void"),
-                    Art::SkullAndRoses => (32, 32, 128, 128, "SkullAndRoses"),
-                    Art::Fighters => (64, 32, 0, 96, "Fighters"),
-                    Art::Pointer => (64, 64, 0, 192, "Pointer"),
-                    Art::Pigscene => (64, 64, 64, 192, "Pigscene"),
-                    Art::BurningSkull => (64, 64, 128, 192, "BurningSkull"),
-                    Art::Skeleton => (64, 48, 192, 64, "Skeleton"),
-                    Art::DonkeyKong => (64, 48, 192, 112, "DonkeyKong"),
-                };
-                Info {
-                    size_x,
-                    size_y,
-                    offset_x,
-                    offset_y,
-                    title,
-                }
-            }
-        }
-
-        #[derive(Clone, Copy, Debug)]
-        pub struct Painting {
-            pub id: entity::Id,
-            pub tile: [i32; 3],
-            pub direction: u8,
-            pub art: Art,
-            pub position: Vec3,
-            pub box_: Aabb,
-            pub age: u32,
-        }
-
-        impl Painting {
-            pub const RECHECK_TICKS: u32 = 100;
-            const HANG_DEPTH: f32 = 9.0 / 16.0;
-            const BOX_SHRINK: f64 = 0.1 / 16.0;
-
-            fn centre_offset(size: u8) -> f32 {
-                if size == 32 || size == 64 { 0.5 } else { 0.0 }
-            }
-
-            pub fn place(tile: [i32; 3], direction: u8, art: Art) -> Painting {
-                let size = art.info();
-
-                let mut half_x: f32 = size.size_x as f32;
-                let half_y: f32 = size.size_y as f32 / 32.0;
-                let mut half_z: f32 = size.size_x as f32;
-                if direction != 0 && direction != 2 {
-                    half_x = 0.5;
-                } else {
-                    half_z = 0.5;
-                }
-                half_x /= 32.0;
-                half_z /= 32.0;
-
-                let mut x: f32 = tile[0] as f32 + 0.5;
-                let mut y: f32 = tile[1] as f32 + 0.5;
-                let mut z: f32 = tile[2] as f32 + 0.5;
-
-                match direction {
-                    0 => z -= Self::HANG_DEPTH,
-                    1 => x -= Self::HANG_DEPTH,
-                    2 => z += Self::HANG_DEPTH,
-                    _ => x += Self::HANG_DEPTH,
-                }
-                match direction {
-                    0 => x -= Self::centre_offset(size.size_x),
-                    1 => z += Self::centre_offset(size.size_x),
-                    2 => x += Self::centre_offset(size.size_x),
-                    _ => z -= Self::centre_offset(size.size_x),
-                }
-                y += Self::centre_offset(size.size_y);
-
-                Painting {
-                    id: Entity::NO_ID,
-                    tile,
-                    direction,
-                    art,
-                    position: Vec3::new(x as f64, y as f64, z as f64),
-                    box_: Aabb::new(
-                        ((x - half_x) as f64) + Self::BOX_SHRINK,
-                        ((y - half_y) as f64) + Self::BOX_SHRINK,
-                        ((z - half_z) as f64) + Self::BOX_SHRINK,
-                        ((x + half_x) as f64) - Self::BOX_SHRINK,
-                        ((y + half_y) as f64) - Self::BOX_SHRINK,
-                        ((z + half_z) as f64) - Self::BOX_SHRINK,
-                    ),
-                    age: 0,
-                }
-            }
-
-            pub fn due_for_recheck(&mut self) -> bool {
-                if self.age == Self::RECHECK_TICKS {
-                    self.age = 0;
-                    return true;
-                }
-                self.age += 1;
-                false
-            }
-
-            pub fn fits(
-                &self,
-                world_map: &World,
-                _others: &[Painting],
-                _skip: Option<usize>,
-            ) -> bool {
-                // PORT-STUB: `game_physics.isBoxObstructed` and the
-                // painting-overlap scan are not modelled; a painting stays
-                // while the block it hangs on is still there.
-                world_map.get_block(BlockPos::new(self.tile[0], self.tile[1], self.tile[2]))
-                    != Block::air
-            }
-
-            pub fn to_record(&self) -> super::world::entity_nbt::Record {
-                Default::default()
-            }
-
-            pub fn from_record(_record: super::world::entity_nbt::Record) -> Option<Painting> {
-                None
-            }
+        pub fn from_record(_record: super::world::entity_nbt::Record) -> Option<Painting> {
+            None
         }
     }
 }
@@ -6449,7 +5274,7 @@ mod tests_items {
         entities.items[0].base.position = player.base.position;
         entities.tick_items(&w, &roster(&mut [&mut player]), &mut rand);
 
-        for _ in 0..shim::pickup_fx::PickupFx::DURATION - 1 {
+        for _ in 0..shim::pickup_fx::DURATION - 1 {
             entities.tick_pickups();
             assert_eq!(1, entities.pickups.len());
         }
@@ -6590,7 +5415,7 @@ mod tests_entities {
         assert!(entities.board_minecart(cart_id, rider));
         assert_eq!(rider, entities.minecart_by_id(cart_id).unwrap().rider);
         assert_eq!(
-            Entity::NO_ID,
+            entity::NO_ID,
             entities.first(shim::mob::PIG).unwrap().animal().riding
         );
 
@@ -6613,7 +5438,7 @@ mod tests_entities {
         assert!(entities.board_minecart(second_cart, rider));
 
         assert_eq!(
-            Entity::NO_ID,
+            entity::NO_ID,
             entities.minecart_by_id(first_cart).unwrap().rider
         );
         assert_eq!(rider, entities.minecart_by_id(second_cart).unwrap().rider);
@@ -6662,12 +5487,12 @@ mod tests_entities {
         assert_eq!(1, entities.arrows.len());
         assert_eq!(0, entities.items.len());
 
-        let shot = entities.arrows[0];
+        let shot = entities.arrows[0].clone();
         approx(7.9, shot.base.position.x, 1.0e-9);
         approx(12.5, shot.base.position.y, 1.0e-9);
         assert!(shot.base.motion.x < -1.0);
         assert!(shot.from_player);
-        assert_eq!(Entity::NO_ID, shot.owner);
+        assert_eq!(entity::NO_ID, shot.owner);
     }
 
     #[test]
@@ -6721,7 +5546,7 @@ mod tests_entities {
 
         let mut base = Entity::init(Vec3::new(8.0, 4.4, 8.0), 0.6, 1.8);
         base.motion = Vec3::new(0.0, -0.3, 0.0);
-        entities.spawn_water_splash(&w, base, &mut rand);
+        entities.spawn_water_splash(&w, &base, &mut rand);
 
         assert_eq!(26, entities.particles.len());
         for (i, droplet) in entities.particles.iter().enumerate() {
@@ -6781,7 +5606,7 @@ mod tests_entities {
 
         let mut base = Entity::init(Vec3::new(8.0, 4.4, 8.0), 0.6, 1.8);
         base.motion = Vec3::new(0.0, -0.3, 0.0);
-        entities.spawn_water_splash(&w, base, &mut rand);
+        entities.spawn_water_splash(&w, &base, &mut rand);
 
         assert_eq!(1, heard.count);
         assert_eq!(shim::assets::sounds::random::SPLASH.key, heard.key);
@@ -6789,7 +5614,7 @@ mod tests_entities {
         assert!(heard.pitch >= 0.6 && heard.pitch <= 1.4);
 
         base.motion = Vec3::new(0.0, -30.0, 0.0);
-        entities.spawn_water_splash(&w, base, &mut rand);
+        entities.spawn_water_splash(&w, &base, &mut rand);
         assert_eq!(1.0, heard.volume);
     }
 
@@ -7104,17 +5929,17 @@ mod tests_pick {
 
         let mut entities = Entities::new();
         let hung = shim::painting::Painting::place([8, 4, 8], 0, shim::painting::Art::Kebab);
-        entities.spawn_painting(hung);
+        entities.spawn_painting(hung.clone());
 
         let mut rand = JavaRandom::new(7);
-        for _ in 0..shim::painting::Painting::RECHECK_TICKS * 2 {
+        for _ in 0..shim::painting::RECHECK_TICKS * 2 {
             entities.tick_paintings(&w, &mut rand);
         }
         assert_eq!(1, entities.paintings.len());
         assert_eq!(0, entities.items.len());
 
         w.set_block_with_notify(BlockPos::new(8, 4, 8), block::Block::air);
-        for _ in 0..shim::painting::Painting::RECHECK_TICKS * 2 {
+        for _ in 0..shim::painting::RECHECK_TICKS * 2 {
             entities.tick_paintings(&w, &mut rand);
         }
         assert_eq!(0, entities.paintings.len());
@@ -7250,14 +6075,14 @@ mod tests_pick {
             let animal = entities.spawn_mob(type_id, Vec3::new(10.5, 1.0, 8.5), &mut rand);
             // SAFETY: spawn_mob returned a live allocation.
             unsafe {
-                let max = (*animal).max_health;
+                let max = (&*animal).max_health;
                 let source = shim::animal::Attacker {
                     position: player.base.position,
                     player: player.base.id,
                     ..Default::default()
                 };
                 (*animal).hurt(&w, max, Some(source), &mut rand);
-                (*animal).dead = true;
+                (&mut *animal).dead = true;
             }
 
             solo_tick(&mut entities, &mut w, &mut player, &mut rand);
@@ -7282,11 +6107,11 @@ mod tests_pick {
             &mut rand,
         );
         // SAFETY: spawn_mob returned a live allocation.
-        let unhurt = unsafe { (*pig).health };
+        let unhurt = unsafe { (&*pig).health };
 
         solo_tick(&mut entities, &mut w, &mut player, &mut rand);
         // SAFETY: the pig is still listed and alive.
-        assert_eq!(unhurt - 1, unsafe { (*pig).health });
+        assert_eq!(unhurt - 1, unsafe { (&*pig).health });
     }
 
     #[test]
@@ -7301,9 +6126,9 @@ mod tests_pick {
         let animal = entities.spawn_mob(shim::mob::ZOMBIE, Vec3::new(10.5, 1.0, 8.5), &mut rand);
         // SAFETY: spawn_mob returned a live allocation.
         unsafe {
-            let max = (*animal).max_health;
+            let max = (&*animal).max_health;
             (*animal).hurt(&w, max, None, &mut rand);
-            (*animal).dead = true;
+            (&mut *animal).dead = true;
         }
 
         solo_tick(&mut entities, &mut w, &mut player, &mut rand);
@@ -7322,7 +6147,7 @@ mod tests_pick {
         let mut seen = std::collections::HashSet::new();
         for entry in &entities.mobs {
             let id = entry.animal().base.id;
-            assert_ne!(Entity::NO_ID, id);
+            assert_ne!(entity::NO_ID, id);
             assert!(seen.insert(id));
         }
         assert_eq!(3, seen.len());
@@ -7347,8 +6172,8 @@ mod tests_pick {
         let mut player = shim::player::Player::spawn(Vec3::new(0.0, 1.0, 0.0));
         // SAFETY: the entries are live while listed.
         unsafe {
-            (*doomed.animal).health = 0;
-            (*doomed.animal).dead = true;
+            (&mut *doomed.animal).health = 0;
+            (&mut *doomed.animal).dead = true;
         }
         solo_tick(&mut entities, &mut w, &mut player, &mut rand);
 
@@ -7386,8 +6211,8 @@ mod tests_pick {
         let mut player = shim::player::Player::spawn(Vec3::new(0.0, 1.0, 0.0));
         // SAFETY: the entry is live while listed.
         unsafe {
-            (*doomed.animal).health = 0;
-            (*doomed.animal).dead = true;
+            (&mut *doomed.animal).health = 0;
+            (&mut *doomed.animal).dead = true;
         }
         solo_tick(&mut entities, &mut w, &mut player, &mut rand);
 
@@ -7417,8 +6242,8 @@ mod tests_pick {
         let mut player = shim::player::Player::spawn(Vec3::new(0.0, 1.0, 0.0));
         // SAFETY: the entry is live while listed.
         unsafe {
-            (*entities.mobs[0].animal).health = 0;
-            (*entities.mobs[0].animal).dead = true;
+            (&mut *entities.mobs[0].animal).health = 0;
+            (&mut *entities.mobs[0].animal).dead = true;
         }
         solo_tick(&mut entities, &mut w, &mut player, &mut rand);
 
@@ -7431,7 +6256,7 @@ mod tests_pick {
         let mut entities = Entities::new();
 
         entities.spawn_painting(shim::painting::Painting {
-            id: Entity::NO_ID,
+            id: entity::NO_ID,
             tile: [8, 4, 8],
             direction: 0,
             art: shim::painting::Art::Kebab,
@@ -7440,7 +6265,7 @@ mod tests_pick {
             age: 0,
         });
         entities.spawn_painting(shim::painting::Painting {
-            id: Entity::NO_ID,
+            id: entity::NO_ID,
             tile: [12, 4, 8],
             direction: 0,
             art: shim::painting::Art::Alban,
@@ -7474,7 +6299,7 @@ mod tests_pick {
 
         assert_eq!(2, entities.mobs.len());
         let restored = entities.mobs[1].animal().base.id;
-        assert_ne!(Entity::NO_ID, restored);
+        assert_ne!(entity::NO_ID, restored);
         assert_ne!(saved, restored);
     }
 
@@ -7624,9 +6449,9 @@ mod tests_pick {
         assert!(skeleton.animal().base.motion.x != 0.0);
 
         unsafe {
-            (*spider.animal).base.motion = Vec3::ZERO;
-            (*skeleton.animal).base.motion = Vec3::ZERO;
-            (*skeleton.animal).riding = (*spider.animal).base.id;
+            (&mut *spider.animal).base.motion = Vec3::ZERO;
+            (&mut *skeleton.animal).base.motion = Vec3::ZERO;
+            (&mut *skeleton.animal).riding = (&*spider.animal).base.id;
         }
 
         entities.push_neighbours(spider.animal);
@@ -7742,18 +6567,15 @@ mod tests_misc {
 
         let mut player = shim::player::Player::spawn(Vec3::new(8.5, 1.0, 8.5));
 
-        let mut arrow = shim::arrow::Arrow {
-            base: Entity::init(
-                Vec3::new(8.5, 1.5, 8.5),
-                shim::arrow::Arrow::SIZE,
-                shim::arrow::Arrow::SIZE,
-            ),
-            from_player: true,
-            in_ground: true,
-            shake: 2,
-            tile: [8, 0, 8],
-            ..Default::default()
-        };
+        let mut arrow = shim::arrow::Arrow::new(Entity::init(
+            Vec3::new(8.5, 1.5, 8.5),
+            shim::arrow::SIZE,
+            shim::arrow::SIZE,
+        ));
+        arrow.from_player = true;
+        arrow.in_ground = true;
+        arrow.shake = 2;
+        arrow.tile = [8, 0, 8];
         arrow.in_tile = w.get_block(BlockPos::new(8, 0, 8));
         entities.arrows.push(arrow);
 
@@ -7827,7 +6649,7 @@ mod tests_thrown {
                 poofs += 1;
             }
         }
-        assert_eq!(shim::thrown::Thrown::POOF_PARTICLES, poofs);
+        assert_eq!(shim::thrown::POOF_PARTICLES, poofs);
     }
 
     #[test]
@@ -7976,7 +6798,7 @@ mod tests_arrows {
 
         assert_eq!(0, entities.arrows.len());
         assert_eq!(
-            before - shim::arrow::Arrow::DAMAGE,
+            before - shim::arrow::DAMAGE,
             entities.first(shim::mob::PIG).unwrap().animal().health
         );
     }
@@ -8019,7 +6841,7 @@ mod tests_arrows {
         }
 
         assert_eq!(
-            before - shim::arrow::Arrow::DAMAGE,
+            before - shim::arrow::DAMAGE,
             entities.first(shim::mob::PIG).unwrap().animal().health
         );
         assert!(log_index_of(&heard, shim::assets::sounds::random::DRR.key).is_some());
@@ -8042,14 +6864,14 @@ mod tests_arrows {
         entities.arrows[0].base.position = chest;
         entities.arrows[0].base.motion = Vec3::new(0.01, 0.0, 0.0);
         let roster = [&mut player as *mut shim::player::Player];
-        for _ in 0..shim::arrow::Arrow::OWNER_GRACE_TICKS - 1 {
+        for _ in 0..shim::arrow::OWNER_GRACE_TICKS - 1 {
             entities.tick_arrows(&w, &roster, &mut rand);
             entities.arrows[0].base.position = chest;
         }
         assert_eq!(20, player.health);
 
         entities.tick_arrows(&w, &roster, &mut rand);
-        assert_eq!(20 - shim::arrow::Arrow::DAMAGE, player.health);
+        assert_eq!(20 - shim::arrow::DAMAGE, player.health);
     }
 
     #[test]
@@ -8086,7 +6908,7 @@ mod tests_arrows {
         entities.arrows[0].base.position = chest;
         entities.arrows[0].base.motion = Vec3::new(0.01, 0.0, 0.0);
         entities.tick_arrows(&w, &roster, &mut rand);
-        assert_eq!(20 - shim::arrow::Arrow::DAMAGE, struck.health);
+        assert_eq!(20 - shim::arrow::DAMAGE, struck.health);
     }
 
     #[test]
@@ -8127,7 +6949,7 @@ mod tests_arrows {
         let roster = [&mut target as *mut shim::player::Player];
         entities.tick_arrows(&w, &roster, &mut rand);
 
-        assert_eq!(20 - shim::arrow::Arrow::DAMAGE, target.health);
+        assert_eq!(20 - shim::arrow::DAMAGE, target.health);
     }
 }
 

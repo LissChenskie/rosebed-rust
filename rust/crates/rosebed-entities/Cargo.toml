@@ -1,10 +1,16 @@
-﻿[package]
+[package]
 name = "rosebed-entities"
 version = "0.1.0"
 edition = "2024"
 
 [dependencies]
 rosebed-core = { path = "../rosebed-core" }
+rosebed-animal = { path = "../rosebed-animal" }
+rosebed-animals = { path = "../rosebed-animals" }
+rosebed-entities-misc = { path = "../rosebed-entities-misc" }
+rosebed-mobs = { path = "../rosebed-mobs" }
+rosebed-monsters = { path = "../rosebed-monsters" }
+rosebed-monsters-rare = { path = "../rosebed-monsters-rare" }
 rosebed-achievements = { path = "../rosebed-achievements" }
 rosebed-block = { path = "../rosebed-block" }
 rosebed-chunk = { path = "../rosebed-chunk" }
@@ -13,6 +19,8 @@ rosebed-entity-fx = { path = "../rosebed-entity-fx" }
 rosebed-game-physics = { path = "../rosebed-game-physics" }
 rosebed-inventory = { path = "../rosebed-inventory" }
 rosebed-item = { path = "../rosebed-item" }
+rosebed-player = { path = "../rosebed-player" }
 rosebed-projectiles = { path = "../rosebed-projectiles" }
+rosebed-vehicles = { path = "../rosebed-vehicles" }
 rosebed-world = { path = "../rosebed-world" }
 
