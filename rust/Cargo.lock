@@ -601,6 +601,7 @@ dependencies = [
  "rosebed-chunk",
  "rosebed-core",
  "rosebed-fluid",
+ "rosebed-item",
 ]
 
 [[package]]
@@ -634,9 +635,11 @@ dependencies = [
  "rosebed-atlas",
  "rosebed-block",
  "rosebed-chunk",
+ "rosebed-chunk-view",
  "rosebed-core",
  "rosebed-fluid",
  "rosebed-light",
+ "rosebed-redstone",
  "rosebed-render-core",
  "rosebed-render-gl",
  "rosebed-weather-render",
@@ -871,6 +874,7 @@ dependencies = [
  "rosebed-block",
  "rosebed-chunk",
  "rosebed-chunk-mesher",
+ "rosebed-chunk-view",
  "rosebed-core",
  "rosebed-entity",
  "rosebed-entity-fx",
@@ -1134,6 +1138,7 @@ dependencies = [
  "rosebed-assets",
  "rosebed-block",
  "rosebed-chunk",
+ "rosebed-chunk-view",
  "rosebed-core",
  "rosebed-entity",
  "rosebed-entity-nbt",
@@ -1183,6 +1188,7 @@ dependencies = [
  "rosebed-block",
  "rosebed-chunk",
  "rosebed-core",
+ "rosebed-fluid",
  "rosebed-worldgen",
  "rosebed-worldgen-features",
 ]
@@ -1437,6 +1443,7 @@ dependencies = [
  "rosebed-mobs",
  "rosebed-net",
  "rosebed-player",
+ "rosebed-redstone",
  "rosebed-stats",
  "rosebed-terrain",
  "rosebed-tiles",
@@ -1533,6 +1540,7 @@ name = "rosebed-tools"
 version = "0.1.0"
 dependencies = [
  "rosebed-core",
+ "rosebed-render-core",
  "serde_json",
  "sha1",
  "sha2",
@@ -1602,6 +1610,7 @@ dependencies = [
  "rosebed-item",
  "rosebed-light",
  "rosebed-map",
+ "rosebed-piston-rail",
  "rosebed-save",
  "rosebed-tiles",
  "rosebed-worldgen",

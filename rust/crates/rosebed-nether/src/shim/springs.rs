@@ -2,9 +2,9 @@
 //! `src/world/gen/springs.zig`.
 //!
 //! `rosebed-worldgen-features` has the real port, but `generate_hell` takes
-//! that crate's local `World` shim, so it cannot be called with this crate's
-//! world. The overworld `generate` is not included because `NetherGenerator`
-//! only places hell springs.
+//! that crate's concrete local `World` shim, so it cannot be called with this
+//! crate's world. The overworld `generate` is not included because
+//! `NetherGenerator` only places hell springs.
 
 use rosebed_core::world::block_pos::BlockPos;
 
@@ -40,8 +40,44 @@ pub fn generate_hell(world: &mut World, pos: BlockPos, liquid_id: Block) {
     world.scheduled_updates_are_immediate = true;
     world.set_block_with_notify(pos, liquid_id);
     world.scheduled_updates_are_immediate = false;
+}
 
-    // PORT-STUB: fluid flow is not simulated because the fluid simulation in
-    // `rosebed-fluid` needs the real `World` tick loop, which is unreachable
-    // from here (dependency cycle); the placed liquid stays put.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shim::block::Material;
+
+    fn netherrack_world_with_opening(opening: [i32; 3]) -> World {
+        let mut world = World::new();
+        for chunk_x in -1..=1 {
+            for chunk_z in -1..=1 {
+                let chunk = world.create_chunk(chunk_x, chunk_z);
+                for x in 0..16u32 {
+                    for z in 0..16u32 {
+                        for y in 30..40u32 {
+                            chunk.set_block(x, y, z, Block::netherrack);
+                        }
+                    }
+                }
+            }
+        }
+        world.set_block(BlockPos::new(8, 35, 8), Block::air);
+        world.set_block(
+            BlockPos::new(opening[0], opening[1], opening[2]),
+            Block::air,
+        );
+        world
+    }
+
+    #[test]
+    fn a_hell_springs_lava_flows_into_the_opening_immediately() {
+        let mut world = netherrack_world_with_opening([8, 34, 8]);
+
+        generate_hell(&mut world, BlockPos::new(8, 35, 8), Block::flowing_lava);
+
+        assert_eq!(
+            Material::Lava,
+            world.get_block(BlockPos::new(8, 34, 8)).material()
+        );
+    }
 }
