@@ -589,7 +589,6 @@ dependencies = [
  "rosebed-block",
  "rosebed-chunk",
  "rosebed-core",
- "rosebed-light",
 ]
 
 [[package]]
@@ -969,6 +968,7 @@ dependencies = [
  "rosebed-chunk",
  "rosebed-core",
  "rosebed-entity",
+ "rosebed-entity-fx",
  "rosebed-inventory",
  "rosebed-item",
  "rosebed-map",
