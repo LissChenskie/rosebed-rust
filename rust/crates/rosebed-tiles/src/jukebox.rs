@@ -5,7 +5,7 @@
 use rosebed_core::world::block_pos::BlockPos;
 use rosebed_core::world::nbt::{self, Compound, Tag};
 
-use crate::shims::item::Item;
+use rosebed_item::item::Item;
 use crate::shims::world::{AuxSfx, World};
 use crate::tile;
 
@@ -19,7 +19,7 @@ pub struct Jukebox {
 pub fn insert_record(world_map: &mut World, pos: BlockPos, record: Item) {
     world_map.add_jukebox(pos).record = Some(record);
     world_map.set_block_metadata_with_notify(pos, 1);
-    world_map.play_aux_sfx(AuxSfx::RecordPlay, pos, record.0 as i32);
+    world_map.play_aux_sfx(AuxSfx::RecordPlay, pos, record.raw() as i32);
 }
 
 pub fn take_record(world_map: &mut World, pos: BlockPos) -> Option<Item> {
@@ -37,7 +37,7 @@ pub fn store(pos: BlockPos, state: &Jukebox) -> Tag {
     tile::header(&mut compound, id_key, pos);
 
     if let Some(record) = state.record {
-        nbt::put_duped(&mut compound, b"Record", Tag::Int(record.0 as i32));
+        nbt::put_duped(&mut compound, b"Record", Tag::Int(record.raw() as i32));
     }
 
     Tag::Compound(compound)
@@ -60,7 +60,7 @@ pub fn load(compound: &Compound) -> Option<Placed> {
 
     let raw = nbt::int_field(compound, b"Record").unwrap_or(0);
     let record = if raw > 0 && raw <= u16::MAX as i32 {
-        Some(Item::from_u16(raw as u16))
+        Some(Item::from_raw(raw as u16))
     } else {
         None
     };
@@ -171,7 +171,7 @@ mod tests {
 
         insert_record(&mut w, BlockPos::new(8, 4, 8), Item::record_cat);
         assert_eq!(Some(AuxSfx::RecordPlay), heard.last);
-        assert_eq!(Item::record_cat.0 as i32, heard.data);
+        assert_eq!(Item::record_cat.raw() as i32, heard.data);
 
         assert_eq!(
             Item::record_cat,

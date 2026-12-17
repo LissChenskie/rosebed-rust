@@ -1,96 +1,15 @@
-//! PORT-STUB: stands in for `src/world/block.zig`.
+//! PORT-STUB: thin adapter for the `Id`/`Stack` pair the tile modules use.
 //!
-//! Only the surface the tile modules use is extracted from the real file: the
-//! `Block` id space with the named variants they name, `Material`, and
-//! `Stack`/`Id`. `Block` stays a `u8` newtype (the Zig type is an `enum(u8)`
-//! with a `_` fallback), `Material` mirrors the full Zig enum, and
-//! `Stack`/`Id` keep the Zig field layout.
+//! `Block` and `Material` are re-used directly from `rosebed-block`, the real
+//! port of `block.zig`. Its `Id`/`Stack` wrap `rosebed_block::item::Item`, a
+//! local stub of `item.zig`, while the tile modules use the real
+//! `rosebed-item` type (`rosebed_item::item::Item`). Keeping these two small
+//! wrappers over the real `Block` and `Item` avoids maintaining two item id
+//! spaces; everything else comes straight from `rosebed-block`.
 
-#![allow(non_upper_case_globals)]
+pub use rosebed_block::block::{Block, Material};
 
-use super::item::Item;
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub struct Block(pub u8);
-
-impl Block {
-    pub const air: Block = Block(0);
-    pub const stone: Block = Block(1);
-    pub const dirt: Block = Block(3);
-    pub const cobblestone: Block = Block(4);
-    pub const planks: Block = Block(5);
-    pub const sapling: Block = Block(6);
-    pub const sand: Block = Block(12);
-    pub const ore_gold: Block = Block(14);
-    pub const ore_iron: Block = Block(15);
-    pub const log: Block = Block(17);
-    pub const glass: Block = Block(20);
-    pub const note_block: Block = Block(25);
-    pub const wool: Block = Block(35);
-    pub const ore_diamond: Block = Block(56);
-    pub const cactus: Block = Block(81);
-    pub const jukebox: Block = Block(84);
-
-    pub fn from_u8(value: u8) -> Block {
-        Block(value)
-    }
-
-    pub fn numeric(self) -> u8 {
-        self.0
-    }
-
-    /// PORT-STUB: `block.zig` reads `Def.material` from the registry; only the
-    /// declared ids are classified here, with the same `else => .rock` fallback
-    /// `vanillaMaterial` uses.
-    pub fn material(self) -> Material {
-        match self {
-            Block::air => Material::Air,
-            Block::stone | Block::cobblestone | Block::ore_gold | Block::ore_iron | Block::ore_diamond => {
-                Material::Rock
-            }
-            Block::dirt => Material::Ground,
-            Block::planks | Block::log | Block::note_block | Block::jukebox => Material::Wood,
-            Block::sapling => Material::Plants,
-            Block::sand => Material::Sand,
-            Block::glass => Material::Glass,
-            Block::cactus => Material::Cactus,
-            Block::wool => Material::Cloth,
-            _ => Material::Rock,
-        }
-    }
-}
-
-/// The full `Material` enum from `block.zig`.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Material {
-    Air,
-    Fire,
-    Portal,
-    Rock,
-    Iron,
-    Grass,
-    Ground,
-    Sand,
-    Wood,
-    Leaves,
-    Plants,
-    Sponge,
-    Cloth,
-    Glass,
-    Tnt,
-    Water,
-    Lava,
-    Snow,
-    BuiltSnow,
-    Ice,
-    Clay,
-    Pumpkin,
-    Cactus,
-    Circuits,
-    Cake,
-    Piston,
-    Web,
-}
+use rosebed_item::item::Item;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Id {

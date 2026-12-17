@@ -9,8 +9,8 @@
 use rosebed_core::world::block_pos::BlockPos;
 use rosebed_core::world::nbt::{self, Compound, List, Tag, TagId};
 
+use rosebed_item::item::Item;
 use crate::shims::block::{Block, Id, Stack};
-use crate::shims::item::Item;
 
 /// Writes the `id`/`x`/`y`/`z` header every tile entity shares.
 pub fn header(compound: &mut Compound, id_key: &[u8], pos: BlockPos) {
@@ -37,8 +37,8 @@ pub fn position(compound: &Compound) -> Option<BlockPos> {
 
 fn stored_id(stack: Stack) -> i16 {
     match stack.id {
-        Id::Block(id) => id.0 as i16,
-        Id::Item(id) => id.0 as i16,
+        Id::Block(id) => id.id() as i16,
+        Id::Item(id) => id.raw() as i16,
     }
 }
 
@@ -83,9 +83,9 @@ fn load_stack(compound: &Compound) -> Option<Stack> {
     }
 
     let id = if raw < 256 {
-        Id::Block(Block(raw as u8))
+        Id::Block(Block::from_id(raw as u8))
     } else {
-        Id::Item(Item(raw))
+        Id::Item(Item::from_raw(raw))
     };
     Some(Stack {
         id,

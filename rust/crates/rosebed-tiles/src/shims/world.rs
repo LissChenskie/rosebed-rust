@@ -1,5 +1,10 @@
 //! PORT-STUB: stands in for `src/world/World.zig`.
 //!
+//! The real port lives in `rosebed-world`, but it cannot be used here:
+//! `rosebed-world` depends on `rosebed-save`, which depends on `rosebed-tiles`,
+//! so a dependency back would be a cycle
+//! (`rosebed-tiles -> rosebed-world -> rosebed-save -> rosebed-tiles`).
+//!
 //! Only the surface the tile modules (and the tests carried over from
 //! `jukebox.zig` and `note.zig`) use is extracted from the real file: block
 //! and metadata access, the jukebox/note tile maps, the aux-SFX and note

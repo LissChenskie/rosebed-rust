@@ -75,7 +75,7 @@ pub fn load(compound: &Compound) -> Option<Placed> {
 mod tests {
     use super::*;
     use crate::shims::block::{Block, Id, Stack};
-    use crate::shims::item::Item;
+    use rosebed_item::item::Item;
 
     #[test]
     fn a_chest_survives_a_round_trip_through_its_tile_entity_compound() {

@@ -103,7 +103,7 @@ pub fn load(compound: &Compound) -> Option<Placed> {
 mod tests {
     use super::*;
     use crate::shims::block::{Block, Id};
-    use crate::shims::item::Item;
+    use rosebed_item::item::Item;
 
     #[test]
     fn taking_a_stack_peels_one_item_off_and_empties_the_slot_on_the_last_one() {

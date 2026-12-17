@@ -1,10 +1,13 @@
-//! PORT-STUB: local stand-ins for dependencies that are not ported yet.
+//! PORT-STUB: adapters and stand-ins for dependencies this crate cannot take
+//! directly.
 //!
-//! Every module here is a placeholder until the real crate lands: it keeps the
-//! Zig shape of the surface the ported tile modules touch, and nothing more.
-//! Each one names the Zig file it stands in for.
+//! [`block`] and [`item`] are thin adapters over the real `rosebed-block` and
+//! `rosebed-item` ports (`Id`/`Stack` wrappers, and the Zig-style lowercase
+//! metadata constant names). [`world`] and [`testing`] stand in for the real
+//! `World` and flat test world, which cannot come from `rosebed-world`
+//! because that crate depends on `rosebed-save`, which depends on this one:
+//! depending back would be a cycle.
 
-pub mod assets;
 pub mod block;
 pub mod item;
 pub mod testing;

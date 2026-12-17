@@ -6,7 +6,7 @@
 use rosebed_core::world::block_pos::BlockPos;
 use rosebed_core::world::nbt::{self, Compound, Tag};
 
-use crate::shims::assets::{self, Sound};
+use rosebed_assets::{self as assets, Sound};
 use crate::shims::block::{Block, Material};
 use crate::shims::world::World;
 use crate::tile;

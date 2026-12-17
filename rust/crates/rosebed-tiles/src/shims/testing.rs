@@ -2,7 +2,9 @@
 //!
 //! Only `flatWorld` is extracted: a world with chunk (0, 0) created and a
 //! stone floor up to `floor_height`. The allocator parameter is dropped
-//! because Rust's containers own their allocations.
+//! because Rust's containers own their allocations. It builds on the local
+//! [`world`](super::world) adapter because `rosebed-world` cannot be a
+//! dependency of this crate (see that module's cycle note).
 
 use super::world::World;
 
