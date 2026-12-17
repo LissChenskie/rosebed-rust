@@ -1,0 +1,84 @@
+name: rust-android
+# Manual only: the Rust Android client is still being ported, so this must not
+# block the normal CI. ci.yml keeps building the APK from the Zig sources.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    name: build (ubuntu-latest, rust, arm64-v8a)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: checkout
+        uses: actions/checkout@v7
+      - name: setup rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - name: install cargo-ndk
+        run: cargo install cargo-ndk --locked
+      - name: setup zig
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0
+      - name: fetch SDL3 for android
+        run: zig build fetch-android-sdl
+      - name: prepare android environment
+        run: |
+          if [ -z "${ANDROID_HOME:-}" ]; then
+            echo "::error title=Android SDK missing::ANDROID_HOME is not set on this runner"
+            exit 1
+          fi
+          # cargo-ndk reads ANDROID_NDK_HOME; the runner exposes ANDROID_NDK_ROOT.
+          if [ -z "${ANDROID_NDK_HOME:-}" ] && [ -n "${ANDROID_NDK_ROOT:-}" ]; then
+            echo "ANDROID_NDK_HOME=$ANDROID_NDK_ROOT" >> "$GITHUB_ENV"
+          fi
+          if [ -z "${ANDROID_NDK_HOME:-}${ANDROID_NDK_ROOT:-}" ] && [ -d "$ANDROID_HOME/ndk" ]; then
+            ndk=$(ls "$ANDROID_HOME/ndk" | sort -V | tail -n 1)
+            echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$ndk" >> "$GITHUB_ENV"
+          fi
+          if [ -z "${ANDROID_NDK_HOME:-}${ANDROID_NDK_ROOT:-}" ]; then
+            echo "::error title=Android NDK missing::no NDK found; set ANDROID_NDK_HOME"
+            exit 1
+          fi
+      - name: check the rust client crate
+        run: |
+          if [ ! -f rust/crates/rosebed-client/Cargo.toml ]; then
+            echo "::error title=rosebed-client is not ready::rust/crates/rosebed-client does not exist yet. The Rust client is still being ported; see rust/ANDROID.md."
+            exit 1
+          fi
+          metadata=$(cargo metadata --no-deps --format-version 1 --manifest-path rust/Cargo.toml)
+          case "$metadata" in
+            *'"name":"rosebed-client"'*) ;;
+            *)
+              echo "::error title=rosebed-client is not a workspace member::add crates/rosebed-client to the members list in rust/Cargo.toml."
+              exit 1
+              ;;
+          esac
+          if ! grep -Eq '^[[:space:]]*crate-type[[:space:]]*=.*cdylib' rust/crates/rosebed-client/Cargo.toml; then
+            echo "::warning title=rosebed-client may not produce a .so::expected crate-type = [\"cdylib\"] in rust/crates/rosebed-client/Cargo.toml; packaging will fail without a shared library."
+          fi
+      - name: build rust client for android
+        run: |
+          cargo ndk -t arm64-v8a -o android/lib \
+            build --release -p rosebed-client --manifest-path rust/Cargo.toml
+      - name: package APK
+        run: bash rust/scripts/package-android.sh
+        env:
+          ABI: arm64-v8a
+      - name: upload APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: rosebed-rust-android
+          path: dist/*.apk
+          if-no-files-found: error
