@@ -296,6 +296,7 @@ dependencies = [
 name = "rosebed-block"
 version = "0.1.0"
 dependencies = [
+ "rosebed-assets",
  "rosebed-core",
 ]
 
@@ -1099,6 +1100,7 @@ dependencies = [
 name = "rosebed-world"
 version = "0.1.0"
 dependencies = [
+ "rosebed-assets",
  "rosebed-block",
  "rosebed-chunk",
  "rosebed-core",
