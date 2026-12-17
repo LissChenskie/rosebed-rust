@@ -34,7 +34,7 @@ impl Logic {
             count: 0,
         };
         logic.set_connections(if flagged {
-            metadata & block::RAIL_SHAPE_MASK
+            metadata & block::rail_shape_mask
         } else {
             metadata
         });
@@ -258,7 +258,7 @@ impl Logic {
 
     /// From `Logic.writeShape`.
     fn write_shape(&mut self, world_map: &mut World, shape: u8) {
-        let kept = world_map.get_block_metadata(self.pos) & block::RAIL_FLAG_BIT;
+        let kept = world_map.get_block_metadata(self.pos) & block::rail_flag_bit;
         let metadata = if self.flagged { kept | shape } else { shape };
         world_map.set_block_metadata_with_notify(self.pos, metadata);
     }
@@ -347,7 +347,7 @@ impl Logic {
         }
 
         self.set_connections(shape as u8);
-        let kept = world_map.get_block_metadata(self.pos) & block::RAIL_FLAG_BIT;
+        let kept = world_map.get_block_metadata(self.pos) & block::rail_flag_bit;
         let written: u8 = if self.flagged {
             kept | shape as u8
         } else {
@@ -414,8 +414,8 @@ mod tests {
     fn a_second_rail_beside_the_first_turns_the_pair_along_x() {
         let mut w = flat_world(12);
 
-        w.set_block_with_notify(BlockPos::new(8, 12, 8), Block::Rail);
-        w.set_block_with_notify(BlockPos::new(9, 12, 8), Block::Rail);
+        w.set_block_with_notify(BlockPos::new(8, 12, 8), Block::rail);
+        w.set_block_with_notify(BlockPos::new(9, 12, 8), Block::rail);
 
         assert_eq!(1, w.get_block_metadata(BlockPos::new(8, 12, 8)));
         assert_eq!(1, w.get_block_metadata(BlockPos::new(9, 12, 8)));
@@ -425,9 +425,9 @@ mod tests {
     fn a_rail_on_a_corner_bends_into_one_of_the_four_curve_shapes() {
         let mut w = flat_world(12);
 
-        w.set_block_with_notify(BlockPos::new(9, 12, 8), Block::Rail);
-        w.set_block_with_notify(BlockPos::new(8, 12, 8), Block::Rail);
-        w.set_block_with_notify(BlockPos::new(8, 12, 9), Block::Rail);
+        w.set_block_with_notify(BlockPos::new(9, 12, 8), Block::rail);
+        w.set_block_with_notify(BlockPos::new(8, 12, 8), Block::rail);
+        w.set_block_with_notify(BlockPos::new(8, 12, 9), Block::rail);
 
         let corner = w.get_block_metadata(BlockPos::new(8, 12, 8));
         assert_eq!(6, corner);
@@ -437,9 +437,9 @@ mod tests {
     fn a_rail_climbs_onto_the_rail_one_step_above_it() {
         let mut w = flat_world(12);
 
-        w.set_block(BlockPos::new(9, 12, 8), Block::Stone);
-        w.set_block_with_notify(BlockPos::new(8, 12, 8), Block::Rail);
-        w.set_block_with_notify(BlockPos::new(9, 13, 8), Block::Rail);
+        w.set_block(BlockPos::new(9, 12, 8), Block::stone);
+        w.set_block_with_notify(BlockPos::new(8, 12, 8), Block::rail);
+        w.set_block_with_notify(BlockPos::new(9, 13, 8), Block::rail);
 
         assert_eq!(2, w.get_block_metadata(BlockPos::new(8, 12, 8)));
     }
@@ -448,31 +448,31 @@ mod tests {
     fn a_lever_switches_a_powered_rail_on_and_its_shape_still_follows_the_track() {
         let mut w = flat_world(12);
 
-        w.set_block_with_notify(BlockPos::new(8, 12, 8), Block::RailPowered);
+        w.set_block_with_notify(BlockPos::new(8, 12, 8), Block::rail_powered);
         assert_eq!(
             0,
-            w.get_block_metadata(BlockPos::new(8, 12, 8)) & block::RAIL_FLAG_BIT
+            w.get_block_metadata(BlockPos::new(8, 12, 8)) & block::rail_flag_bit
         );
 
         w.set_block_and_metadata_with_notify(
             BlockPos::new(7, 12, 8),
-            Block::Lever,
-            5 | block::POWER_BIT,
+            Block::lever,
+            5 | block::power_bit,
         );
         assert_eq!(
-            block::RAIL_FLAG_BIT,
-            w.get_block_metadata(BlockPos::new(8, 12, 8)) & block::RAIL_FLAG_BIT
+            block::rail_flag_bit,
+            w.get_block_metadata(BlockPos::new(8, 12, 8)) & block::rail_flag_bit
         );
 
-        w.set_block_with_notify(BlockPos::new(9, 12, 8), Block::RailPowered);
+        w.set_block_with_notify(BlockPos::new(9, 12, 8), Block::rail_powered);
         let metadata = w.get_block_metadata(BlockPos::new(8, 12, 8));
-        assert_eq!(1, metadata & block::RAIL_SHAPE_MASK);
-        assert_eq!(block::RAIL_FLAG_BIT, metadata & block::RAIL_FLAG_BIT);
+        assert_eq!(1, metadata & block::rail_shape_mask);
+        assert_eq!(block::rail_flag_bit, metadata & block::rail_flag_bit);
 
-        w.set_block_with_notify(BlockPos::new(7, 12, 8), Block::Air);
+        w.set_block_with_notify(BlockPos::new(7, 12, 8), Block::air);
         assert_eq!(
             0,
-            w.get_block_metadata(BlockPos::new(8, 12, 8)) & block::RAIL_FLAG_BIT
+            w.get_block_metadata(BlockPos::new(8, 12, 8)) & block::rail_flag_bit
         );
     }
 
@@ -480,13 +480,13 @@ mod tests {
     fn a_powered_rail_never_curves_where_a_plain_rail_does() {
         let mut w = flat_world(12);
 
-        w.set_block_with_notify(BlockPos::new(9, 12, 8), Block::Rail);
-        w.set_block_with_notify(BlockPos::new(8, 12, 9), Block::Rail);
-        w.set_block_with_notify(BlockPos::new(8, 12, 8), Block::RailPowered);
+        w.set_block_with_notify(BlockPos::new(9, 12, 8), Block::rail);
+        w.set_block_with_notify(BlockPos::new(8, 12, 9), Block::rail);
+        w.set_block_with_notify(BlockPos::new(8, 12, 8), Block::rail_powered);
 
         assert!(
             block::rail_shape(
-                Block::RailPowered,
+                Block::rail_powered,
                 w.get_block_metadata(BlockPos::new(8, 12, 8))
             ) < 6
         );
@@ -499,7 +499,7 @@ mod tests {
         assert!(can_place_at(&w, BlockPos::new(8, 12, 8)));
         assert!(!can_place_at(&w, BlockPos::new(8, 14, 8)));
 
-        w.set_block_with_notify(BlockPos::new(8, 12, 8), Block::Rail);
+        w.set_block_with_notify(BlockPos::new(8, 12, 8), Block::rail);
         assert!(can_stay(&w, BlockPos::new(8, 12, 8)));
     }
 }

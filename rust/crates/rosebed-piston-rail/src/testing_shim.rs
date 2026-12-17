@@ -1,6 +1,7 @@
-// PORT-STUB: Minimal extraction of `src/world/testing.zig` covering exactly the
-// flat test world `piston.zig` and `rail.zig` build their tests on. The full
-// port lives elsewhere.
+// PORT-STUB: Local extraction of `src/world/testing.zig`: the flat test world
+// `piston.zig` and `rail.zig` build their tests on. The ports elsewhere
+// (`rosebed-chunk-view::testing`, `rosebed-tiles::shims`) build their own shim
+// `World` types, so this crate keeps its own builder for its `World`.
 
 use crate::block_shim::Block;
 use crate::world_shim::World;
@@ -13,7 +14,7 @@ pub fn flat_world(floor_height: u32) -> World {
         for z in 0..16usize {
             let mut y: u32 = 0;
             while y < floor_height {
-                chunk.set_block(x, y as usize, z, Block::Stone);
+                chunk.set_block(x as u32, y, z as u32, Block::stone);
                 y += 1;
             }
         }

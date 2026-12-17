@@ -39,7 +39,7 @@ pub struct Moving {
 impl Default for Moving {
     fn default() -> Self {
         Moving {
-            stored: Block::Air,
+            stored: Block::air,
             stored_metadata: 0,
             facing: Side::Up,
             extending: false,
@@ -112,7 +112,7 @@ pub fn store(pos: BlockPos, state: Moving) -> Tag {
     nbt::put_duped(
         &mut compound,
         b"blockId",
-        Tag::Int(i32::from(state.stored.backing_int())),
+        Tag::Int(i32::from(state.stored.id())),
     );
     nbt::put_duped(
         &mut compound,
@@ -161,11 +161,17 @@ pub fn load(compound: &Compound) -> Option<Placed> {
     }
 
     let raw_id = nbt::int_field(compound, b"blockId").unwrap_or(0);
-    // PORT-STUB: the shim's `Block` only names a subset of the real ids, so an
-    // id the full enum would accept can still fall back to air here.
+    // Mirrors the Zig guard: only named enum tags load, everything else is air.
     let stored = match u8::try_from(raw_id) {
-        Ok(raw) => Block::from_backing(raw).unwrap_or(Block::Air),
-        Err(_) => Block::Air,
+        Ok(raw) => {
+            let candidate = Block::from_id(raw);
+            if candidate.is_vanilla() {
+                candidate
+            } else {
+                Block::air
+            }
+        }
+        Err(_) => Block::air,
     };
 
     let progress = float_field(compound, b"progress");
@@ -199,7 +205,7 @@ fn step(pos: BlockPos, facing: Side, times: i32) -> [i32; 3] {
 
 /// From `hasTileEntity`.
 pub fn has_tile_entity(world_map: &World, pos: BlockPos) -> bool {
-    if world_map.get_block(pos) == Block::Chest {
+    if world_map.get_block(pos) == Block::chest {
         return true;
     }
     if world_map.furnaces.contains(&pos) {
@@ -214,7 +220,7 @@ pub fn has_tile_entity(world_map: &World, pos: BlockPos) -> bool {
 /// From `canPush`.
 pub fn can_push(world_map: &World, pos: BlockPos, destroying: bool) -> bool {
     let id = world_map.get_block(pos);
-    if id == Block::Obsidian {
+    if id == Block::obsidian {
         return false;
     }
 
@@ -296,7 +302,7 @@ pub fn can_extend(world_map: &World, pos: BlockPos, facing: Side) -> bool {
         }
 
         let id = world_map.get_block(BlockPos::new(at[0], at[1], at[2]));
-        if id == Block::Air {
+        if id == Block::air {
             return true;
         }
         if !can_push(world_map, BlockPos::new(at[0], at[1], at[2]), true) {
@@ -349,12 +355,12 @@ fn extend(world_map: &mut World, pos: BlockPos, id: Block, facing: Side) -> bool
     let mut travelled: u32 = 0;
     while travelled <= PUSH_LIMIT {
         let at_id = world_map.get_block(BlockPos::new(far[0], far[1], far[2]));
-        if at_id == Block::Air {
+        if at_id == Block::air {
             break;
         }
         if at_id.mobility() == Mobility::Fragile {
             drop_block_at(world_map, BlockPos::new(far[0], far[1], far[2]));
-            world_map.set_block_with_notify(BlockPos::new(far[0], far[1], far[2]), Block::Air);
+            world_map.set_block_with_notify(BlockPos::new(far[0], far[1], far[2]), Block::air);
             break;
         }
         far = step(BlockPos::new(far[0], far[1], far[2]), facing, 1);
@@ -363,8 +369,8 @@ fn extend(world_map: &mut World, pos: BlockPos, id: Block, facing: Side) -> bool
 
     let facing_value = block::piston_facing_value(facing);
     let head_metadata = facing_value
-        | if id == Block::PistonSticky {
-            block::PISTON_FLAG
+        | if id == Block::piston_sticky {
+            block::piston_flag
         } else {
             0
         };
@@ -378,7 +384,7 @@ fn extend(world_map: &mut World, pos: BlockPos, id: Block, facing: Side) -> bool
         let at_base = behind[0] == pos.x && behind[1] == pos.y && behind[2] == pos.z;
         let moving: Moving = if at_base && behind_id == id {
             Moving {
-                stored: Block::PistonHead,
+                stored: Block::piston_head,
                 stored_metadata: head_metadata,
                 facing,
                 extending: true,
@@ -397,7 +403,7 @@ fn extend(world_map: &mut World, pos: BlockPos, id: Block, facing: Side) -> bool
         let far_pos = BlockPos::new(far[0], far[1], far[2]);
         world_map.set_block_and_metadata_with_notify(
             far_pos,
-            Block::PistonMoving,
+            Block::piston_moving,
             moving.stored_metadata,
         );
         world_map.add_moving_piston(far_pos, moving);
@@ -411,7 +417,7 @@ fn extend(world_map: &mut World, pos: BlockPos, id: Block, facing: Side) -> bool
 /// From `clearHead`.
 fn clear_head(world_map: &mut World, head: [i32; 3]) {
     set_pushing(false);
-    world_map.set_block_with_notify(BlockPos::new(head[0], head[1], head[2]), Block::Air);
+    world_map.set_block_with_notify(BlockPos::new(head[0], head[1], head[2]), Block::air);
     set_pushing(true);
 }
 
@@ -424,7 +430,7 @@ fn retract(world_map: &mut World, pos: BlockPos, id: Block, facing: Side) {
     }
 
     let facing_value = block::piston_facing_value(facing);
-    world_map.set_block_and_metadata_with_notify(pos, Block::PistonMoving, facing_value);
+    world_map.set_block_and_metadata_with_notify(pos, Block::piston_moving, facing_value);
     world_map.add_moving_piston(
         pos,
         Moving {
@@ -437,7 +443,7 @@ fn retract(world_map: &mut World, pos: BlockPos, id: Block, facing: Side) {
         },
     );
 
-    if id != Block::PistonSticky {
+    if id != Block::piston_sticky {
         clear_head(world_map, head);
         return;
     }
@@ -448,7 +454,7 @@ fn retract(world_map: &mut World, pos: BlockPos, id: Block, facing: Side) {
     let mut pulled_metadata = world_map.get_block_metadata(pulled_pos);
 
     let mut already_moving = false;
-    if pulled_id == Block::PistonMoving {
+    if pulled_id == Block::piston_moving {
         if let Some(state) = world_map.moving_piston_at(pulled_pos).copied() {
             if state.facing == facing && state.extending {
                 let carried = state;
@@ -461,7 +467,7 @@ fn retract(world_map: &mut World, pos: BlockPos, id: Block, facing: Side) {
     }
 
     let pullable = !already_moving
-        && pulled_id != Block::Air
+        && pulled_id != Block::air
         && can_push(world_map, pulled_pos, false)
         && (pulled_id.mobility() == Mobility::Movable || pulled_id.is_piston_base());
 
@@ -472,8 +478,8 @@ fn retract(world_map: &mut World, pos: BlockPos, id: Block, facing: Side) {
         return;
     }
 
-    world_map.set_block_with_notify(pulled_pos, Block::Air);
-    world_map.set_block_and_metadata_with_notify(head_pos, Block::PistonMoving, pulled_metadata);
+    world_map.set_block_with_notify(pulled_pos, Block::air);
+    world_map.set_block_and_metadata_with_notify(head_pos, Block::piston_moving, pulled_metadata);
     world_map.add_moving_piston(
         head_pos,
         Moving {
@@ -507,11 +513,11 @@ pub fn update_power_state(world_map: &mut World, pos: BlockPos) {
         if !can_extend(world_map, pos, facing) {
             return;
         }
-        world_map.set_block_metadata(pos, facing_value | block::PISTON_FLAG);
+        world_map.set_block_metadata(pos, facing_value | block::piston_flag);
 
         set_pushing(true);
         if extend(world_map, pos, id, facing) {
-            world_map.set_block_metadata_with_notify(pos, facing_value | block::PISTON_FLAG);
+            world_map.set_block_metadata_with_notify(pos, facing_value | block::piston_flag);
             play_piston_sound(world_map, pos, sounds::tile::piston::OUT, 0.25, 0.6);
         }
         set_pushing(false);
@@ -556,7 +562,7 @@ pub fn on_head_neighbor_change(world_map: &mut World, pos: BlockPos) {
         .get_block(BlockPos::new(behind[0], behind[1], behind[2]))
         .is_piston_base()
     {
-        world_map.set_block_with_notify(pos, Block::Air);
+        world_map.set_block_with_notify(pos, Block::air);
         return;
     }
 
@@ -578,7 +584,7 @@ pub fn on_head_removed(world_map: &mut World, pos: BlockPos, metadata: u8) {
     }
 
     drop_block_at(world_map, base_pos);
-    world_map.set_block_with_notify(base_pos, Block::Air);
+    world_map.set_block_with_notify(base_pos, Block::air);
 }
 
 /// From `placement_reach`.
@@ -602,7 +608,7 @@ pub fn facing_for_placement(player: Vec3, pos: BlockPos, yaw: f32) -> Side {
         }
     }
 
-    Side::from_backing(block::furnace_facing_from_yaw(yaw))
+    block::side_from_backing(block::furnace_facing_from_yaw(yaw))
 }
 
 /// From `onBlockPlaced`.
@@ -635,34 +641,34 @@ mod tests {
 
         w.set_block_and_metadata_with_notify(
             BlockPos::new(8, 1, 8),
-            Block::Piston,
+            Block::piston,
             block::piston_facing_value(Side::Up),
         );
         assert!(!block::piston_extended(
             w.get_block_metadata(BlockPos::new(8, 1, 8))
         ));
 
-        w.set_block_with_notify(BlockPos::new(9, 1, 8), Block::TorchRedstoneOn);
+        w.set_block_with_notify(BlockPos::new(9, 1, 8), Block::torch_redstone_on);
         assert!(block::piston_extended(
             w.get_block_metadata(BlockPos::new(8, 1, 8))
         ));
-        assert_eq!(Block::PistonMoving, w.get_block(BlockPos::new(8, 2, 8)));
+        assert_eq!(Block::piston_moving, w.get_block(BlockPos::new(8, 2, 8)));
 
         settle(&mut w);
-        assert_eq!(Block::PistonHead, w.get_block(BlockPos::new(8, 2, 8)));
+        assert_eq!(Block::piston_head, w.get_block(BlockPos::new(8, 2, 8)));
         assert_eq!(
             Side::Up,
             block::piston_facing(w.get_block_metadata(BlockPos::new(8, 2, 8)))
         );
 
-        w.set_block_with_notify(BlockPos::new(9, 1, 8), Block::Air);
+        w.set_block_with_notify(BlockPos::new(9, 1, 8), Block::air);
         assert!(!block::piston_extended(
             w.get_block_metadata(BlockPos::new(8, 1, 8))
         ));
 
         settle(&mut w);
-        assert_eq!(Block::Piston, w.get_block(BlockPos::new(8, 1, 8)));
-        assert_eq!(Block::Air, w.get_block(BlockPos::new(8, 2, 8)));
+        assert_eq!(Block::piston, w.get_block(BlockPos::new(8, 1, 8)));
+        assert_eq!(Block::air, w.get_block(BlockPos::new(8, 2, 8)));
     }
 
     #[test]
@@ -671,16 +677,16 @@ mod tests {
 
         w.set_block_and_metadata_with_notify(
             BlockPos::new(8, 1, 8),
-            Block::Piston,
+            Block::piston,
             block::piston_facing_value(Side::Up),
         );
-        w.set_block_with_notify(BlockPos::new(8, 2, 8), Block::Wool);
+        w.set_block_with_notify(BlockPos::new(8, 2, 8), Block::wool);
 
-        w.set_block_with_notify(BlockPos::new(9, 1, 8), Block::TorchRedstoneOn);
+        w.set_block_with_notify(BlockPos::new(9, 1, 8), Block::torch_redstone_on);
         settle(&mut w);
 
-        assert_eq!(Block::PistonHead, w.get_block(BlockPos::new(8, 2, 8)));
-        assert_eq!(Block::Wool, w.get_block(BlockPos::new(8, 3, 8)));
+        assert_eq!(Block::piston_head, w.get_block(BlockPos::new(8, 2, 8)));
+        assert_eq!(Block::wool, w.get_block(BlockPos::new(8, 3, 8)));
     }
 
     #[test]
@@ -689,20 +695,20 @@ mod tests {
 
         w.set_block_and_metadata_with_notify(
             BlockPos::new(8, 1, 8),
-            Block::Piston,
+            Block::piston,
             block::piston_facing_value(Side::Up),
         );
         for y in 2..2 + PUSH_LIMIT + 1 {
-            w.set_block_with_notify(BlockPos::new(8, y as i32, 8), Block::Wool);
+            w.set_block_with_notify(BlockPos::new(8, y as i32, 8), Block::wool);
         }
 
         assert!(!can_extend(&w, BlockPos::new(8, 1, 8), Side::Up));
 
-        w.set_block_with_notify(BlockPos::new(9, 1, 8), Block::TorchRedstoneOn);
+        w.set_block_with_notify(BlockPos::new(9, 1, 8), Block::torch_redstone_on);
         assert!(!block::piston_extended(
             w.get_block_metadata(BlockPos::new(8, 1, 8))
         ));
-        assert_eq!(Block::Wool, w.get_block(BlockPos::new(8, 2, 8)));
+        assert_eq!(Block::wool, w.get_block(BlockPos::new(8, 2, 8)));
     }
 
     #[test]
@@ -711,19 +717,19 @@ mod tests {
 
         w.set_block_and_metadata_with_notify(
             BlockPos::new(8, 1, 8),
-            Block::Piston,
+            Block::piston,
             block::piston_facing_value(Side::Up),
         );
-        w.set_block_with_notify(BlockPos::new(8, 2, 8), Block::Torch);
+        w.set_block_with_notify(BlockPos::new(8, 2, 8), Block::torch);
 
-        w.set_block_with_notify(BlockPos::new(9, 1, 8), Block::TorchRedstoneOn);
+        w.set_block_with_notify(BlockPos::new(9, 1, 8), Block::torch_redstone_on);
         settle(&mut w);
 
-        assert_eq!(Block::PistonHead, w.get_block(BlockPos::new(8, 2, 8)));
+        assert_eq!(Block::piston_head, w.get_block(BlockPos::new(8, 2, 8)));
 
         let mut dropped_torch = false;
         for drop in &w.dropped {
-            if drop.stack.id.eql(Id::Block(Block::Torch)) {
+            if drop.stack.id.eql(Id::Block(Block::torch)) {
                 dropped_torch = true;
             }
         }
@@ -734,19 +740,19 @@ mod tests {
     fn obsidian_and_bedrock_will_not_budge() {
         let mut w = piston_world();
 
-        w.set_block_with_notify(BlockPos::new(8, 2, 8), Block::Obsidian);
+        w.set_block_with_notify(BlockPos::new(8, 2, 8), Block::obsidian);
         assert!(!can_push(&w, BlockPos::new(8, 2, 8), true));
 
-        w.set_block_with_notify(BlockPos::new(8, 2, 8), Block::Bedrock);
+        w.set_block_with_notify(BlockPos::new(8, 2, 8), Block::bedrock);
         assert!(!can_push(&w, BlockPos::new(8, 2, 8), true));
 
-        w.set_block_with_notify(BlockPos::new(8, 2, 8), Block::Wool);
+        w.set_block_with_notify(BlockPos::new(8, 2, 8), Block::wool);
         assert!(can_push(&w, BlockPos::new(8, 2, 8), true));
     }
 
     #[test]
     fn a_sticky_piston_drags_its_block_back_a_plain_one_leaves_it_behind() {
-        for kind in [Block::PistonSticky, Block::Piston] {
+        for kind in [Block::piston_sticky, Block::piston] {
             let mut w = piston_world();
 
             w.set_block_and_metadata_with_notify(
@@ -754,22 +760,22 @@ mod tests {
                 kind,
                 block::piston_facing_value(Side::Up),
             );
-            w.set_block_with_notify(BlockPos::new(8, 2, 8), Block::Wool);
+            w.set_block_with_notify(BlockPos::new(8, 2, 8), Block::wool);
 
-            w.set_block_with_notify(BlockPos::new(9, 1, 8), Block::TorchRedstoneOn);
+            w.set_block_with_notify(BlockPos::new(9, 1, 8), Block::torch_redstone_on);
             settle(&mut w);
-            assert_eq!(Block::Wool, w.get_block(BlockPos::new(8, 3, 8)));
+            assert_eq!(Block::wool, w.get_block(BlockPos::new(8, 3, 8)));
 
-            w.set_block_with_notify(BlockPos::new(9, 1, 8), Block::Air);
+            w.set_block_with_notify(BlockPos::new(9, 1, 8), Block::air);
             settle(&mut w);
 
             assert_eq!(kind, w.get_block(BlockPos::new(8, 1, 8)));
-            if kind == Block::PistonSticky {
-                assert_eq!(Block::Wool, w.get_block(BlockPos::new(8, 2, 8)));
-                assert_eq!(Block::Air, w.get_block(BlockPos::new(8, 3, 8)));
+            if kind == Block::piston_sticky {
+                assert_eq!(Block::wool, w.get_block(BlockPos::new(8, 2, 8)));
+                assert_eq!(Block::air, w.get_block(BlockPos::new(8, 3, 8)));
             } else {
-                assert_eq!(Block::Air, w.get_block(BlockPos::new(8, 2, 8)));
-                assert_eq!(Block::Wool, w.get_block(BlockPos::new(8, 3, 8)));
+                assert_eq!(Block::air, w.get_block(BlockPos::new(8, 2, 8)));
+                assert_eq!(Block::wool, w.get_block(BlockPos::new(8, 3, 8)));
             }
         }
     }
@@ -780,19 +786,19 @@ mod tests {
 
         w.set_block_and_metadata_with_notify(
             BlockPos::new(8, 1, 8),
-            Block::Piston,
+            Block::piston,
             block::piston_facing_value(Side::Up),
         );
-        w.set_block_with_notify(BlockPos::new(9, 1, 8), Block::TorchRedstoneOn);
+        w.set_block_with_notify(BlockPos::new(9, 1, 8), Block::torch_redstone_on);
         settle(&mut w);
-        assert_eq!(Block::PistonHead, w.get_block(BlockPos::new(8, 2, 8)));
+        assert_eq!(Block::piston_head, w.get_block(BlockPos::new(8, 2, 8)));
 
-        w.set_block_with_notify(BlockPos::new(8, 2, 8), Block::Air);
+        w.set_block_with_notify(BlockPos::new(8, 2, 8), Block::air);
 
-        assert_eq!(Block::Air, w.get_block(BlockPos::new(8, 1, 8)));
+        assert_eq!(Block::air, w.get_block(BlockPos::new(8, 1, 8)));
         let mut dropped_piston = false;
         for drop in &w.dropped {
-            if drop.stack.id.eql(Id::Block(Block::Piston)) {
+            if drop.stack.id.eql(Id::Block(Block::piston)) {
                 dropped_piston = true;
             }
         }
@@ -805,15 +811,15 @@ mod tests {
 
         w.set_block_and_metadata_with_notify(
             BlockPos::new(8, 1, 8),
-            Block::Piston,
+            Block::piston,
             block::piston_facing_value(Side::Up),
         );
-        w.set_block_with_notify(BlockPos::new(8, 2, 8), Block::Wool);
-        w.set_block_with_notify(BlockPos::new(9, 1, 8), Block::TorchRedstoneOn);
+        w.set_block_with_notify(BlockPos::new(8, 2, 8), Block::wool);
+        w.set_block_with_notify(BlockPos::new(9, 1, 8), Block::torch_redstone_on);
 
-        assert_eq!(Block::PistonMoving, w.get_block(BlockPos::new(8, 3, 8)));
+        assert_eq!(Block::piston_moving, w.get_block(BlockPos::new(8, 3, 8)));
         let carried = *w.moving_piston_at(BlockPos::new(8, 3, 8)).unwrap();
-        assert_eq!(Block::Wool, carried.stored);
+        assert_eq!(Block::wool, carried.stored);
         assert!(carried.extending);
         assert!((carried.progress - 0.0).abs() < 1.0e-6);
         assert!((carried.offset(0.0) - -1.0).abs() < 1.0e-6);
@@ -829,7 +835,7 @@ mod tests {
         );
 
         w.tick_pistons();
-        assert_eq!(Block::Wool, w.get_block(BlockPos::new(8, 3, 8)));
+        assert_eq!(Block::wool, w.get_block(BlockPos::new(8, 3, 8)));
         assert!(w.moving_piston_at(BlockPos::new(8, 3, 8)).is_none());
     }
 
@@ -839,17 +845,17 @@ mod tests {
 
         w.set_block_and_metadata_with_notify(
             BlockPos::new(8, 1, 8),
-            Block::Piston,
+            Block::piston,
             block::piston_facing_value(Side::Up),
         );
-        w.set_block_with_notify(BlockPos::new(8, 2, 8), Block::Wool);
-        w.set_block_with_notify(BlockPos::new(9, 1, 8), Block::TorchRedstoneOn);
+        w.set_block_with_notify(BlockPos::new(8, 2, 8), Block::wool);
+        w.set_block_with_notify(BlockPos::new(9, 1, 8), Block::torch_redstone_on);
 
         w.tick_pistons();
 
         let mut shoved_wool = false;
         for shove in &w.piston_shoves {
-            if shove.state.stored != Block::Wool {
+            if shove.state.stored != Block::wool {
                 continue;
             }
             shoved_wool = true;
@@ -865,14 +871,14 @@ mod tests {
 
         w.set_block_and_metadata_with_notify(
             BlockPos::new(8, 1, 8),
-            Block::PistonSticky,
+            Block::piston_sticky,
             block::piston_facing_value(Side::Up),
         );
-        w.set_block_with_notify(BlockPos::new(8, 2, 8), Block::Wool);
-        w.set_block_with_notify(BlockPos::new(9, 1, 8), Block::TorchRedstoneOn);
+        w.set_block_with_notify(BlockPos::new(8, 2, 8), Block::wool);
+        w.set_block_with_notify(BlockPos::new(9, 1, 8), Block::torch_redstone_on);
         settle(&mut w);
 
-        w.set_block_with_notify(BlockPos::new(9, 1, 8), Block::Air);
+        w.set_block_with_notify(BlockPos::new(9, 1, 8), Block::air);
         w.tick_pistons();
 
         for shove in &w.piston_shoves {
@@ -883,7 +889,7 @@ mod tests {
     #[test]
     fn a_moving_block_survives_a_record_round_trip() {
         let state = Moving {
-            stored: Block::Cobblestone,
+            stored: Block::cobblestone,
             stored_metadata: 3,
             facing: Side::North,
             extending: true,
@@ -899,7 +905,7 @@ mod tests {
         };
         let restored = load(compound).unwrap();
         assert_eq!(BlockPos::new(4, 70, -9), restored.pos);
-        assert_eq!(Block::Cobblestone, restored.state.stored);
+        assert_eq!(Block::cobblestone, restored.state.stored);
         assert_eq!(3, restored.state.stored_metadata);
         assert_eq!(Side::North, restored.state.facing);
         assert!(restored.state.extending);

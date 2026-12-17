@@ -1,8 +1,11 @@
-// PORT-STUB: Minimal extraction of `src/world/redstone.zig` covering exactly
-// the power queries, torch notifications and rail neighbour logic that
-// `piston.zig` and `rail.zig` (and their tests) drive. Wire propagation,
-// repeaters, torch ticking, doors, dispensers and notes are omitted; the full
-// port lives in its own crate.
+// PORT-STUB: Local extraction of `src/world/redstone.zig` covering the power
+// queries, wire propagation, the cheap notification arms and the rail
+// neighbour logic that `piston.zig` and `rail.zig` (and their tests) drive.
+// The remaining arms (torch/repeater ticking, doors, trapdoors, dispensers and
+// notes) need world machinery this shim does not carry; the full port lives in
+// `rosebed-redstone`, bound to its own `World` shim.
+
+use std::cell::Cell;
 
 use rosebed_core::world::block_pos::BlockPos;
 
@@ -10,14 +13,133 @@ use crate::block_shim::{self, Block, Side};
 use crate::rail;
 use crate::world_shim::World;
 
+thread_local! {
+    static WIRES_PROVIDE_POWER: Cell<bool> = const { Cell::new(true) };
+}
+
+/// From `redstone.wires_provide_power`.
+fn wires_provide_power() -> bool {
+    WIRES_PROVIDE_POWER.with(Cell::get)
+}
+
+fn set_wires_provide_power(value: bool) {
+    WIRES_PROVIDE_POWER.with(|cell| cell.set(value));
+}
+
+/// From `redstone.repeater_output_code`.
+const REPEATER_OUTPUT_CODE: [u8; 4] = [2, 3, 0, 1];
+
 /// From `redstone.canProvidePower`.
 pub fn can_provide_power(id: Block) -> bool {
-    matches!(
-        id,
-        // PORT-STUB: redstone_wire, button and pressure plates are not in the
-        // block shim.
-        Block::Lever | Block::RailDetector | Block::TorchRedstoneOff | Block::TorchRedstoneOn
-    )
+    match id {
+        Block::redstone_wire => wires_provide_power(),
+        Block::lever
+        | Block::button
+        | Block::pressure_plate_stone
+        | Block::pressure_plate_planks
+        | Block::rail_detector
+        | Block::torch_redstone_off
+        | Block::torch_redstone_on => true,
+        _ => false,
+    }
+}
+
+/// From `redstone.isPowerProviderOrWire`.
+fn is_power_provider_or_wire(world_map: &World, pos: BlockPos, code: Option<u8>) -> bool {
+    let id = world_map.get_block(pos);
+    if id == Block::redstone_wire {
+        return true;
+    }
+    if id == Block::air {
+        return false;
+    }
+    if can_provide_power(id) {
+        return true;
+    }
+    if !id.is_repeater() {
+        return false;
+    }
+    let Some(want) = code else {
+        return false;
+    };
+    want == REPEATER_OUTPUT_CODE[block_shim::repeater_facing(world_map.get_block_metadata(pos)) as usize]
+}
+
+/// From `redstone.WireConnections`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WireConnections {
+    pub west: bool,
+    pub east: bool,
+    pub north: bool,
+    pub south: bool,
+}
+
+/// From `redstone.wireConnections`.
+pub fn wire_connections(world_map: &World, pos: BlockPos) -> WireConnections {
+    let mut links = WireConnections {
+        west: is_power_provider_or_wire(world_map, pos.offset(-1, 0, 0), Some(1))
+            || (!world_map.get_block(pos.offset(-1, 0, 0)).is_normal_cube()
+                && is_power_provider_or_wire(world_map, pos.offset(-1, -1, 0), None)),
+        east: is_power_provider_or_wire(world_map, pos.offset(1, 0, 0), Some(3))
+            || (!world_map.get_block(pos.offset(1, 0, 0)).is_normal_cube()
+                && is_power_provider_or_wire(world_map, pos.offset(1, -1, 0), None)),
+        north: is_power_provider_or_wire(world_map, pos.offset(0, 0, -1), Some(2))
+            || (!world_map.get_block(pos.offset(0, 0, -1)).is_normal_cube()
+                && is_power_provider_or_wire(world_map, pos.offset(0, -1, -1), None)),
+        south: is_power_provider_or_wire(world_map, pos.offset(0, 0, 1), Some(0))
+            || (!world_map.get_block(pos.offset(0, 0, 1)).is_normal_cube()
+                && is_power_provider_or_wire(world_map, pos.offset(0, -1, 1), None)),
+    };
+
+    if !world_map.get_block(pos.offset(0, 1, 0)).is_normal_cube() {
+        if world_map.get_block(pos.offset(-1, 0, 0)).is_normal_cube()
+            && is_power_provider_or_wire(world_map, pos.offset(-1, 1, 0), None)
+        {
+            links.west = true;
+        }
+        if world_map.get_block(pos.offset(1, 0, 0)).is_normal_cube()
+            && is_power_provider_or_wire(world_map, pos.offset(1, 1, 0), None)
+        {
+            links.east = true;
+        }
+        if world_map.get_block(pos.offset(0, 0, -1)).is_normal_cube()
+            && is_power_provider_or_wire(world_map, pos.offset(0, 1, -1), None)
+        {
+            links.north = true;
+        }
+        if world_map.get_block(pos.offset(0, 0, 1)).is_normal_cube()
+            && is_power_provider_or_wire(world_map, pos.offset(0, 1, 1), None)
+        {
+            links.south = true;
+        }
+    }
+
+    links
+}
+
+/// From `redstone.wirePoweringTo`.
+fn wire_powering_to(world_map: &World, pos: BlockPos, side: Side) -> bool {
+    if !wires_provide_power() {
+        return false;
+    }
+    if world_map.get_block_metadata(pos) == 0 {
+        return false;
+    }
+    if side == Side::Up {
+        return true;
+    }
+
+    let links = wire_connections(world_map, pos);
+    if !links.north && !links.east && !links.west && !links.south {
+        return side != Side::Down && side != Side::Up;
+    }
+    match side {
+        Side::North => links.north && !links.west && !links.east,
+        Side::South => links.south && !links.west && !links.east,
+        Side::West => links.west && !links.north && !links.south,
+        Side::East => links.east && !links.north && !links.south,
+        _ => false,
+    }
 }
 
 /// From `redstone.torchPoweringTo`.
@@ -32,12 +154,22 @@ fn torch_powering_to(metadata: u8, side: Side) -> bool {
     }
 }
 
+/// From `redstone.repeaterPoweringTo`.
+fn repeater_powering_to(metadata: u8, side: Side) -> bool {
+    match block_shim::repeater_facing(metadata) {
+        0 => side == Side::South,
+        1 => side == Side::West,
+        2 => side == Side::North,
+        _ => side == Side::East,
+    }
+}
+
 /// From `redstone.switchIndirectlyPoweringTo`.
 fn switch_indirectly_powering_to(metadata: u8, side: Side, floor_faces_up: bool) -> bool {
     if !block_shim::is_powered(metadata) {
         return false;
     }
-    match metadata & block_shim::FACING_MASK {
+    match metadata & block_shim::facing_mask {
         6 => floor_faces_up && side == Side::Up,
         5 => side == Side::Up,
         4 => side == Side::North,
@@ -52,10 +184,12 @@ fn switch_indirectly_powering_to(metadata: u8, side: Side, floor_faces_up: bool)
 pub fn is_powering_to(world_map: &World, pos: BlockPos, side: Side) -> bool {
     let metadata = world_map.get_block_metadata(pos);
     match world_map.get_block(pos) {
-        // PORT-STUB: redstone_wire and repeater arms omitted.
-        Block::TorchRedstoneOn => torch_powering_to(metadata, side),
-        Block::Lever => block_shim::is_powered(metadata),
-        Block::RailDetector => metadata & block_shim::RAIL_FLAG_BIT != 0,
+        Block::redstone_wire => wire_powering_to(world_map, pos, side),
+        Block::torch_redstone_on => torch_powering_to(metadata, side),
+        Block::lever | Block::button => block_shim::is_powered(metadata),
+        Block::rail_detector => metadata & block_shim::rail_flag_bit != 0,
+        Block::pressure_plate_stone | Block::pressure_plate_planks => metadata > 0,
+        Block::repeater_on => repeater_powering_to(metadata, side),
         _ => false,
     }
 }
@@ -64,12 +198,15 @@ pub fn is_powering_to(world_map: &World, pos: BlockPos, side: Side) -> bool {
 pub fn is_indirectly_powering_to(world_map: &World, pos: BlockPos, side: Side) -> bool {
     let metadata = world_map.get_block_metadata(pos);
     match world_map.get_block(pos) {
-        // PORT-STUB: redstone_wire arm omitted.
-        Block::TorchRedstoneOn | Block::TorchRedstoneOff => {
+        Block::redstone_wire => wire_powering_to(world_map, pos, side),
+        Block::torch_redstone_on | Block::torch_redstone_off => {
             side == Side::Down && is_powering_to(world_map, pos, side)
         }
-        Block::RailDetector => metadata & block_shim::RAIL_FLAG_BIT != 0 && side == Side::Up,
-        Block::Lever => switch_indirectly_powering_to(metadata, side, true),
+        Block::rail_detector => metadata & block_shim::rail_flag_bit != 0 && side == Side::Up,
+        Block::lever => switch_indirectly_powering_to(metadata, side, true),
+        Block::button => switch_indirectly_powering_to(metadata, side, false),
+        Block::pressure_plate_stone | Block::pressure_plate_planks => metadata != 0 && side == Side::Up,
+        Block::repeater_on => repeater_powering_to(metadata, side),
         _ => false,
     }
 }
@@ -128,12 +265,200 @@ fn notify_around(world_map: &mut World, pos: BlockPos, id: Block) {
     world_map.notify_blocks_of_neighbor_change(pos.offset(0, 0, 1), id);
 }
 
+struct Propagation<'a> {
+    world_map: &'a mut World,
+    pending: Vec<BlockPos>,
+    queued: std::collections::HashSet<BlockPos>,
+}
+
+impl Propagation<'_> {
+    fn queue(&mut self, pos: BlockPos) {
+        if !self.queued.insert(pos) {
+            return;
+        }
+        self.pending.push(pos);
+    }
+}
+
+/// From `redstone.maxCurrentStrength`.
+fn max_current_strength(world_map: &World, pos: BlockPos, current: i32) -> i32 {
+    if world_map.get_block(pos) != Block::redstone_wire {
+        return current;
+    }
+    let strength: i32 = i32::from(world_map.get_block_metadata(pos));
+    strength.max(current)
+}
+
+/// From `redstone.sideStep`.
+fn side_step(index: usize, x: i32, z: i32) -> [i32; 2] {
+    match index {
+        0 => [x - 1, z],
+        1 => [x + 1, z],
+        2 => [x, z - 1],
+        _ => [x, z + 1],
+    }
+}
+
+/// From `redstone.updateStrength`.
+fn update_strength(prop: &mut Propagation, pos: BlockPos, from: BlockPos) {
+    let before = prop.world_map.get_block_metadata(pos);
+    let strength: u8;
+
+    set_wires_provide_power(false);
+    let forced = is_block_indirectly_getting_powered(prop.world_map, pos);
+    set_wires_provide_power(true);
+
+    if forced {
+        strength = 15;
+    } else {
+        let mut best: i32 = 0;
+        for index in 0..4 {
+            let step = side_step(index, pos.x, pos.z);
+            let side = BlockPos::new(step[0], pos.y, step[1]);
+
+            if side != from {
+                best = max_current_strength(prop.world_map, side, best);
+            }
+
+            if prop.world_map.get_block(side).is_normal_cube()
+                && !prop.world_map.get_block(pos.offset(0, 1, 0)).is_normal_cube()
+            {
+                let above = side.offset(0, 1, 0);
+                if above != from {
+                    best = max_current_strength(prop.world_map, above, best);
+                }
+            } else if !prop.world_map.get_block(side).is_normal_cube() {
+                let below = side.offset(0, -1, 0);
+                if below != from {
+                    best = max_current_strength(prop.world_map, below, best);
+                }
+            }
+        }
+        strength = if best > 0 { (best - 1) as u8 } else { 0 };
+    }
+
+    if before == strength {
+        return;
+    }
+
+    prop.world_map.editing_blocks = true;
+    prop.world_map.set_block_metadata_with_notify(pos, strength);
+    prop.world_map.editing_blocks = false;
+
+    let mut decremented: i32 = 0;
+    for index in 0..4 {
+        let step = side_step(index, pos.x, pos.z);
+        let nx = step[0];
+        let nz = step[1];
+        let mut ny = pos.y - 1;
+        if prop.world_map.get_block(BlockPos::new(nx, pos.y, nz)).is_normal_cube() {
+            ny += 2;
+        }
+
+        let mut found = max_current_strength(prop.world_map, BlockPos::new(nx, pos.y, nz), -1);
+        decremented = i32::from(prop.world_map.get_block_metadata(pos));
+        if decremented > 0 {
+            decremented -= 1;
+        }
+        if found >= 0 && found != decremented {
+            update_strength(prop, BlockPos::new(nx, pos.y, nz), pos);
+        }
+
+        found = max_current_strength(prop.world_map, BlockPos::new(nx, ny, nz), -1);
+        decremented = i32::from(prop.world_map.get_block_metadata(pos));
+        if decremented > 0 {
+            decremented -= 1;
+        }
+        if found >= 0 && found != decremented {
+            update_strength(prop, BlockPos::new(nx, ny, nz), pos);
+        }
+    }
+
+    if before == 0 || decremented == 0 {
+        prop.queue(pos);
+        prop.queue(pos.offset(-1, 0, 0));
+        prop.queue(pos.offset(1, 0, 0));
+        prop.queue(pos.offset(0, -1, 0));
+        prop.queue(pos.offset(0, 1, 0));
+        prop.queue(pos.offset(0, 0, -1));
+        prop.queue(pos.offset(0, 0, 1));
+    }
+}
+
+/// From `redstone.updateAndPropagateCurrentStrength`.
+fn update_and_propagate_current_strength(world_map: &mut World, pos: BlockPos) {
+    let mut prop = Propagation {
+        world_map,
+        pending: Vec::new(),
+        queued: std::collections::HashSet::new(),
+    };
+
+    update_strength(&mut prop, pos, pos);
+    let pending = std::mem::take(&mut prop.pending);
+    for wire in pending {
+        prop.world_map
+            .notify_blocks_of_neighbor_change(wire, Block::redstone_wire);
+    }
+}
+
+/// From `redstone.notifyWireNeighbors`.
+fn notify_wire_neighbors(world_map: &mut World, pos: BlockPos) {
+    if world_map.get_block(pos) != Block::redstone_wire {
+        return;
+    }
+    world_map.notify_blocks_of_neighbor_change(pos, Block::redstone_wire);
+    world_map.notify_blocks_of_neighbor_change(pos.offset(-1, 0, 0), Block::redstone_wire);
+    world_map.notify_blocks_of_neighbor_change(pos.offset(1, 0, 0), Block::redstone_wire);
+    world_map.notify_blocks_of_neighbor_change(pos.offset(0, 0, -1), Block::redstone_wire);
+    world_map.notify_blocks_of_neighbor_change(pos.offset(0, 0, 1), Block::redstone_wire);
+    world_map.notify_blocks_of_neighbor_change(pos.offset(0, -1, 0), Block::redstone_wire);
+    world_map.notify_blocks_of_neighbor_change(pos.offset(0, 1, 0), Block::redstone_wire);
+}
+
+/// From `redstone.notifyWireRing`.
+fn notify_wire_ring(world_map: &mut World, pos: BlockPos) {
+    notify_wire_neighbors(world_map, pos.offset(-1, 0, 0));
+    notify_wire_neighbors(world_map, pos.offset(1, 0, 0));
+    notify_wire_neighbors(world_map, pos.offset(0, 0, -1));
+    notify_wire_neighbors(world_map, pos.offset(0, 0, 1));
+
+    if world_map.get_block(pos.offset(-1, 0, 0)).is_normal_cube() {
+        notify_wire_neighbors(world_map, pos.offset(-1, 1, 0));
+    } else {
+        notify_wire_neighbors(world_map, pos.offset(-1, -1, 0));
+    }
+
+    if world_map.get_block(pos.offset(1, 0, 0)).is_normal_cube() {
+        notify_wire_neighbors(world_map, pos.offset(1, 1, 0));
+    } else {
+        notify_wire_neighbors(world_map, pos.offset(1, -1, 0));
+    }
+
+    if world_map.get_block(pos.offset(0, 0, -1)).is_normal_cube() {
+        notify_wire_neighbors(world_map, pos.offset(0, 1, -1));
+    } else {
+        notify_wire_neighbors(world_map, pos.offset(0, -1, -1));
+    }
+
+    if world_map.get_block(pos.offset(0, 0, 1)).is_normal_cube() {
+        notify_wire_neighbors(world_map, pos.offset(0, 1, 1));
+    } else {
+        notify_wire_neighbors(world_map, pos.offset(0, -1, 1));
+    }
+}
+
 /// From `redstone.onBlockAdded` (only the branches the shim's ids can hit).
 pub fn on_block_added(world_map: &mut World, pos: BlockPos, id: Block) {
     match id {
-        // PORT-STUB: redstone_wire and repeater arms omitted.
-        Block::TorchRedstoneOn => notify_around(world_map, pos, id),
-        Block::Piston | Block::PistonSticky => crate::piston::on_block_added(world_map, pos),
+        Block::redstone_wire => {
+            update_and_propagate_current_strength(world_map, pos);
+            world_map.notify_blocks_of_neighbor_change(pos.offset(0, 1, 0), Block::redstone_wire);
+            world_map.notify_blocks_of_neighbor_change(pos.offset(0, -1, 0), Block::redstone_wire);
+            notify_wire_ring(world_map, pos);
+        }
+        Block::torch_redstone_on => notify_around(world_map, pos, id),
+        Block::repeater_off | Block::repeater_on => notify_around(world_map, pos, id),
+        Block::piston | Block::piston_sticky => crate::piston::on_block_added(world_map, pos),
         _ => {}
     }
 }
@@ -141,15 +466,27 @@ pub fn on_block_added(world_map: &mut World, pos: BlockPos, id: Block) {
 /// From `redstone.onBlockRemoved` (only the branches the shim's ids can hit).
 pub fn on_block_removed(world_map: &mut World, pos: BlockPos, id: Block, metadata: u8) {
     match id {
-        // PORT-STUB: redstone_wire, button and pressure plate arms omitted.
-        Block::TorchRedstoneOn => notify_around(world_map, pos, id),
-        Block::Lever => {
+        Block::redstone_wire => {
+            world_map.notify_blocks_of_neighbor_change(pos.offset(0, 1, 0), Block::redstone_wire);
+            world_map.notify_blocks_of_neighbor_change(pos.offset(0, -1, 0), Block::redstone_wire);
+            update_and_propagate_current_strength(world_map, pos);
+            notify_wire_ring(world_map, pos);
+        }
+        Block::torch_redstone_on => notify_around(world_map, pos, id),
+        Block::lever | Block::button => {
             if !block_shim::is_powered(metadata) {
                 return;
             }
-            notify_attachment(world_map, pos, id, metadata & block_shim::FACING_MASK);
+            notify_attachment(world_map, pos, id, metadata & block_shim::facing_mask);
         }
-        Block::PistonHead => crate::piston::on_head_removed(world_map, pos, metadata),
+        Block::pressure_plate_stone | Block::pressure_plate_planks => {
+            if metadata == 0 {
+                return;
+            }
+            world_map.notify_blocks_of_neighbor_change(pos, id);
+            world_map.notify_blocks_of_neighbor_change(pos.offset(0, -1, 0), id);
+        }
+        Block::piston_head => crate::piston::on_head_removed(world_map, pos, metadata),
         _ => {}
     }
 }
@@ -158,13 +495,16 @@ pub fn on_block_removed(world_map: &mut World, pos: BlockPos, id: Block, metadat
 pub fn on_neighbor_change(world_map: &mut World, pos: BlockPos, source: Block) {
     let id = world_map.get_block(pos);
     match id {
-        // PORT-STUB: redstone_wire, torch/repeater scheduling, doors, trapdoors,
-        // dispensers and note blocks are omitted.
-        Block::Rail | Block::RailPowered | Block::RailDetector => {
+        Block::redstone_wire => update_and_propagate_current_strength(world_map, pos),
+        // PORT-STUB: the torch/repeater scheduling, door, trapdoor, dispenser
+        // and note-block arms are omitted. They need the shim World to carry
+        // a scheduled-update queue, entity probes and tile entities;
+        // `rosebed-redstone` ports them against its own World.
+        Block::rail | Block::rail_powered | Block::rail_detector => {
             rail_neighbor_change(world_map, pos, id, source)
         }
-        Block::Piston | Block::PistonSticky => crate::piston::on_neighbor_change(world_map, pos),
-        Block::PistonHead => crate::piston::on_head_neighbor_change(world_map, pos),
+        Block::piston | Block::piston_sticky => crate::piston::on_neighbor_change(world_map, pos),
+        Block::piston_head => crate::piston::on_head_neighbor_change(world_map, pos),
         _ => {}
     }
 }
@@ -190,7 +530,7 @@ fn powered_rail_chain(
     let mut cx = pos.x;
     let mut cy = pos.y;
     let mut cz = pos.z;
-    let mut shape = metadata & block_shim::RAIL_SHAPE_MASK;
+    let mut shape = metadata & block_shim::rail_shape_mask;
     let mut level = true;
 
     match shape {
@@ -266,12 +606,12 @@ fn powered_rail_chain(
 
 /// From `redstone.poweredRailLink`.
 fn powered_rail_link(world_map: &World, pos: BlockPos, ahead: bool, depth: u8, axis: u8) -> bool {
-    if world_map.get_block(pos) != Block::RailPowered {
+    if world_map.get_block(pos) != Block::rail_powered {
         return false;
     }
 
     let metadata = world_map.get_block_metadata(pos);
-    let shape = metadata & block_shim::RAIL_SHAPE_MASK;
+    let shape = metadata & block_shim::rail_shape_mask;
     if axis == 1 && (shape == 0 || shape == 4 || shape == 5) {
         return false;
     }
@@ -279,7 +619,7 @@ fn powered_rail_link(world_map: &World, pos: BlockPos, ahead: bool, depth: u8, a
         return false;
     }
 
-    if metadata & block_shim::RAIL_FLAG_BIT == 0 {
+    if metadata & block_shim::rail_flag_bit == 0 {
         return false;
     }
     if rail_is_powered(world_map, pos) {
@@ -294,18 +634,18 @@ fn rail_neighbor_change(world_map: &mut World, pos: BlockPos, id: Block, source:
         return;
     }
 
-    if id == Block::RailPowered {
+    if id == Block::rail_powered {
         let metadata = world_map.get_block_metadata(pos);
-        let shape = metadata & block_shim::RAIL_SHAPE_MASK;
+        let shape = metadata & block_shim::rail_shape_mask;
         let live = rail_is_powered(world_map, pos)
             || powered_rail_chain(world_map, pos, metadata, true, 0)
             || powered_rail_chain(world_map, pos, metadata, false, 0);
 
         let mut changed = false;
-        if live && metadata & block_shim::RAIL_FLAG_BIT == 0 {
-            world_map.set_block_metadata_with_notify(pos, shape | block_shim::RAIL_FLAG_BIT);
+        if live && metadata & block_shim::rail_flag_bit == 0 {
+            world_map.set_block_metadata_with_notify(pos, shape | block_shim::rail_flag_bit);
             changed = true;
-        } else if !live && metadata & block_shim::RAIL_FLAG_BIT != 0 {
+        } else if !live && metadata & block_shim::rail_flag_bit != 0 {
             world_map.set_block_metadata_with_notify(pos, shape);
             changed = true;
         }
@@ -319,7 +659,7 @@ fn rail_neighbor_change(world_map: &mut World, pos: BlockPos, id: Block, source:
         return;
     }
 
-    if id != Block::Rail {
+    if id != Block::rail {
         return;
     }
     if !can_provide_power(source) {
@@ -331,4 +671,40 @@ fn rail_neighbor_change(world_map: &mut World, pos: BlockPos, id: Block, source:
         return;
     }
     rail::refresh_at(world_map, pos, false);
+}
+
+#[cfg(test)]
+mod tests {
+    use rosebed_core::world::block_pos::BlockPos;
+
+    use crate::block_shim::Block;
+    use crate::testing_shim::flat_world;
+
+    use super::*;
+
+    #[test]
+    fn a_redstone_torch_powers_adjacent_wire_and_removing_it_drains_it() {
+        let mut w = flat_world(1);
+
+        w.set_block_with_notify(BlockPos::new(8, 1, 8), Block::redstone_wire);
+        assert_eq!(0, w.get_block_metadata(BlockPos::new(8, 1, 8)));
+
+        w.set_block_and_metadata_with_notify(BlockPos::new(9, 1, 8), Block::torch_redstone_on, 5);
+        assert_eq!(15, w.get_block_metadata(BlockPos::new(8, 1, 8)));
+
+        w.set_block_with_notify(BlockPos::new(9, 1, 8), Block::air);
+        assert_eq!(0, w.get_block_metadata(BlockPos::new(8, 1, 8)));
+    }
+
+    #[test]
+    fn wire_strength_falls_off_by_one_per_block() {
+        let mut w = flat_world(1);
+
+        w.set_block_with_notify(BlockPos::new(6, 1, 8), Block::redstone_wire);
+        w.set_block_with_notify(BlockPos::new(7, 1, 8), Block::redstone_wire);
+        w.set_block_and_metadata_with_notify(BlockPos::new(8, 1, 8), Block::torch_redstone_on, 5);
+
+        assert_eq!(15, w.get_block_metadata(BlockPos::new(7, 1, 8)));
+        assert_eq!(14, w.get_block_metadata(BlockPos::new(6, 1, 8)));
+    }
 }

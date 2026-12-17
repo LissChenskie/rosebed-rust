@@ -1,9 +1,10 @@
-// PORT-STUB: Minimal extraction of `src/world/World.zig` covering exactly the
+// PORT-STUB: Local extraction of `src/world/World.zig` covering exactly the
 // block access, notification and piston-machinery paths that `piston.zig` and
-// `rail.zig` (and their tests) drive. Redstone, block-update, liquid, falling
-// block, TNT, lighting, entity, persistence, sound-sink and render hooks are
-// reduced to the branches these modules need; the full port lives in its own
-// crate.
+// `rail.zig` (and their tests) drive. `rosebed-world` is the full port, but its
+// `World` routes rail, redstone, leaf-decay and TNT through no-op behavior
+// shims and stores piston state in a different type, so the piston and rail
+// logic here keeps its own minimal World. Lighting, entities, persistence,
+// sound sinks and render hooks are not modelled.
 
 use std::collections::{HashMap, HashSet};
 
@@ -12,7 +13,7 @@ use rosebed_core::world::JavaRandom;
 use rosebed_core::world::block_pos::BlockPos;
 
 use crate::assets_shim::Sound;
-use crate::block_shim::{self, Block, Stack};
+use crate::block_shim::{self, Block, Side, Stack};
 use crate::chunk_shim::{Chunk, HEIGHT, WIDTH};
 use crate::piston::{self, Moving};
 use crate::rail;
@@ -42,8 +43,9 @@ pub struct PistonShove {
 }
 
 /// PORT-STUB: subset of `World`. The allocator is dropped (Rust collections own
-/// their storage), and tile-entity maps only keep the `contains` lookup the
-/// piston code performs.
+/// their storage), and the tile-entity maps keep only the `contains` lookups
+/// `piston.hasTileEntity` performs (the full `World` stores the tile entities
+/// themselves).
 pub struct World {
     pub chunks: HashMap<ChunkCoord, Box<Chunk>>,
     pub changed: Vec<BlockPos>,
@@ -118,15 +120,15 @@ impl World {
     /// From `World.getBlock`.
     pub fn get_block(&self, pos: BlockPos) -> Block {
         if pos.y < 0 || pos.y >= HEIGHT {
-            return Block::Air;
+            return Block::air;
         }
         let Some(chunk) = self.get_chunk(floor_div(pos.x, WIDTH), floor_div(pos.z, WIDTH)) else {
-            return Block::Air;
+            return Block::air;
         };
         chunk.get_block(
-            floor_mod(pos.x, WIDTH) as usize,
-            pos.y as usize,
-            floor_mod(pos.z, WIDTH) as usize,
+            floor_mod(pos.x, WIDTH) as u32,
+            pos.y as u32,
+            floor_mod(pos.z, WIDTH) as u32,
         )
     }
 
@@ -140,9 +142,9 @@ impl World {
             return;
         };
         chunk.set_block(
-            floor_mod(pos.x, WIDTH) as usize,
-            pos.y as usize,
-            floor_mod(pos.z, WIDTH) as usize,
+            floor_mod(pos.x, WIDTH) as u32,
+            pos.y as u32,
+            floor_mod(pos.z, WIDTH) as u32,
             id,
         );
     }
@@ -156,9 +158,9 @@ impl World {
             return 0;
         };
         chunk.get_block_metadata(
-            floor_mod(pos.x, WIDTH) as usize,
-            pos.y as usize,
-            floor_mod(pos.z, WIDTH) as usize,
+            floor_mod(pos.x, WIDTH) as u32,
+            pos.y as u32,
+            floor_mod(pos.z, WIDTH) as u32,
         )
     }
 
@@ -172,9 +174,9 @@ impl World {
             return;
         };
         chunk.set_block_metadata(
-            floor_mod(pos.x, WIDTH) as usize,
-            pos.y as usize,
-            floor_mod(pos.z, WIDTH) as usize,
+            floor_mod(pos.x, WIDTH) as u32,
+            pos.y as u32,
+            floor_mod(pos.z, WIDTH) as u32,
             value,
         );
     }
@@ -187,7 +189,8 @@ impl World {
     /// From `World.markChanged`.
     pub fn mark_changed(&mut self, pos: BlockPos) {
         self.changed.push(pos);
-        // PORT-STUB: the render `access.markBlockNeedsUpdate` hook is omitted.
+        // PORT-STUB: the render `access.markBlockNeedsUpdate` hook is omitted;
+        // this shim has no renderer attached.
     }
 
     /// From `World.setBlockWithNotify`.
@@ -205,9 +208,9 @@ impl World {
         if self.get_chunk(chunk_x, chunk_z).is_none() {
             return;
         }
-        let local_x = floor_mod(pos.x, WIDTH) as usize;
-        let local_z = floor_mod(pos.z, WIDTH) as usize;
-        let y = pos.y as usize;
+        let local_x = floor_mod(pos.x, WIDTH) as u32;
+        let local_z = floor_mod(pos.z, WIDTH) as u32;
+        let y = pos.y as u32;
 
         let (previous, previous_meta) = {
             let chunk = self.get_chunk_mut(chunk_x, chunk_z).unwrap();
@@ -222,7 +225,8 @@ impl World {
         self.get_chunk_mut(chunk_x, chunk_z)
             .unwrap()
             .set_block_metadata(local_x, y, local_z, meta);
-        // PORT-STUB: `leaf_decay.onBlockRemoved` is omitted.
+        // PORT-STUB: `leaf_decay.onBlockRemoved` is omitted; the real port
+        // (`rosebed-leaf-decay`) is bound to its own World shim.
         self.on_block_added(pos, id);
         self.notify_block_change(pos);
     }
@@ -264,19 +268,51 @@ impl World {
 
     /// From `World.onNeighborBlockChange` (only the redstone hook is kept).
     fn on_neighbor_block_change(&mut self, pos: BlockPos, source: Block) {
-        // PORT-STUB: fluid, falling block, TNT and block_update (support
-        // checks) hooks from the original are omitted.
+        // PORT-STUB: the fluid, falling-block, TNT and block_update hooks are
+        // omitted. `rosebed-fluid` is trait-based, but driving it needs a
+        // scheduled-update queue this shim does not have; the other ports
+        // (`rosebed-block-update`, `rosebed-bed-tnt`) are bound to their own
+        // World representations.
         redstone_shim::on_neighbor_change(self, pos, source);
     }
 
-    /// From `World.onBlockAdded` (only the rail and redstone hooks are kept).
+    /// From `World.onBlockAdded` (only the dispenser, rail and redstone hooks
+    /// are kept).
     fn on_block_added(&mut self, pos: BlockPos, id: Block) {
-        // PORT-STUB: fire/portal, liquid, falling block, dispenser and TNT
-        // hooks from the original are omitted.
+        // PORT-STUB: the fire/portal, liquid, falling block and TNT hooks are
+        // omitted; their ports are bound to their own World representations
+        // (or need a scheduled-update queue this shim does not have).
+        if id == Block::dispenser {
+            let facing = self.dispenser_default_facing(pos);
+            self.set_block_metadata_with_notify(pos, facing);
+        }
         if block_shim::is_rail(id) {
             rail::refresh_at(self, pos, true);
         }
         redstone_shim::on_block_added(self, pos, id);
+    }
+
+    /// From `World.dispenserDefaultFacing`.
+    fn dispenser_default_facing(&self, pos: BlockPos) -> u8 {
+        let north = self.get_block(pos.offset(0, 0, -1)).is_opaque_cube();
+        let south = self.get_block(pos.offset(0, 0, 1)).is_opaque_cube();
+        let west = self.get_block(pos.offset(-1, 0, 0)).is_opaque_cube();
+        let east = self.get_block(pos.offset(1, 0, 0)).is_opaque_cube();
+
+        let mut facing: u8 = Side::South as u8;
+        if north && !south {
+            facing = Side::South as u8;
+        }
+        if south && !north {
+            facing = Side::North as u8;
+        }
+        if west && !east {
+            facing = Side::East as u8;
+        }
+        if east && !west {
+            facing = Side::West as u8;
+        }
+        facing
     }
 
     /// From `World.movingPistonAt`.
@@ -299,7 +335,7 @@ impl World {
         let Some(state) = self.remove_moving_piston(pos) else {
             return;
         };
-        if self.get_block(pos) != Block::PistonMoving {
+        if self.get_block(pos) != Block::piston_moving {
             return;
         }
         self.set_block_and_metadata_with_notify(pos, state.stored, state.stored_metadata);
@@ -315,7 +351,7 @@ impl World {
         keys.sort_by_key(|pos| (pos.y, pos.x, pos.z));
 
         for pos in keys {
-            if self.get_block(pos) != Block::PistonMoving {
+            if self.get_block(pos) != Block::piston_moving {
                 self.piston_updates.push(pos);
                 continue;
             }
