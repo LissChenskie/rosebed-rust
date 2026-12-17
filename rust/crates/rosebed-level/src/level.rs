@@ -9,10 +9,10 @@
 //! real workspace ports: `rosebed-block`, `rosebed-item`, `rosebed-inventory`,
 //! `rosebed-entity`, `rosebed-animal`, `rosebed-mobs` (the mob registry ids),
 //! `rosebed-player`, `rosebed-world`, `rosebed-chunk`, `rosebed-terrain` and
-//! `rosebed-game-physics`. The pieces whose real crates are still bound to
-//! their own local world shims (the entity collection, the mob spawners,
-//! redstone, farming, portals and TNT) stay as thin adapters at the bottom of
-//! this file, each marked `// PORT-STUB:` with the exact reason.
+//! `rosebed-game-physics`. The pieces whose real crates are still typed over
+//! their own shim families (the entity collection, the mob spawners, redstone,
+//! farming, portals and TNT) stay as thin adapters at the bottom of this file,
+//! each marked `// PORT-STUB:` with the exact reason.
 //!
 //! Adaptations, following the rest of the Rust port:
 //! - Allocator parameters disappear: allocation failures abort in Rust, so
@@ -709,7 +709,7 @@ pub mod mob {
 pub mod world {
     pub use rosebed_block::block::Block;
     pub use rosebed_chunk::chunk::{Chunk, HEIGHT, WIDTH};
-    pub use rosebed_terrain::generator::Dimension;
+    pub use rosebed_core::world::dimension::Dimension;
     pub use rosebed_world::world::{
         Access, ChunkCoord, Difficulty, Dispensed, DroppedBlock, EntityIo, EntityProbe, FallingBlock,
         PrimedTnt, World,
@@ -723,24 +723,39 @@ pub mod world {
     /// Adapter over `rosebed-terrain`'s generator.
     ///
     /// PORT-STUB: `rosebed-terrain::generator::Generator` is written against
-    /// its own `shim::chunk::Chunk`/`shim::world::World` types; the level only
-    /// needs the generator's identity (dimension and seed), so it keeps this
-    /// thin wrapper instead.
+    /// its own `shim::chunk::Chunk`/`shim::world::World` types and still carries
+    /// its own `Dimension` enum; the level only needs the generator's identity
+    /// (dimension and seed), so it keeps this thin wrapper and converts at the
+    /// boundary to the canonical `rosebed-core` dimension.
     pub struct Generator {
         inner: rosebed_terrain::generator::Generator,
     }
 
     impl Generator {
+        fn to_terrain(which: Dimension) -> rosebed_terrain::generator::Dimension {
+            match which {
+                Dimension::Overworld => rosebed_terrain::generator::Dimension::Overworld,
+                Dimension::Nether => rosebed_terrain::generator::Dimension::Nether,
+            }
+        }
+
+        fn from_terrain(which: rosebed_terrain::generator::Dimension) -> Dimension {
+            match which {
+                rosebed_terrain::generator::Dimension::Overworld => Dimension::Overworld,
+                rosebed_terrain::generator::Dimension::Nether => Dimension::Nether,
+            }
+        }
+
         pub fn init(which: Dimension, seed: i64) -> Generator {
             Generator {
-                inner: rosebed_terrain::generator::Generator::new(which, seed),
+                inner: rosebed_terrain::generator::Generator::new(Self::to_terrain(which), seed),
             }
         }
 
         pub fn deinit(&mut self) {}
 
         pub fn dimension(&self) -> Dimension {
-            self.inner.dimension()
+            Self::from_terrain(self.inner.dimension())
         }
 
         pub fn world_seed(&self) -> i64 {
@@ -748,10 +763,13 @@ pub mod world {
         }
     }
 
-    /// PORT-STUB: `rosebed-redstone` is bound to its own local `world::World`
-    /// (`rosebed_redstone::redstone::world`), which cannot hold a
-    /// `rosebed-world::World`. Only the two entry points Level.zig calls are
-    /// mirrored here, exactly as the previous shim did.
+    /// PORT-STUB: `rosebed-redstone`'s entry points take its own
+    /// `redstone::world::World` (`rosebed_redstone::redstone::world`), which
+    /// carries local chunk storage, entity-probe, sound-sink and dispenser
+    /// types and cannot hold a `rosebed-world::World`; only
+    /// `redstone::wire_connections` is generic over its `WorldView` trait and
+    /// the level does not call it. Only the two entry points Level.zig calls
+    /// are mirrored here, exactly as the previous shim did.
     pub mod redstone {
         use rosebed_block::block::Block;
         use rosebed_core::world::block_pos::BlockPos;
@@ -777,9 +795,10 @@ pub mod world {
         }
     }
 
-    /// PORT-STUB: `rosebed-block-behavior`'s farming functions take its own
-    /// local world shim, not `rosebed-world::World`; trampling stays a no-op
-    /// exactly as it was in the previous shim.
+    /// PORT-STUB: `rosebed-block-behavior`'s `farming::trample` takes its own
+    /// `shims::world::World` (local chunk map and `JavaRandom`), not
+    /// `rosebed-world::World`; trampling stays a no-op exactly as it was in
+    /// the previous shim.
     pub mod farming {
         use rosebed_core::world::block_pos::BlockPos;
 
@@ -788,9 +807,12 @@ pub mod world {
         pub fn trample(_world_map: &mut World, _pos: BlockPos) {}
     }
 
-    /// PORT-STUB: `rosebed-nether`'s portal search is bound to its own local
-    /// world shim, not `rosebed-world::World`. The frame search and fill are
-    /// the ones from the Zig original, kept unchanged.
+    /// PORT-STUB: `rosebed-nether`'s portal entry points take its own
+    /// `shim::world::World` (a local chunk map with its own metadata and
+    /// notification chain), not `rosebed-world::World`. The frame constants
+    /// come from the real crate; the frame search and fill are kept here
+    /// because calling the real one would mean mirroring chunks into that shim
+    /// and back on every call.
     #[allow(non_upper_case_globals)]
     pub mod portal {
         use rosebed_block::block::Block;
@@ -798,8 +820,8 @@ pub mod world {
 
         use super::World;
 
-        pub const frame_width: i32 = 2;
-        pub const frame_height: i32 = 3;
+        pub const frame_width: i32 = rosebed_nether::portal::FRAME_WIDTH;
+        pub const frame_height: i32 = rosebed_nether::portal::FRAME_HEIGHT;
 
         fn block_at(world_map: &World, pos: BlockPos) -> Block {
             world_map.get_block(pos)
@@ -869,16 +891,18 @@ pub mod world {
         }
     }
 
-    /// PORT-STUB: `rosebed-bed-tnt`'s TNT behavior is bound to its own local
-    /// world shim, not `rosebed-world::World`. Priming only records the lit
-    /// block, exactly as the previous shim did.
+    /// PORT-STUB: `rosebed-bed-tnt`'s TNT functions take its own
+    /// `shims::world::World` (local block storage, sound sink and primed
+    /// list), not `rosebed-world::World`. The fuse length comes from the real
+    /// crate; priming only records the lit block in this world's `primed`
+    /// list.
     #[allow(non_upper_case_globals)]
     pub mod tnt {
         use rosebed_core::world::block_pos::BlockPos;
 
         use super::{PrimedTnt, World};
 
-        pub const fuse_ticks: i32 = 80;
+        pub const fuse_ticks: i32 = rosebed_bed_tnt::tnt::FUSE_TICKS;
 
         pub fn prime_by_player(world_map: &mut World, pos: BlockPos) {
             world_map.primed.push(PrimedTnt {
@@ -891,14 +915,19 @@ pub mod world {
 
 /// PORT-STUB: adapter for the entity collection from `src/game/Entities.zig`.
 ///
-/// The real port (`rosebed-entities`) stores heap-pinned `*mut Animal` bodies
-/// through its own local `Animal`/`Entity` shims, while this hub keeps the
-/// value-based lists `Level.zig` walks. Adopting it would fork the animal type
-/// or turn every access in the tests into an unsafe pointer dereference, so
-/// only the lists and methods Level.zig calls stay here. The per-entity
-/// ticking routines are no-ops, exactly as before; the ones whose Zig
-/// signature takes a `*JavaRandom` alongside the world drop it (the world owns
-/// the RNG here).
+/// The real port (`rosebed-entities`) is typed over its own `shim` family,
+/// not this hub's types: its per-mob body is a heap-pinned
+/// `*mut shim::animal::Animal` (`rosebed-entities`' own reduced `Animal`, with
+/// its own `shim::entity::Entity`), its `tick_*`/`apply_piston_shoves` rosters
+/// are `&[*mut shim::player::Player]`, and its world payloads
+/// (`shim::world::{EntityIo, Dispensed, PrimedTnt}`) are local records. This
+/// hub holds `rosebed_animal::animal::Animal` values (the ported tests index
+/// `mobs[i].animal.base` directly) and `rosebed_player::Player` refs.
+/// Adopting the real manager would fork the animal type or turn every access
+/// in the tests into an unsafe pointer dereference, so only the lists and
+/// methods Level.zig calls stay here. The per-entity ticking routines are
+/// no-ops, exactly as before; the ones whose Zig signature takes a
+/// `*JavaRandom` alongside the world drop it (the world owns the RNG here).
 #[allow(dead_code)]
 pub mod entities {
     use rosebed_core::math::{Aabb, Vec3};
@@ -1309,9 +1338,11 @@ pub mod entities {
 }
 
 /// PORT-STUB: `rosebed-mobs`' `mob_spawner` ticks through its own internal
-/// shim `Entities`/`Players` (raw-pointer mob storage), which cannot hold this
-/// hub's value-based entity list. The context keeps the shape Level.zig
-/// passes and the body stays a no-op, exactly as before.
+/// shim types: `Context` needs a `Gpa`, a `&mut shim::entities::Entities`
+/// (raw-pointer mob storage over `rosebed_mobs::shim::animal::Animal`) and a
+/// `&mut JavaRandom`, none of which this hub's value-based `Entities` can
+/// provide. The context keeps the shape Level.zig passes and the body stays a
+/// no-op, exactly as before.
 pub mod mob_spawner {
     use rosebed_animal::animal::Players;
     use rosebed_world::world::World;
@@ -1328,9 +1359,12 @@ pub mod mob_spawner {
     pub fn tick_all(_context: Context<'_>) {}
 }
 
-/// PORT-STUB: `rosebed-mobs`' `spawner` is bound to its internal shim
-/// `Entities`/`Animal`, not this hub's list, so it cannot be called here.
-/// Natural and sleep spawning stay no-ops, exactly as before.
+/// PORT-STUB: `rosebed-mobs`' `spawner` is bound to the same internal shim
+/// family (`shim::entities::Entities`, `shim::animal::Animal`/`PlayerView`,
+/// `shim::player::Player`) plus a `Gpa` and `&mut JavaRandom`;
+/// `perform_sleep_spawning` takes `&mut [shim::player::Player]`, not this
+/// hub's `PlayerRef`s. Natural and sleep spawning stay no-ops, exactly as
+/// before.
 pub mod spawner {
     use rosebed_animal::animal::PlayerView;
     use rosebed_world::world::World;

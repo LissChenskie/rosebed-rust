@@ -6,6 +6,7 @@ license = "GPL-3.0-only"
 
 [dependencies]
 rosebed-animal = { path = "../rosebed-animal" }
+rosebed-bed-tnt = { path = "../rosebed-bed-tnt" }
 rosebed-block = { path = "../rosebed-block" }
 rosebed-chunk = { path = "../rosebed-chunk" }
 rosebed-core = { path = "../rosebed-core" }
@@ -13,6 +14,7 @@ rosebed-entity = { path = "../rosebed-entity" }
 rosebed-game-physics = { path = "../rosebed-game-physics" }
 rosebed-inventory = { path = "../rosebed-inventory" }
 rosebed-mobs = { path = "../rosebed-mobs" }
+rosebed-nether = { path = "../rosebed-nether" }
 rosebed-player = { path = "../rosebed-player" }
 rosebed-terrain = { path = "../rosebed-terrain" }
 rosebed-world = { path = "../rosebed-world" }
