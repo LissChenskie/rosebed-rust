@@ -1,5 +1,5 @@
-//! PORT-STUB: stands in for `src/game/` (Entity, Animal, Player and every mob
-//! struct `entity_render.zig` names).
+//! PORT-STUB: render snapshots standing in for `src/game/` (Entity, Animal,
+//! Player and every mob struct `entity_render.zig` names).
 //!
 //! `rosebed-entity` and the mob crates are full simulation ports: their types
 //! are non-Copy and their spawn/tick entry points take `&World`, while this
@@ -9,8 +9,12 @@
 //! painting and item-entity stand-ins here have no counterpart in the crates
 //! this port was scoped to. The structs carry the fields the renderer reads,
 //! and the small interpolation helpers (`renderYaw`, `headYaw`,
-//! `limbSwingPhase`, ...) are faithful copies of the original. Simulation,
-//! spawning rules, AI and drops are omitted.
+//! `limbSwingPhase`, ...) are faithful copies of the original.
+//!
+//! Where a real port now covers a lookup, it is called instead of duplicated:
+//! the minecart rail shape comes from `rosebed-vehicles` and the fishing-rod
+//! tip from `rosebed-entity-fx`. Simulation, spawning rules, AI and drops are
+//! still omitted.
 
 #![allow(dead_code)]
 #![allow(non_upper_case_globals)]
@@ -449,21 +453,20 @@ impl Minecart {
         }
     }
 
-    /// PORT-STUB: the rail shape lookup is not ported; carts stay on their own
-    /// seat and keep their own yaw.
-    pub fn rail_at(_world_map: &world::World, _x: f64, _y: f64, _z: f64) -> Option<Vec3> {
-        None
+    /// The rail under the cart, from the real `rosebed-vehicles` port.
+    pub fn rail_at(world_map: &world::World, x: f64, y: f64, z: f64) -> Option<Vec3> {
+        rosebed_vehicles::minecart::rail_at(world_map, x, y, z)
     }
 
-    /// PORT-STUB: the rail shape lookup is not ported.
+    /// The rail point `distance` along the track, from the real port.
     pub fn rail_ahead(
-        _world_map: &world::World,
-        _x: f64,
-        _y: f64,
-        _z: f64,
-        _distance: f64,
+        world_map: &world::World,
+        x: f64,
+        y: f64,
+        z: f64,
+        distance: f64,
     ) -> Option<Vec3> {
-        None
+        rosebed_vehicles::minecart::rail_ahead(world_map, x, y, z, distance)
     }
 }
 
@@ -471,15 +474,7 @@ impl Minecart {
 // FishHook
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Copy, Debug)]
-pub struct Angler {
-    pub eye: Vec3,
-    pub yaw: f32,
-    pub pitch: f32,
-    pub body_yaw: f32,
-    pub swing: f32,
-    pub third_person: bool,
-}
+pub use rosebed_entity_fx::fish_hook::Angler;
 
 #[derive(Clone, Copy, Debug)]
 pub struct FishHook {
@@ -493,12 +488,11 @@ pub struct FishHook {
 
 impl FishHook {
     pub const line_segments: usize = 16;
-    pub const line_lift: f64 = 0.05;
+    pub const line_lift: f64 = 0.25;
 
-    /// PORT-STUB: the rod-tip offset chain is not ported; the line starts at
-    /// the angler's eye.
+    /// The rod tip, from the real `rosebed-entity-fx` port.
     pub fn rod_tip(angler: Angler) -> Vec3 {
-        angler.eye
+        rosebed_entity_fx::fish_hook::rod_tip(angler)
     }
 
     pub fn line_point(&self, tip: Vec3, step: usize, partial_ticks: f32) -> Vec3 {

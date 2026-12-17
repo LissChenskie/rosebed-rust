@@ -1,11 +1,17 @@
-//! PORT-STUB: minimal stand-in for `src/game/entity/Animal.zig`.
+//! PORT-STUB: local adapter carrying `src/game/entity/Animal.zig` behavior for
+//! the four monster files.
 //!
-//! `rosebed-animal` is the real port, but its `Animal` is built on its own
-//! internal `world`/`entity`/`mob`/`pathfinder` shim types rather than
-//! `rosebed-world`/`rosebed-entity`, and it stores `on_death`, `action_state`
-//! and `after_move` as function pointers on the struct. This shim keeps the
-//! local World-based API (including the death-hook argument) that the monster
-//! files and their carried-over tests use.
+//! `rosebed-animal` is the real port and now speaks
+//! `rosebed-world`/`rosebed-entity`, but its `Animal` stores `on_death`,
+//! `action_state` and `after_move` as function pointers and exposes a
+//! different API surface: `hurt` takes no death hook, the path weight is its
+//! own method, and the owning mob is recovered through those pointers. The
+//! four monster files and their carried-over tests are written against the
+//! local API below (death-hook argument, closures for action state), so
+//! swapping in `rosebed_animal::animal::Animal` would mean rewriting every
+//! mob. The behavior stays in sync with the Zig original; movement, water
+//! state, ladder checks and render yaw now run through the real
+//! `rosebed-entity` methods.
 //!
 //! Covers what the four monster files (and their carried-over tests) reach of
 //! a living entity: health and hurt handling, fire/water/breathing updates,
@@ -24,7 +30,7 @@ use rosebed_core::world::block_pos::BlockPos;
 use rosebed_core::world::java_random::JavaRandom;
 
 use crate::shims::assets;
-use crate::shims::entity::{self, Entity, EntityExt};
+use crate::shims::entity::{self, Entity};
 use crate::shims::mob;
 use crate::shims::pathfinder::{self, Path};
 use crate::shims::physics;
@@ -370,7 +376,7 @@ impl Animal {
         if self.climbs_walls {
             return self.base.blocked_horizontally;
         }
-        self.base.is_on_ladder_in(world_map)
+        self.base.is_on_ladder(world_map)
     }
 
     pub fn is_alive(&self) -> bool {
@@ -579,7 +585,7 @@ impl Animal {
 
     fn move_with_heading(&mut self, world_map: &World, rand: &mut JavaRandom) {
         if self.movement == Movement::Drifting {
-            let moved = self.base.move_entity(world_map);
+            let moved = self.base.r#move(world_map);
             self.update_fall_state(world_map, moved.dy, rand);
             return;
         }
@@ -600,7 +606,7 @@ impl Animal {
                 AIR_FRICTION
             };
             self.move_flying(self.move_strafing, self.move_forward, AIR_ACCELERATION);
-            let moved = self.base.move_entity(world_map);
+            let moved = self.base.r#move(world_map);
             self.update_fall_state(world_map, moved.dy, rand);
             self.base.motion.x *= friction as f64;
             self.base.motion.y *= friction as f64;
@@ -612,7 +618,7 @@ impl Animal {
                 LAVA_DRAG
             };
             self.move_flying(self.move_strafing, self.move_forward, LIQUID_ACCELERATION);
-            let moved = self.base.move_entity(world_map);
+            let moved = self.base.r#move(world_map);
             self.update_fall_state(world_map, moved.dy, rand);
 
             self.base.motion.x *= drag;
@@ -661,7 +667,7 @@ impl Animal {
                 self.base.motion.y = self.base.motion.y.max(-cap);
             }
 
-            let moved = self.base.move_entity(world_map);
+            let moved = self.base.r#move(world_map);
             self.update_fall_state(world_map, moved.dy, rand);
             if self.base.blocked_horizontally && self.is_on_ladder(world_map) {
                 self.base.motion.y = LADDER_CLIMB_LIFT;
@@ -916,7 +922,7 @@ impl Animal {
     }
 
     fn update_fire_and_water(&mut self, world_map: &World, rand: &mut JavaRandom) {
-        self.base.update_water_state_in(world_map);
+        self.base.update_water_state(world_map);
         if self.base.in_water {
             self.fall_distance = 0.0;
             self.fire = 0;
@@ -1041,7 +1047,9 @@ impl Animal {
     }
 
     /// Second half of `Animal.tick`: jumping, movement, fire contact and render
-    /// yaw. PORT-STUB: `after_move` and `Entity.updateRenderYaw` are not shimmed.
+    /// yaw. The `after_move` hook is only overridden by `Squid` in the Zig
+    /// original, which this crate does not port, so it stays a no-op; the final
+    /// `Entity.updateRenderYaw` runs through the real helper in `rosebed-entity`.
     pub fn tick_after_action(&mut self, world_map: &World, rand: &mut JavaRandom) {
         if self.is_jumping {
             if self.base.in_water || self.in_lava {
@@ -1056,6 +1064,7 @@ impl Animal {
         self.random_yaw_velocity *= 0.9;
         self.move_with_heading(world_map, rand);
         self.hurt_in_fire(world_map, rand);
+        entity::update_render_yaw(self);
     }
 
     pub fn to_record(&self) -> entity_nbt::Living {
@@ -1093,5 +1102,57 @@ impl Animal {
         self.health = record.health as i32;
         self.hurt_time = record.hurt_time as i32;
         self.death_time = record.death_time as i32;
+    }
+}
+
+impl entity::HasBase for Animal {
+    fn base(&self) -> &Entity {
+        &self.base
+    }
+
+    fn base_mut(&mut self) -> &mut Entity {
+        &mut self.base
+    }
+}
+
+impl entity::RenderYawBody for Animal {
+    fn yaw(&self) -> f32 {
+        self.yaw
+    }
+
+    fn prev_yaw(&self) -> f32 {
+        self.prev_yaw
+    }
+
+    fn set_prev_yaw(&mut self, value: f32) {
+        self.prev_yaw = value;
+    }
+
+    fn pitch(&self) -> f32 {
+        self.pitch
+    }
+
+    fn prev_pitch(&self) -> f32 {
+        self.prev_pitch
+    }
+
+    fn set_prev_pitch(&mut self, value: f32) {
+        self.prev_pitch = value;
+    }
+
+    fn render_yaw(&self) -> f32 {
+        self.render_yaw
+    }
+
+    fn set_render_yaw(&mut self, value: f32) {
+        self.render_yaw = value;
+    }
+
+    fn prev_render_yaw(&self) -> f32 {
+        self.prev_render_yaw
+    }
+
+    fn set_prev_render_yaw(&mut self, value: f32) {
+        self.prev_render_yaw = value;
     }
 }

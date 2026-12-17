@@ -205,7 +205,7 @@ pub struct Drops {
 impl Drops {
     pub fn stack(&self) -> world::Stack {
         world::Stack {
-            id: world::Id::Item(Item::Feather),
+            id: world::Id::Item(Item::feather),
             count: 1,
             meta: 0,
         }
@@ -284,6 +284,7 @@ mod tests {
     use std::rc::Rc;
 
     use super::*;
+    use crate::shims::item::IdExt;
     use crate::shims::testing;
     use crate::shims::world::SoundSink;
     use rosebed_chunk::chunk::WIDTH as CHUNK_WIDTH;
@@ -421,7 +422,7 @@ mod tests {
 
             if let Some(drops) = zombie.take_drops() {
                 assert!(drops.count >= 1 && drops.count <= 2);
-                assert_eq!(Item::Feather, drops.stack().id.item());
+                assert_eq!(Item::feather, drops.stack().id.item());
                 dropped_something = true;
             } else {
                 dropped_nothing = true;

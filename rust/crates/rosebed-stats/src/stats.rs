@@ -9,348 +9,154 @@
 #![allow(non_upper_case_globals)]
 
 use std::collections::{HashMap, HashSet};
+use std::hash::Hash;
+
+pub use rosebed_achievements::achievements;
 
 // ---------------------------------------------------------------------------
-// PORT-STUB: `world`, `achievements` and `crafting`
+// `world`: adapters over the real block and item registries
 // ---------------------------------------------------------------------------
 //
-// `stats.zig` imports the whole `world` package plus `achievements.zig` and
-// `crafting.zig`. Those ports are being written in parallel in other crates,
-// so this crate keeps the smallest local stand-ins:
-//
-// - [`world`]: `Block`/`Item` as their backing integers (both Zig enums have a
-//   catch-all `_` arm, so a newtype is the faithful shape), the `Id` union and
-//   the display names `tracksMining`/`displayName` read.
-// - [`achievements`]: the 16 `Id`s, their declaration order (stat ids) and
-//   the parent links `canUnlock` walks.
-// - [`crafting`]: the craftable-output predicate, seeded with the recipes the
-//   carried-over tests exercise.
-//
-// Replace them with the real ports once they are integrated.
+// `stats.zig` imports the whole `world` package. Both halves of it are now
+// ported as `rosebed-block` (`Block`) and `rosebed-item` (`Item`), while
+// `rosebed-achievements` and `rosebed-inventory` provide the achievement tree
+// and the crafting tables used below. Only the `Id` union stays local:
+// `rosebed-block`'s own `Id` is tied to its local `item` stub module, so it is
+// rebuilt here over the real item registry. The `from_backing_int`/
+// `backing_int` spellings are kept because other workspace crates call them.
 
 pub mod world {
-    //! PORT-STUB: minimal stand-in for `src/world/root.zig` - only
-    //! `block.zig`'s `Block`, `Item` and the `Id` union, reduced to what
-    //! `stats.zig` touches: backing integers and display names.
+    //! `block.zig`'s `Block`, `Item` and `Id`, joined from the real
+    //! `rosebed-block` and `rosebed-item` ports.
 
-    /// PORT-STUB: `block.zig`'s `Block` (`enum(u8)` with a catch-all `_`).
+    use rosebed_block::block::Block as RegistryBlock;
+    use rosebed_item::item::Item as RegistryItem;
+
+    /// Compatibility newtype over `rosebed_block::block::Block` (the real
+    /// `block.zig` port). It only preserves this crate's public
+    /// `from_backing_int`/`backing_int` spellings; everything else forwards to
+    /// the registry.
     #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-    pub struct Block(u8);
+    pub struct Block(RegistryBlock);
+
+    macro_rules! block_ids {
+        ($($name:ident),* $(,)?) => {
+            impl Block {
+                $(
+                    #[allow(non_upper_case_globals)]
+                    pub const $name: Block = Block(RegistryBlock::$name);
+                )*
+            }
+        };
+    }
+
+    // The blocks `stats.zig` names, forwarded to the registry constants.
+    block_ids!(
+        air,
+        stone,
+        grass,
+        dirt,
+        cobblestone,
+        planks,
+        bedrock,
+        flowing_water,
+        stationary_water,
+        flowing_lava,
+        stationary_lava,
+        leaves,
+        mushroom_brown,
+        mushroom_red,
+        mob_spawner,
+        door_wood,
+        door_iron,
+        reed,
+        pumpkin,
+        jack_o_lantern,
+        trapdoor,
+    );
 
     impl Block {
-        pub const air: Block = Block(0);
-        pub const stone: Block = Block(1);
-        pub const grass: Block = Block(2);
-        pub const dirt: Block = Block(3);
-        pub const cobblestone: Block = Block(4);
-        pub const planks: Block = Block(5);
-        pub const bedrock: Block = Block(7);
-        pub const flowing_water: Block = Block(8);
-        pub const stationary_water: Block = Block(9);
-        pub const flowing_lava: Block = Block(10);
-        pub const stationary_lava: Block = Block(11);
-        pub const leaves: Block = Block(18);
-        pub const mushroom_brown: Block = Block(39);
-        pub const mushroom_red: Block = Block(40);
-        pub const mob_spawner: Block = Block(52);
-        pub const door_wood: Block = Block(64);
-        pub const door_iron: Block = Block(71);
-        pub const reed: Block = Block(83);
-        pub const pumpkin: Block = Block(86);
-        pub const jack_o_lantern: Block = Block(91);
-        pub const trapdoor: Block = Block(96);
-
         pub const fn from_backing_int(value: u8) -> Block {
-            Block(value)
+            Block(RegistryBlock::from_id(value))
         }
 
         pub const fn backing_int(self) -> u8 {
+            self.0.id()
+        }
+
+        const fn registry(self) -> RegistryBlock {
             self.0
         }
 
-        /// PORT-STUB: `Block.displayName` from `block.zig`, limited to the
-        /// vanilla name switch (metadata-dependent wool/slab names included).
-        /// Blocks without a vanilla name return `""`, exactly like the Zig
-        /// `vanillaName` default arm.
+        /// `Block.displayName` from `block.zig`, via the real registry.
         pub fn display_name(self, metadata: u8) -> &'static str {
-            match self.0 {
-                1 => "Stone",
-                2 => "Grass",
-                3 => "Dirt",
-                4 => "Cobblestone",
-                5 => "Wooden Planks",
-                6 => "Sapling",
-                7 => "Bedrock",
-                8 | 9 => "Water",
-                10 | 11 => "Lava",
-                12 => "Sand",
-                13 => "Gravel",
-                14 => "Gold Ore",
-                15 => "Iron Ore",
-                16 => "Coal Ore",
-                17 => "Wood",
-                18 => "Leaves",
-                19 => "Sponge",
-                20 => "Glass",
-                21 => "Lapis Lazuli Ore",
-                22 => "Lapis Lazuli Block",
-                23 => "Dispenser",
-                24 => "Sandstone",
-                25 => "Note Block",
-                26 => "Bed",
-                27 => "Powered Rail",
-                28 => "Detector Rail",
-                30 => "Cobweb",
-                35 => wool_names[usize::from(15 - (metadata & 15))],
-                37 => "Flower",
-                38 => "Rose",
-                39 | 40 => "Mushroom",
-                41 => "Block of Gold",
-                42 => "Block of Iron",
-                43 | 44 => slab_name(metadata),
-                45 => "Bricks",
-                46 => "TNT",
-                47 => "Bookshelf",
-                48 => "Moss Stone",
-                49 => "Obsidian",
-                50 => "Torch",
-                51 => "Fire",
-                52 => "Monster Spawner",
-                53 => "Wooden Stairs",
-                54 => "Chest",
-                55 => "Redstone Dust",
-                56 => "Diamond Ore",
-                57 => "Block of Diamond",
-                58 => "Crafting Table",
-                59 => "Crops",
-                60 => "Farmland",
-                61 | 62 => "Furnace",
-                63 => "Sign",
-                64 => "Wooden Door",
-                65 => "Ladder",
-                66 => "Rail",
-                67 => "Stone Stairs",
-                68 => "Sign",
-                69 => "Lever",
-                70 | 72 => "Pressure Plate",
-                71 => "Iron Door",
-                73 | 74 => "Redstone Ore",
-                75 | 76 => "Redstone Torch",
-                77 => "Button",
-                78 => "Snow",
-                79 => "Ice",
-                80 => "Snow",
-                81 => "Cactus",
-                82 => "Clay",
-                83 => "Sugar cane",
-                84 => "Jukebox",
-                85 => "Fence",
-                86 => "Pumpkin",
-                87 => "Netherrack",
-                88 => "Soul Sand",
-                89 => "Glowstone",
-                90 => "Portal",
-                91 => "Jack 'o' Lantern",
-                92 => "Cake",
-                93 | 94 => "Redstone Repeater",
-                95 => "Locked chest",
-                96 => "Trapdoor",
-                _ => "",
-            }
+            self.0.display_name(metadata)
         }
     }
 
-    const wool_names: [&str; 16] = [
-        "Black Wool",
-        "Red Wool",
-        "Green Wool",
-        "Brown Wool",
-        "Blue Wool",
-        "Purple Wool",
-        "Cyan Wool",
-        "Light Gray Wool",
-        "Gray Wool",
-        "Pink Wool",
-        "Lime Wool",
-        "Yellow Wool",
-        "Light Blue Wool",
-        "Magenta Wool",
-        "Orange Wool",
-        "Wool",
-    ];
-
-    fn slab_name(metadata: u8) -> &'static str {
-        match metadata {
-            1 => "Sandstone Slab",
-            2 => "Wooden Slab",
-            _ => "Stone Slab",
-        }
-    }
-
-    /// PORT-STUB: `item.zig`'s `Item` (`enum(u16)` with a catch-all `_`).
+    /// Compatibility newtype over `rosebed_item::item::Item` (the real
+    /// `item.zig` port), preserving `from_backing_int`/`backing_int`.
     #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-    pub struct Item(u16);
+    pub struct Item(RegistryItem);
 
     impl Item {
-        pub const diamond: Item = Item(264);
-        pub const stick: Item = Item(280);
+        pub const diamond: Item = Item(RegistryItem::diamond);
+        pub const stick: Item = Item(RegistryItem::stick);
 
         pub const fn from_backing_int(value: u16) -> Item {
-            Item(value)
+            Item(RegistryItem::from_raw(value))
         }
 
         pub const fn backing_int(self) -> u16 {
-            self.0
+            self.0.raw()
         }
 
-        /// PORT-STUB: `Item.displayName` from `item.zig`. Only the items this
-        /// crate's tests name have a local name; everything else is `""`.
+        /// `Item.displayName` from `item.zig`, via the real registry.
         pub fn display_name(self, metadata: u16) -> &'static str {
-            match self.0 {
-                264 => "Diamond",
-                280 => "Stick",
-                _ => {
-                    let _ = metadata;
-                    ""
-                }
-            }
+            self.0.display_name(metadata)
         }
 
-        /// PORT-STUB: `Item.isDamageable` (`maxDamage() > 0`). For vanilla
-        /// items that is true exactly for the tools, the armour, shears,
-        /// flint and steel and the fishing rod; custom registry entries are
-        /// not modelled.
+        /// `Item.isDamageable` (`maxDamage() > 0`) from `item.zig`.
         pub fn is_damageable(self) -> bool {
-            matches!(
-                self.0,
-                256..=258 // iron shovel/pickaxe/axe
-                    | 259 // flint and steel
-                    | 267..=279 // swords/shovels/pickaxes/axes, iron through diamond
-                    | 283..=286 // golden sword/shovel/pickaxe/axe
-                    | 290..=294 // hoes
-                    | 298..=317 // armour
-                    | 346 // fishing rod
-                    | 359 // shears
-            )
+            self.0.is_damageable()
+        }
+
+        const fn registry(self) -> RegistryItem {
+            self.0
         }
     }
 
-    /// PORT-STUB: `block.zig`'s `Id` union of a block or an item id.
+    /// `block.zig`'s `Id` union of a block or an item id.
+    ///
+    /// PORT-STUB: kept because `rosebed-block`'s `Id` is bound to its local
+    /// `item` stub while the real item registry lives in `rosebed-item`; this
+    /// union joins the two real ports.
     #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
     pub enum Id {
         Block(Block),
         Item(Item),
     }
-}
-
-pub mod achievements {
-    //! PORT-STUB: minimal stand-in for `src/game/achievements.zig`. Only the
-    //! `Id` enum, its declaration order (stat ids start at `stat_base`) and the
-    //! parent links `Stats.canUnlock` walks are modelled.
-
-    #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-    pub enum Id {
-        OpenInventory,
-        MineWood,
-        BuildWorkBench,
-        BuildPickaxe,
-        BuildFurnace,
-        AcquireIron,
-        BuildHoe,
-        MakeBread,
-        BakeCake,
-        BuildBetterPickaxe,
-        CookFish,
-        OnARail,
-        BuildSword,
-        KillEnemy,
-        KillCow,
-        FlyPig,
-    }
 
     impl Id {
-        pub const ALL: [Id; 16] = [
-            Id::OpenInventory,
-            Id::MineWood,
-            Id::BuildWorkBench,
-            Id::BuildPickaxe,
-            Id::BuildFurnace,
-            Id::AcquireIron,
-            Id::BuildHoe,
-            Id::MakeBread,
-            Id::BakeCake,
-            Id::BuildBetterPickaxe,
-            Id::CookFish,
-            Id::OnARail,
-            Id::BuildSword,
-            Id::KillEnemy,
-            Id::KillCow,
-            Id::FlyPig,
-        ];
-
-        pub fn index(self) -> usize {
-            self as usize
-        }
-
-        /// PORT-STUB: the `parent` field of `achievements.zig`'s `Def`; the
-        /// rest of the definition (key, title, description, icon, ...) is not
-        /// needed here.
-        pub fn def(self) -> Def {
-            Def {
-                parent: match self {
-                    Id::OpenInventory => None,
-                    Id::MineWood => Some(Id::OpenInventory),
-                    Id::BuildWorkBench => Some(Id::MineWood),
-                    Id::BuildPickaxe => Some(Id::BuildWorkBench),
-                    Id::BuildFurnace => Some(Id::BuildPickaxe),
-                    Id::AcquireIron => Some(Id::BuildFurnace),
-                    Id::BuildHoe => Some(Id::BuildWorkBench),
-                    Id::MakeBread => Some(Id::BuildHoe),
-                    Id::BakeCake => Some(Id::BuildHoe),
-                    Id::BuildBetterPickaxe => Some(Id::BuildPickaxe),
-                    Id::CookFish => Some(Id::BuildFurnace),
-                    Id::OnARail => Some(Id::AcquireIron),
-                    Id::BuildSword => Some(Id::BuildWorkBench),
-                    Id::KillEnemy => Some(Id::BuildSword),
-                    Id::KillCow => Some(Id::BuildSword),
-                    Id::FlyPig => Some(Id::KillCow),
-                },
+        /// The matching `rosebed-inventory` id, for the crafting tables.
+        pub(crate) fn registry(self) -> rosebed_inventory::inventory::Id {
+            match self {
+                Id::Block(block) => rosebed_inventory::inventory::Id::Block(block.registry()),
+                Id::Item(item) => rosebed_inventory::inventory::Id::Item(item.registry()),
             }
         }
-
-        pub fn stat_id(self) -> u32 {
-            stat_base + self.index() as u32
-        }
-    }
-
-    #[derive(Clone, Copy, Debug)]
-    pub struct Def {
-        pub parent: Option<Id>,
-    }
-
-    pub const stat_base: u32 = 5242880;
-
-    pub fn from_stat_id(id: u32) -> Option<Id> {
-        if id < stat_base {
-            return None;
-        }
-        let offset = id - stat_base;
-        Id::ALL.get(offset as usize).copied()
     }
 }
 
 pub mod crafting {
-    //! PORT-STUB: minimal stand-in for `src/game/crafting.zig`. Only the
-    //! craftable-output predicate is modelled, and only for the outputs the
-    //! carried-over tests use.
+    //! Adapter to `rosebed-inventory`'s port of `src/game/crafting.zig`. The
+    //! full recipe tables live in `rosebed_inventory::crafting`; this module
+    //! only maps this crate's [`world::Id`] into the inventory id space.
 
     use super::world;
 
     pub fn is_craftable(id: world::Id) -> bool {
-        match id {
-            world::Id::Block(block) => block == world::Block::planks,
-            world::Id::Item(item) => item == world::Item::stick,
-        }
+        rosebed_inventory::crafting::is_craftable(id.registry())
     }
 }
 
@@ -500,7 +306,7 @@ pub enum Kind {
     Depleted,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Key {
     General(General),
     Achievement(achievements::Id),
@@ -508,6 +314,19 @@ pub enum Key {
     Crafted(world::Id),
     Used(world::Id),
     Depleted(world::Id),
+}
+
+// `rosebed_achievements::achievements::Id` does not implement `Hash`, so `Key`
+// cannot derive it; hash the discriminant plus the same payload fields.
+impl Hash for Key {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        std::mem::discriminant(self).hash(state);
+        match self {
+            Key::General(general) => general.hash(state),
+            Key::Achievement(id) => (*id as u8).hash(state),
+            Key::Mined(id) | Key::Crafted(id) | Key::Used(id) | Key::Depleted(id) => id.hash(state),
+        }
+    }
 }
 
 pub fn key(kind: Kind, id: world::Id) -> Key {
@@ -1009,5 +828,33 @@ mod tests {
 
         assert!(tally.award(achievements::Id::MineWood));
         assert!(tally.has_achievement(achievements::Id::MineWood));
+    }
+
+    #[test]
+    fn the_world_adapter_forwards_to_the_real_registries() {
+        use rosebed_block::block::Block as RegistryBlock;
+        use rosebed_item::item::Item as RegistryItem;
+
+        assert_eq!(RegistryBlock::stone.id(), world::Block::stone.backing_int());
+        assert_eq!(
+            RegistryBlock::stone.display_name(0),
+            world::Block::stone.display_name(0)
+        );
+        assert_eq!(RegistryItem::stick.raw(), world::Item::stick.backing_int());
+        assert_eq!(
+            RegistryItem::stick.display_name(0),
+            world::Item::stick.display_name(0)
+        );
+
+        let pickaxe = world::Item::from_backing_int(257);
+        assert!(pickaxe.is_damageable());
+        assert!(!world::Item::diamond.is_damageable());
+    }
+
+    #[test]
+    fn crafting_uses_the_real_recipe_table() {
+        assert!(crafting::is_craftable(world::Id::Block(world::Block::planks)));
+        assert!(crafting::is_craftable(world::Id::Item(world::Item::stick)));
+        assert!(!crafting::is_craftable(world::Id::Block(world::Block::bedrock)));
     }
 }

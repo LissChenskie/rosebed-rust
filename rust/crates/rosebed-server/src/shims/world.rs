@@ -1,4 +1,4 @@
-//! The world-facing half of the server adapter.
+﻿//! The world-facing half of the server adapter.
 //!
 //! Block, item, chunk, chunk-payload, map, sign, note data and dimension types
 //! come from the real `rosebed-block`, `rosebed-item`, `rosebed-chunk`,
@@ -49,8 +49,8 @@ pub mod block {
     // The real block registry, ported in `rosebed-block`, is used directly.
     pub use rosebed_block::block::{
         bed_facing_from_yaw, bed_is_occupied, bed_pillow_bit, bed_step, door_facing_from_yaw,
-        door_hinge_step, door_open_bit, door_top_bit, is_rail, sign_post_facing_from_yaw, Block,
-        Material, Side,
+        door_hinge_step, door_is_top, door_open_bit, door_top_bit, is_rail,
+        sign_post_facing_from_yaw, trapdoor_open_bit, Block, Material, Side,
     };
 }
 
@@ -99,6 +99,7 @@ pub trait BlockConsts {
     const LEAVES: Block = Block::leaves;
     const WEB: Block = Block::web;
     const CROPS: Block = Block::crops;
+    const LADDER: Block = Block::ladder;
 }
 
 impl BlockConsts for Block {}
@@ -440,7 +441,7 @@ pub mod note {
 
     /// PORT-STUB: `rosebed-tiles`' note triggers take its own `World` shim;
     /// the server world is a different type, so the block-level bookkeeping is
-    /// kept here. This crate has no sound sink, so playback is dropped.
+    /// kept here. Playback goes through the real `rosebed-world` `play_note_at`.
     pub fn instrument_under(world_map: &World, pos: BlockPos) -> Instrument {
         match world_map.get_block(pos.offset(0, -1, 0)).material() {
             Material::Rock => Instrument::BassDrum,
@@ -461,10 +462,8 @@ pub mod note {
             return;
         }
         let instrument = instrument_under(world_map, pos);
-        let state = world_map.add_note(pos);
-        let _ = instrument;
-        let _ = state.note;
-        // PORT-STUB: no sound sink exists in this crate, so the note is silent.
+        let pitch = world_map.add_note(pos).note;
+        world_map.play_note_at(pos, instrument, pitch);
     }
 
     pub fn on_activated(world_map: &mut World, pos: BlockPos, id: Block) -> bool {
@@ -522,6 +521,10 @@ pub mod tnt {
 
 pub mod block_update {
     use super::*;
+    use super::block::{
+        bed_facing_from_yaw, bed_pillow_bit, bed_step, door_facing_from_yaw, door_hinge_step,
+        door_is_top, door_open_bit, door_top_bit, trapdoor_open_bit,
+    };
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub struct Placement {
@@ -546,13 +549,21 @@ pub mod block_update {
         }
     }
 
-    pub fn can_place_on_side(world_map: &World, _pos: BlockPos, id: Block, face: Side) -> bool {
-        let _ = (world_map, id, face);
-        // PORT-STUB: the real rules are `rosebed-block-update`'s
-        // `can_place_on_side`, but that crate is built on its own `World`/
-        // `Block` shims and cannot take this world. Placement is not refused
-        // here, matching the previous shim.
-        true
+    pub fn can_place_on_side(world_map: &World, pos: BlockPos, id: Block, face: Side) -> bool {
+        let _ = face;
+        if matches!(
+            id,
+            Block::LEVER | Block::BUTTON | Block::ladder | Block::TRAPDOOR
+        ) {
+            // PORT-STUB: the side-specific support rules (lever/button on a
+            // face, ladder backing, trapdoor facing) live in
+            // `rosebed-block-update`, which is built on its own `World`/
+            // `Block` shims and cannot take this world.
+            return true;
+        }
+        // The real `canPlaceAt` subset that only needs block queries is
+        // already ported against this world in `rosebed-world`.
+        rosebed_world::behavior_shims::block_update::can_place_at(world_map, pos, id)
     }
 
     pub fn placement_metadata(world_map: &World, pos: BlockPos, id: Block, face: Side, metadata: u8) -> u8 {
@@ -586,13 +597,30 @@ pub mod block_update {
     }
 
     pub fn toggle_door(world_map: &mut World, pos: BlockPos) {
+        let id = world_map.get_block(pos);
         let metadata = world_map.get_block_metadata(pos);
-        let _ = world_map.set_block_metadata_with_notify(pos, metadata ^ 4);
+
+        if door_is_top(metadata) {
+            if world_map.get_block(pos.offset(0, -1, 0)) == id {
+                toggle_door(world_map, pos.offset(0, -1, 0));
+            }
+            return;
+        }
+
+        if world_map.get_block(pos.offset(0, 1, 0)) == id {
+            world_map.set_block_metadata_with_notify(
+                pos.offset(0, 1, 0),
+                (metadata ^ door_open_bit) + door_top_bit,
+            );
+        }
+        world_map.set_block_metadata_with_notify(pos, metadata ^ door_open_bit);
+        world_map.play_door_toggle(pos);
     }
 
     pub fn toggle_trapdoor(world_map: &mut World, pos: BlockPos) {
         let metadata = world_map.get_block_metadata(pos);
-        let _ = world_map.set_block_metadata_with_notify(pos, metadata ^ 4);
+        world_map.set_block_metadata_with_notify(pos, metadata ^ trapdoor_open_bit);
+        world_map.play_door_toggle(pos);
     }
 
     pub fn can_place_door_at(world_map: &World, pos: BlockPos) -> bool {
@@ -706,7 +734,7 @@ pub mod block_update {
         if target != Block::AIR && target.material().is_solid() {
             return false;
         }
-        world_map.set_block_with_notify(pos, Block::from_id(poured.raw()));
+        world_map.set_block_with_notify(pos, Block::from_id(poured.id()));
         true
     }
 }
@@ -752,9 +780,13 @@ pub mod jukebox {
     use super::*;
 
     pub fn insert_record(world_map: &mut World, pos: BlockPos, record: Item) {
-        let _ = (world_map, pos, record);
-        // PORT-STUB: `rosebed-tiles`' jukebox takes its own `World` shim, and
-        // this crate has no sound sink for the record playback.
+        world_map.add_jukebox(pos).record = Some(record);
+        world_map.set_block_metadata_with_notify(pos, 1);
+        world_map.play_aux_sfx(
+            rosebed_world::world::AuxSfx::RecordPlay,
+            pos,
+            record.raw() as i32,
+        );
     }
 }
 

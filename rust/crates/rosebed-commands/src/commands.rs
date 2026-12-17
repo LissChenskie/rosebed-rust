@@ -348,13 +348,13 @@ pub fn resolve_id(raw: u32) -> Option<world::Id> {
     }
     if raw < 256 {
         let id = world::Block::from_id(raw as u8);
-        return id.tag_name().map(|_| world::Id::Block(id));
+        return id.is_vanilla().then_some(world::Id::Block(id));
     }
     if raw > u16::MAX as u32 {
         return None;
     }
-    let id = world::Item::from_id(raw as u16);
-    id.tag_name().map(|_| world::Id::Item(id))
+    let id = world::Item::from_raw(raw as u16);
+    id.is_vanilla().then_some(world::Id::Item(id))
 }
 
 pub fn resolve_block(raw: u32) -> Option<world::Block> {
@@ -362,10 +362,7 @@ pub fn resolve_block(raw: u32) -> Option<world::Block> {
         return None;
     }
     let id = world::Block::from_id(raw as u8);
-    if id.tag_name().is_none() {
-        return None;
-    }
-    Some(id)
+    id.is_vanilla().then_some(id)
 }
 
 fn verb_from_word(word: &str) -> Option<Verb> {
@@ -376,10 +373,10 @@ fn verb_from_word(word: &str) -> Option<Verb> {
 }
 
 pub fn resolve_name(name: &str) -> Option<world::Id> {
-    if let Some(id) = world::Item::from_name(name) {
+    if let Some(id) = world::Item::from_key(name) {
         return Some(world::Id::Item(id));
     }
-    if let Some(id) = world::Block::from_name(name) {
+    if let Some(id) = world::Block::from_key(name) {
         return Some(world::Id::Block(id));
     }
     None
@@ -471,7 +468,7 @@ fn parse_achievement<'a>(words: &mut Words<'a>) -> Result<'a> {
     let target = if target_text == "everything" {
         AchievementTarget::Everything
     } else {
-        match achievements::Id::from_name(target_text) {
+        match achievements::from_name(target_text) {
             Some(id) => AchievementTarget::One(id),
             None => return Result::MissingAchievement(target_text),
         }
@@ -512,7 +509,7 @@ fn parse_fill<'a>(words: &mut Words<'a>) -> Result<'a> {
             Some(id) => id,
             None => return Result::MissingBlock(id_text),
         },
-        Err(_) => match world::Block::from_name(id_text) {
+        Err(_) => match world::Block::from_key(id_text) {
             Some(id) => id,
             None => return Result::MissingBlock(id_text),
         },
@@ -674,337 +671,55 @@ fn parse_tp<'a>(words: &mut Words<'a>) -> Result<'a> {
 }
 
 // ---------------------------------------------------------------------------
-// PORT-STUB shims
+// `commands.zig`'s imports
 // ---------------------------------------------------------------------------
 //
-// `commands.zig` imports the `world` package and `achievements.zig`. Neither is
-// a dependency of this crate yet: the pieces already ported (`BlockPos`,
-// `Weather`) are re-exported from `rosebed-core`, and everything else this file
-// touches is reproduced below. Each stub is marked `PORT-STUB:`; replace it
-// with the real port when it lands.
+// `commands.zig` imports the `world` package and `achievements.zig`. Both are
+// real ports in the workspace now, so the modules below only re-export the
+// pieces this file touches under the names the Zig source uses.
 
-/// PORT-STUB: stand-in for the `world` package root (`src/world/root.zig`),
-/// narrowed to what `commands.zig` uses: `BlockPos`, `Weather`, `Block`,
-/// `Item` and `Id`.
+/// The `world` package root (`src/world/root.zig`), narrowed to what
+/// `commands.zig` uses: `BlockPos`, `Weather`, `Block`, `Item` and `Id`.
 pub mod world {
+    pub use rosebed_block::block::Block;
     pub use rosebed_core::world::block_pos::BlockPos;
     pub use rosebed_core::world::weather::Weather;
-
-    /// PORT-STUB: `block.zig`'s `Id`, the union of a block id or an item id.
-    /// `commands.zig` only ever constructs and compares the two arms.
-    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-    pub enum Id {
-        Block(Block),
-        Item(Item),
-    }
-
-    /// PORT-STUB: builds a newtype standing in for one of `block.zig`'s /
-    /// `item.zig`'s non-exhaustive `enum(u8/u16) { ..., _ }` enums, together
-    /// with the tag-name table `std.enums.tagName` / `std.meta.stringToEnum`
-    /// consult.
-    macro_rules! named_id {
-        ($name:ident, $table:ident, $repr:ty, $($variant:ident = $value:expr),* $(,)?) => {
-            #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-            pub struct $name($repr);
-
-            impl $name {
-                pub const fn from_id(id: $repr) -> $name {
-                    $name(id)
-                }
-
-                pub const fn id(self) -> $repr {
-                    self.0
-                }
-
-                /// `std.enums.tagName`: the field name, or `None` when the
-                /// backing value is not a named variant.
-                pub fn tag_name(self) -> Option<&'static str> {
-                    $table
-                        .iter()
-                        .find(|(id, _)| *id == self.0)
-                        .map(|(_, name)| *name)
-                }
-
-                /// `std.meta.stringToEnum`: exact field-name lookup.
-                pub fn from_name(name: &str) -> Option<$name> {
-                    $table
-                        .iter()
-                        .find(|(_, entry)| *entry == name)
-                        .map(|(id, _)| $name(*id))
-                }
-            }
-
-            const $table: &[($repr, &str)] = &[$(($value, stringify!($variant))),*];
-        };
-    }
-
-    // Same names, values and order as the Zig `Block` enum.
-    named_id!(
-        Block,
-        NAMED_BLOCKS,
-        u8,
-        air = 0,
-        stone = 1,
-        grass = 2,
-        dirt = 3,
-        cobblestone = 4,
-        planks = 5,
-        sapling = 6,
-        bedrock = 7,
-        flowing_water = 8,
-        stationary_water = 9,
-        flowing_lava = 10,
-        stationary_lava = 11,
-        sand = 12,
-        gravel = 13,
-        ore_gold = 14,
-        ore_iron = 15,
-        ore_coal = 16,
-        log = 17,
-        leaves = 18,
-        sponge = 19,
-        glass = 20,
-        ore_lapis = 21,
-        block_lapis = 22,
-        dispenser = 23,
-        sandstone = 24,
-        note_block = 25,
-        bed = 26,
-        rail_powered = 27,
-        rail_detector = 28,
-        piston_sticky = 29,
-        web = 30,
-        ladder = 65,
-        tall_grass = 31,
-        crops = 59,
-        farmland = 60,
-        fence = 85,
-        locked_chest = 95,
-        dead_bush = 32,
-        piston = 33,
-        piston_head = 34,
-        wool = 35,
-        piston_moving = 36,
-        dandelion = 37,
-        rose = 38,
-        mushroom_brown = 39,
-        mushroom_red = 40,
-        block_gold = 41,
-        block_iron = 42,
-        slab_double = 43,
-        slab = 44,
-        brick = 45,
-        tnt = 46,
-        bookshelf = 47,
-        cobblestone_mossy = 48,
-        obsidian = 49,
-        torch = 50,
-        fire = 51,
-        mob_spawner = 52,
-        stairs_wood = 53,
-        chest = 54,
-        redstone_wire = 55,
-        ore_diamond = 56,
-        block_diamond = 57,
-        workbench = 58,
-        furnace = 61,
-        burning_furnace = 62,
-        sign_post = 63,
-        door_wood = 64,
-        rail = 66,
-        stairs_cobblestone = 67,
-        wall_sign = 68,
-        lever = 69,
-        pressure_plate_stone = 70,
-        door_iron = 71,
-        pressure_plate_planks = 72,
-        ore_redstone = 73,
-        ore_redstone_glowing = 74,
-        torch_redstone_off = 75,
-        torch_redstone_on = 76,
-        button = 77,
-        snow_layer = 78,
-        ice = 79,
-        snow_block = 80,
-        cactus = 81,
-        clay = 82,
-        reed = 83,
-        jukebox = 84,
-        pumpkin = 86,
-        netherrack = 87,
-        soul_sand = 88,
-        glowstone = 89,
-        portal = 90,
-        jack_o_lantern = 91,
-        cake = 92,
-        repeater_off = 93,
-        repeater_on = 94,
-        trapdoor = 96,
-    );
-
-    // Same names, values and order as the Zig `Item` enum.
-    named_id!(
-        Item,
-        NAMED_ITEMS,
-        u16,
-        shovel_iron = 256,
-        pickaxe_iron = 257,
-        axe_iron = 258,
-        flint_and_steel = 259,
-        apple = 260,
-        bow = 261,
-        arrow = 262,
-        coal = 263,
-        diamond = 264,
-        ingot_iron = 265,
-        ingot_gold = 266,
-        sword_iron = 267,
-        sword_wood = 268,
-        shovel_wood = 269,
-        pickaxe_wood = 270,
-        axe_wood = 271,
-        sword_stone = 272,
-        shovel_stone = 273,
-        pickaxe_stone = 274,
-        axe_stone = 275,
-        sword_diamond = 276,
-        shovel_diamond = 277,
-        pickaxe_diamond = 278,
-        axe_diamond = 279,
-        stick = 280,
-        bowl = 281,
-        mushroom_stew = 282,
-        sword_gold = 283,
-        shovel_gold = 284,
-        pickaxe_gold = 285,
-        axe_gold = 286,
-        string = 287,
-        feather = 288,
-        gunpowder = 289,
-        hoe_wood = 290,
-        hoe_stone = 291,
-        hoe_iron = 292,
-        hoe_diamond = 293,
-        hoe_gold = 294,
-        seeds = 295,
-        wheat = 296,
-        bread = 297,
-        helmet_leather = 298,
-        chestplate_leather = 299,
-        leggings_leather = 300,
-        boots_leather = 301,
-        helmet_chain = 302,
-        chestplate_chain = 303,
-        leggings_chain = 304,
-        boots_chain = 305,
-        helmet_iron = 306,
-        chestplate_iron = 307,
-        leggings_iron = 308,
-        boots_iron = 309,
-        helmet_diamond = 310,
-        chestplate_diamond = 311,
-        leggings_diamond = 312,
-        boots_diamond = 313,
-        helmet_gold = 314,
-        chestplate_gold = 315,
-        leggings_gold = 316,
-        boots_gold = 317,
-        flint = 318,
-        pork_raw = 319,
-        pork_cooked = 320,
-        painting = 321,
-        apple_gold = 322,
-        sign = 323,
-        door_wood = 324,
-        bucket = 325,
-        bucket_water = 326,
-        bucket_lava = 327,
-        minecart = 328,
-        saddle = 329,
-        door_iron = 330,
-        redstone = 331,
-        snowball = 332,
-        boat = 333,
-        leather = 334,
-        bucket_milk = 335,
-        brick = 336,
-        clay_ball = 337,
-        reed = 338,
-        paper = 339,
-        book = 340,
-        slime_ball = 341,
-        minecart_chest = 342,
-        minecart_furnace = 343,
-        egg = 344,
-        compass = 345,
-        fishing_rod = 346,
-        clock = 347,
-        glowstone_dust = 348,
-        fish_raw = 349,
-        fish_cooked = 350,
-        dye = 351,
-        bone = 352,
-        sugar = 353,
-        cake = 354,
-        bed = 355,
-        repeater = 356,
-        cookie = 357,
-        map = 358,
-        shears = 359,
-        record_13 = 2256,
-        record_cat = 2257,
-    );
+    pub use rosebed_item::item::Item;
+    /// The world's id union, over the real `Block` and `Item` ports
+    /// (`rosebed-block::block` and `rosebed-item::item`).
+    pub use rosebed_world::stack_shim::Id;
 }
 
-/// PORT-STUB: stand-in for `src/game/achievements.zig`, of which
-/// `commands.zig` only uses the id enum: it matches command text against the
-/// Zig tag names.
+/// `src/game/achievements.zig`, of which `commands.zig` only uses the id enum:
+/// it matches command text against the Zig tag names.
 pub mod achievements {
-    /// PORT-STUB: `achievements.zig`'s `Id` (`enum(u8)`), same names and
-    /// order. None of the definition table is needed by the parser.
-    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-    pub enum Id {
-        OpenInventory,
-        MineWood,
-        BuildWorkBench,
-        BuildPickaxe,
-        BuildFurnace,
-        AcquireIron,
-        BuildHoe,
-        MakeBread,
-        BakeCake,
-        BuildBetterPickaxe,
-        CookFish,
-        OnARail,
-        BuildSword,
-        KillEnemy,
-        KillCow,
-        FlyPig,
-    }
+    pub use rosebed_achievements::achievements::Id;
 
-    impl Id {
-        /// `std.meta.stringToEnum`: exact field-name lookup.
-        pub fn from_name(name: &str) -> Option<Id> {
-            Some(match name {
-                "open_inventory" => Id::OpenInventory,
-                "mine_wood" => Id::MineWood,
-                "build_work_bench" => Id::BuildWorkBench,
-                "build_pickaxe" => Id::BuildPickaxe,
-                "build_furnace" => Id::BuildFurnace,
-                "acquire_iron" => Id::AcquireIron,
-                "build_hoe" => Id::BuildHoe,
-                "make_bread" => Id::MakeBread,
-                "bake_cake" => Id::BakeCake,
-                "build_better_pickaxe" => Id::BuildBetterPickaxe,
-                "cook_fish" => Id::CookFish,
-                "on_a_rail" => Id::OnARail,
-                "build_sword" => Id::BuildSword,
-                "kill_enemy" => Id::KillEnemy,
-                "kill_cow" => Id::KillCow,
-                "fly_pig" => Id::FlyPig,
-                _ => return None,
-            })
-        }
+    /// The Zig tag name of every id, in `std.enums.values(Id)` order.
+    const TAGS: [&str; 16] = [
+        "open_inventory",
+        "mine_wood",
+        "build_work_bench",
+        "build_pickaxe",
+        "build_furnace",
+        "acquire_iron",
+        "build_hoe",
+        "make_bread",
+        "bake_cake",
+        "build_better_pickaxe",
+        "cook_fish",
+        "on_a_rail",
+        "build_sword",
+        "kill_enemy",
+        "kill_cow",
+        "fly_pig",
+    ];
+
+    /// `std.meta.stringToEnum(Id, name)`: exact tag-name lookup.
+    pub fn from_name(name: &str) -> Option<Id> {
+        TAGS.iter()
+            .position(|tag| *tag == name)
+            .map(|index| Id::ALL[index])
     }
 }
 
@@ -1097,7 +812,7 @@ mod tests {
         );
         assert_eq!(
             Result::Give(Give {
-                id: world::Id::Item(world::Item::from_id(264)),
+                id: world::Id::Item(world::Item::from_raw(264)),
                 count: 64,
             }),
             parse("/give diamond 300")
@@ -1141,6 +856,49 @@ mod tests {
     }
 
     #[test]
+    fn achievement_names_use_the_zig_tags_of_the_real_ids() {
+        assert_eq!(
+            Some(achievements::Id::OpenInventory),
+            achievements::from_name("open_inventory")
+        );
+        assert_eq!(
+            Some(achievements::Id::BuildWorkBench),
+            achievements::from_name("build_work_bench")
+        );
+        assert_eq!(
+            Some(achievements::Id::FlyPig),
+            achievements::from_name("fly_pig")
+        );
+        // `std.meta.stringToEnum` matches tag names, not the lang keys.
+        assert_eq!(None, achievements::from_name("openInventory"));
+        assert_eq!(None, achievements::from_name("nope"));
+
+        assert_eq!(
+            Result::Achievement(Achievement {
+                method: AchievementMethod::Grant,
+                target: AchievementTarget::One(achievements::Id::MineWood),
+            }),
+            parse("/achievement grant mine_wood")
+        );
+        assert_eq!(
+            Result::Achievement(Achievement {
+                method: AchievementMethod::Revoke,
+                target: AchievementTarget::Everything,
+            }),
+            parse("/achievement revoke everything")
+        );
+        assert_eq!(
+            Result::MissingAchievement("nope"),
+            parse("/achievement grant nope")
+        );
+        assert_eq!(
+            Result::UnknownMethod("either \"grant\" or \"revoke\""),
+            parse("/achievement nope everything")
+        );
+        assert_eq!(Result::Nothing, parse("/achievement grant"));
+    }
+
+    #[test]
     fn lines_that_are_not_commands_parse_to_nothing() {
         assert_eq!(Result::Nothing, parse("time add 1000"));
         assert_eq!(Result::Nothing, parse("/"));
@@ -1157,7 +915,7 @@ mod tests {
             resolve_id(1)
         );
         assert_eq!(
-            Some(world::Id::Item(world::Item::from_id(256))),
+            Some(world::Id::Item(world::Item::from_raw(256))),
             resolve_id(256)
         );
         assert_eq!(None, resolve_id(255));
@@ -1169,7 +927,7 @@ mod tests {
 
         // Items win when a name exists in both registries (`bed`, `cake`, ...).
         assert_eq!(
-            Some(world::Id::Item(world::Item::from_id(355))),
+            Some(world::Id::Item(world::Item::from_raw(355))),
             resolve_name("bed")
         );
         assert_eq!(

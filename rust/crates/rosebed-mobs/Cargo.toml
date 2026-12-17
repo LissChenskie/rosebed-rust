@@ -14,6 +14,7 @@ rosebed-entity-fx = { path = "../rosebed-entity-fx" }
 rosebed-game-physics = { path = "../rosebed-game-physics" }
 rosebed-light = { path = "../rosebed-light" }
 rosebed-net = { path = "../rosebed-net" }
+rosebed-pathfinder = { path = "../rosebed-pathfinder" }
 rosebed-player = { path = "../rosebed-player" }
 rosebed-world = { path = "../rosebed-world" }
 rosebed-worldgen = { path = "../rosebed-worldgen" }

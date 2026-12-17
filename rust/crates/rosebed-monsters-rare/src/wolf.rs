@@ -760,9 +760,10 @@ impl Wolf {
         let bbox = self.pack_box();
         let mut pack = entities.of::<Wolf>(mob::wolf);
         while let Some(other) = pack.next() {
-            if std::ptr::eq(other, self) {
+            if other as *const Wolf == self as *const Wolf {
                 continue;
             }
+            let other = unsafe { &mut *other };
             if !bbox.intersects(other.animal.base.bounding_box()) {
                 continue;
             }
@@ -780,6 +781,7 @@ impl Wolf {
         let mut found: i32 = 0;
         let mut counting = entities.of::<crate::shim::sheep::Sheep>(mob::sheep);
         while let Some(sheep) = counting.next() {
+            let sheep = unsafe { &*sheep };
             if bbox.intersects(sheep.animal.base.bounding_box()) {
                 found += 1;
             }
@@ -791,6 +793,7 @@ impl Wolf {
         let mut chosen = rand.next_int_bound(found);
         let mut walking = entities.of::<crate::shim::sheep::Sheep>(mob::sheep);
         while let Some(sheep) = walking.next() {
+            let sheep = unsafe { &mut *sheep };
             if !bbox.intersects(sheep.animal.base.bounding_box()) {
                 continue;
             }
@@ -937,6 +940,7 @@ pub fn alert_owned(
 
     let mut pack = entities.of::<Wolf>(mob::wolf);
     while let Some(wolf) = pack.next() {
+        let wolf = unsafe { &mut *wolf };
         if !bbox.intersects(wolf.animal.base.bounding_box()) {
             continue;
         }

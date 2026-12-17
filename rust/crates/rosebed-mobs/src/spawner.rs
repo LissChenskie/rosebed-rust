@@ -810,36 +810,27 @@ impl NightSpawn {
     ];
 }
 
-fn reaches_sleeper(
-    gpa: Gpa,
-    world_map: &World,
-    animal: &Animal,
-    sleeper: Vec3,
-) -> MobResult<bool> {
-    let Some(mut path) = pathfinder::to_position(
-        gpa,
+fn reaches_sleeper(world_map: &World, animal: &Animal, sleeper: Vec3) -> bool {
+    let Some(path) = pathfinder::to_position(
         world_map,
-        animal.path_mob(),
+        &animal.path_mob(),
         sleeper.x,
         sleeper.y,
         sleeper.z,
         NIGHT_SPAWN_PATH_REACH,
-    )?
-    else {
-        return Ok(false);
+    ) else {
+        return false;
     };
 
-    let reached = if path.points.len() <= 1 {
-        false
-    } else if let Some(last) = path.destination() {
-        (last.x as f64 - sleeper.x).abs() < NIGHT_BEDSIDE_REACH
-            && (last.z as f64 - sleeper.z).abs() < NIGHT_BEDSIDE_REACH
-            && (last.y as f64 - sleeper.y).abs() < NIGHT_BEDSIDE_REACH
-    } else {
-        false
+    if path.points.len() <= 1 {
+        return false;
+    }
+    let Some(last) = path.destination() else {
+        return false;
     };
-    path.deinit(gpa);
-    Ok(reached)
+    (last.x as f64 - sleeper.x).abs() < NIGHT_BEDSIDE_REACH
+        && (last.z as f64 - sleeper.z).abs() < NIGHT_BEDSIDE_REACH
+        && (last.y as f64 - sleeper.y).abs() < NIGHT_BEDSIDE_REACH
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -867,7 +858,7 @@ fn place_night_spawn(
             if !spawned.can_spawn_here(world_map, rand) {
                 return Ok(false);
             }
-            if !reaches_sleeper(gpa, world_map, &spawned.animal, sleeper)? {
+            if !reaches_sleeper(world_map, &spawned.animal, sleeper) {
                 return Ok(false);
             }
             spawned.animal.face_yaw(0.0);
@@ -888,7 +879,7 @@ fn place_night_spawn(
             if !spawned.can_spawn_here(world_map, rand) {
                 return Ok(false);
             }
-            if !reaches_sleeper(gpa, world_map, &spawned.animal, sleeper)? {
+            if !reaches_sleeper(world_map, &spawned.animal, sleeper) {
                 return Ok(false);
             }
             spawned.animal.face_yaw(0.0);
@@ -906,7 +897,7 @@ fn place_night_spawn(
             if !spawned.can_spawn_here(world_map, rand) {
                 return Ok(false);
             }
-            if !reaches_sleeper(gpa, world_map, &spawned.animal, sleeper)? {
+            if !reaches_sleeper(world_map, &spawned.animal, sleeper) {
                 return Ok(false);
             }
             spawned.animal.face_yaw(0.0);

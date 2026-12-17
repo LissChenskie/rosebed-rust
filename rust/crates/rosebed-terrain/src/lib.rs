@@ -4,10 +4,11 @@
 //! `src/world/gen/generator.zig` operation for operation. Generation runs on
 //! the real workspace ports (`rosebed-block`, `rosebed-chunk`,
 //! `rosebed-worldgen`); the feature, decoration and nether passes are adapted
-//! onto their real crates in [`shim`]. Only the `World` container (this crate
-//! sits below `rosebed-world`) and the density `fill` loop (the real one is
-//! typed to a reduced block enum) remain local, each marked `PORT-STUB` with
-//! the exact reason.
+//! onto their real crates in [`shim`]. What remains local is forced by the
+//! dependency graph: the `World` container (this crate sits below
+//! `rosebed-world`, `rosebed-light` and `rosebed-save`) and the `Chunk::new`
+//! constructor adapter (kept for the crates above that call it). Each is
+//! marked `PORT-STUB` with the exact reason.
 
 pub mod generator;
 pub mod shim;

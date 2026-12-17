@@ -1,73 +1,75 @@
-//! PORT-STUB: minimal stand-in for `src/world/pathfinder.zig`.
+//! Thin adapter onto the real `rosebed-pathfinder` port.
 //!
-//! `rosebed-pathfinder` is the real A* port, but `to_position`/`to_block` take
-//! that crate's own internal `World`/`Block` shims (it cannot name
-//! `rosebed-world::World`), so it cannot be driven from this crate. Its `Path`
-//! also lacks the `Clone`/`Debug` derives this crate's `Animal` needs.
-//!
-//! The search is replaced by a straight-line path to the requested point.
-//! That is enough for the shimmed chase code to walk a mob toward its target
-//! across open ground.
+//! `rosebed-pathfinder` is the port of `src/world/pathfinder.zig` and is driven
+//! by `rosebed-world::World`, so its A* search can be used directly. Its `Path`
+//! does not derive `Clone`/`Debug` while this crate's `Animal` does, so [`Path`]
+//! is a tiny local wrapper adding those derives and the `Option`-returning
+//! `position` the carried-over animal code expects.
 
 use rosebed_core::math::Vec3;
+use rosebed_core::world::block_pos::BlockPos;
+use rosebed_pathfinder::pathfinder;
 
 use crate::shims::world::World;
 
-#[derive(Clone, Copy, Debug)]
-pub struct Mob {
-    pub min_x: f64,
-    pub min_y: f64,
-    pub min_z: f64,
-    pub width: f32,
-    pub height: f32,
+pub use rosebed_pathfinder::pathfinder::Mob;
+
+/// Adapter over the real A* path.
+pub struct Path(pathfinder::Path);
+
+impl Clone for Path {
+    fn clone(&self) -> Path {
+        Path(pathfinder::Path {
+            points: self.0.points.clone(),
+            index: self.0.index,
+        })
+    }
 }
 
-#[derive(Clone, Debug, Default)]
-pub struct Path {
-    positions: Vec<Vec3>,
-    index: usize,
+impl std::fmt::Debug for Path {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Path")
+            .field("points", &self.0.points)
+            .field("index", &self.0.index)
+            .finish()
+    }
 }
 
 impl Path {
-    pub fn position(&self, _mob: Mob) -> Option<Vec3> {
-        self.positions.get(self.index).copied()
+    pub fn position(&self, mob: Mob) -> Option<Vec3> {
+        if self.0.is_finished() {
+            return None;
+        }
+        Some(self.0.position(&mob))
     }
 
     pub fn increment_index(&mut self) {
-        self.index += 1;
+        self.0.increment_index();
     }
 
     pub fn is_finished(&self) -> bool {
-        self.index >= self.positions.len()
+        self.0.is_finished()
     }
 
+    /// `Path.deinit` frees `points` in the Zig original; Rust's `Drop` does
+    /// that automatically, so this only resets the wrapper for reuse.
     pub fn deinit(&mut self) {
-        self.positions.clear();
+        self.0.points.clear();
+        self.0.index = 0;
     }
 }
 
 pub fn to_position(
-    _world_map: &World,
-    _mob: Mob,
+    world_map: &World,
+    mob: Mob,
     x: f64,
     y: f64,
     z: f64,
-    _range: f32,
+    range: f32,
 ) -> Option<Path> {
-    Some(Path {
-        positions: vec![Vec3::new(x, y, z)],
-        index: 0,
-    })
+    pathfinder::to_position(world_map, &mob, x, y, z, range).map(Path)
 }
 
-pub fn to_block(
-    _world_map: &World,
-    _mob: Mob,
-    target: rosebed_core::world::block_pos::BlockPos,
-    _range: f32,
-) -> Option<Path> {
-    Some(Path {
-        positions: vec![target.to_vec3()],
-        index: 0,
-    })
+pub fn to_block(world_map: &World, mob: Mob, target: BlockPos, range: f32) -> Option<Path> {
+    pathfinder::to_block(world_map, &mob, target, range).map(Path)
 }

@@ -1,252 +1,49 @@
 //! Port of `src/game/Window.zig`.
 //!
-//! The Zig file only depends on `world` (`Stack`, `Id`, `item.ArmorSlot`),
-//! `Inventory.zig` and `crafting.zig`. None of those are ported into this
-//! crate yet, so the `world`, `inventory` and `crafting` modules below are
-//! local PORT-STUB shims that model exactly the pieces this file uses.
+//! The Zig file depends on `world` (`Stack`, `Id`, `item.ArmorSlot`),
+//! `Inventory.zig` and `crafting.zig`. All of those are ported in
+//! `rosebed-inventory`, which re-exports the real `rosebed-block` /
+//! `rosebed-item` registries and carries the `Id`/`Stack` pair from
+//! `src/world/block.zig`. The `world`, `inventory` and `crafting` modules
+//! below re-export that work so the port keeps the Zig module layout.
 
 use self::inventory::Inventory;
 use self::world::item::{ArmorSlot, Item};
 use self::world::{Id, Stack};
 
 // ---------------------------------------------------------------------------
-// PORT-STUB shims
+// Re-exports of the ported `world`, `Inventory` and `crafting` modules
 // ---------------------------------------------------------------------------
 
-// PORT-STUB: `src/world/block.zig` + `src/world/item.zig` (the parts of
-// `world` that Window.zig touches). `Block` and `Item` keep the real numeric
-// ids but only the variants used by this file are named. `Item::armor` /
-// `Item::max_stack_size` only model the items Window.zig's tests exercise;
-// everything else falls back to the vanilla defaults.
+/// The `world` types Window.zig uses: `Id`/`Stack` and `item.ArmorSlot`.
+///
+/// `rosebed-block`'s own `Id`/`Stack` are still bound to its stub item
+/// module, so `rosebed-inventory` mirrors them on top of the real
+/// `rosebed-block` / `rosebed-item` registries; the types below are those
+/// mirrored ones.
 pub mod world {
-    // PORT-STUB: `world.Block` (`src/world/block.zig`).
-    #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-    pub struct Block(pub u8);
+    pub use rosebed_inventory::inventory::{Block, Id, Item, Stack};
 
-    impl Block {
-        pub const STONE: Block = Block(1);
-        pub const DIRT: Block = Block(3);
-        pub const SAND: Block = Block(12);
-        pub const PUMPKIN: Block = Block(86);
-    }
-
-    // PORT-STUB: `world.item` (`src/world/item.zig`).
     pub mod item {
-        // PORT-STUB: `world.Item` (`src/world/item.zig`).
-        #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-        pub struct Item(pub u16);
-
-        impl Item {
-            pub const HELMET_IRON: Item = Item(306);
-            pub const MAP: Item = Item(358);
-
-            // PORT-STUB: `Item.armor`: only the armour Window.zig's tests
-            // touch is modelled.
-            pub fn armor(self) -> Option<Armor> {
-                if self == Item::HELMET_IRON {
-                    Some(Armor {
-                        slot: ArmorSlot::Helmet,
-                    })
-                } else {
-                    None
-                }
-            }
-
-            // PORT-STUB: `Item.maxStackSize`: the registry-driven original is
-            // collapsed to the vanilla defaults for the modelled items.
-            pub fn max_stack_size(self) -> u8 {
-                if self == Item::HELMET_IRON || self == Item::MAP {
-                    1
-                } else {
-                    64
-                }
-            }
-        }
-
-        // PORT-STUB: `world.item.ArmorSlot`.
-        #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default)]
-        #[repr(u8)]
-        pub enum ArmorSlot {
-            #[default]
-            Helmet = 0,
-            Chestplate = 1,
-            Leggings = 2,
-            Boots = 3,
-        }
-
-        impl ArmorSlot {
-            /// Mirrors `@fromBackingInt` over the `enum(u2)`.
-            pub fn from_backing_int(value: u8) -> ArmorSlot {
-                match value {
-                    0 => ArmorSlot::Helmet,
-                    1 => ArmorSlot::Chestplate,
-                    2 => ArmorSlot::Leggings,
-                    3 => ArmorSlot::Boots,
-                    _ => panic!("invalid ArmorSlot backing int"),
-                }
-            }
-        }
-
-        // PORT-STUB: `world.item.Armor` (only the field Window.zig uses).
-        #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-        pub struct Armor {
-            pub slot: ArmorSlot,
-        }
-    }
-
-    // PORT-STUB: `world.Id`.
-    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-    pub enum Id {
-        Block(Block),
-        Item(item::Item),
-    }
-
-    impl Id {
-        pub fn eql(self, other: Id) -> bool {
-            self == other
-        }
-
-        pub fn max_stack_size(self) -> u8 {
-            match self {
-                Id::Block(_) => 64,
-                Id::Item(id) => id.max_stack_size(),
-            }
-        }
-    }
-
-    // PORT-STUB: `world.Stack`.
-    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-    pub struct Stack {
-        pub id: Id,
-        pub count: u8,
-        pub meta: u16,
-    }
-
-    impl Stack {
-        pub fn new(id: Id, count: u8) -> Stack {
-            Stack {
-                id,
-                count,
-                meta: 0,
-            }
-        }
+        pub use rosebed_inventory::inventory::{ArmorSlot, Item};
     }
 }
 
-// PORT-STUB: `src/game/Inventory.zig`, limited to what Window.zig uses.
+/// Re-export of `src/game/Inventory.zig`'s port.
 pub mod inventory {
-    use super::world::{Id, Stack, item::ArmorSlot};
-
-    // PORT-STUB: `Inventory.zig`. `selected` is omitted because Window.zig
-    // never touches it.
-    #[derive(Clone, Debug)]
-    pub struct Inventory {
-        pub slots: [Option<Stack>; Inventory::SIZE],
-        pub armor: [Option<Stack>; Inventory::ARMOR_SIZE],
-    }
-
-    impl Default for Inventory {
-        fn default() -> Inventory {
-            Inventory {
-                slots: std::array::from_fn(|_| None),
-                armor: std::array::from_fn(|_| None),
-            }
-        }
-    }
-
-    impl Inventory {
-        pub const HOTBAR_SIZE: usize = 9;
-        pub const SIZE: usize = 36;
-        pub const ARMOR_SIZE: usize = 4;
-
-        // PORT-STUB: `Inventory.fitsArmorSlot`: the item-armour lookup is
-        // provided by the `world` shim above.
-        pub fn fits_armor_slot(stack: Stack, slot: ArmorSlot) -> bool {
-            match stack.id {
-                Id::Block(id) => id == super::world::Block::PUMPKIN && slot == ArmorSlot::Helmet,
-                Id::Item(id) => match id.armor() {
-                    Some(armor) => armor.slot == slot,
-                    None => false,
-                },
-            }
-        }
-
-        /// Ported faithfully from `Inventory.mergeStack`.
-        pub fn merge_stack(targets: &[*mut Option<Stack>], moving: &mut Stack) {
-            let limit = moving.id.max_stack_size();
-
-            if limit > 1 {
-                for target in targets {
-                    if moving.count == 0 {
-                        break;
-                    }
-                    // SAFETY: every target points at a live inventory slot for
-                    // the duration of the window that owns it.
-                    if let Some(existing) = unsafe { &mut **target } {
-                        if !existing.id.eql(moving.id) || existing.meta != moving.meta {
-                            continue;
-                        }
-
-                        let total = existing.count as u16 + moving.count as u16;
-                        if total <= limit as u16 {
-                            existing.count = total as u8;
-                            moving.count = 0;
-                        } else if existing.count < limit {
-                            moving.count -= limit - existing.count;
-                            existing.count = limit;
-                        }
-                    }
-                }
-            }
-
-            if moving.count == 0 {
-                return;
-            }
-            for target in targets {
-                // SAFETY: see above.
-                if unsafe { (**target).is_some() } {
-                    continue;
-                }
-                unsafe { **target = Some(*moving) };
-                moving.count = 0;
-                return;
-            }
-        }
-    }
+    pub use rosebed_inventory::inventory::*;
 }
 
-// PORT-STUB: `src/game/crafting.zig`, limited to what Window.zig uses.
+/// Re-export of `src/game/crafting.zig`'s port.
 pub mod crafting {
-    use super::world::Stack;
-
-    // PORT-STUB: `crafting.findMatch`.
-    //
-    // The recipe tables of `crafting.zig` are not ported here. Window.zig's
-    // own tests only look up grids that are entirely empty, and the real
-    // `findMatch` returns null for those, so this keeps their behavior.
-    pub fn find_match(grid: &[Option<Stack>], size: u8) -> Option<Stack> {
-        let _ = (grid, size);
-        None
-    }
-
-    /// Ported faithfully from `crafting.consume`.
-    pub fn consume(grid: &mut [Option<Stack>]) {
-        for slot in grid {
-            if let Some(stack) = slot {
-                stack.count -= 1;
-                if stack.count == 0 {
-                    *slot = None;
-                }
-            }
-        }
-    }
+    pub use rosebed_inventory::crafting::{consume, find_match};
 }
 
 // ---------------------------------------------------------------------------
 // Window
 // ---------------------------------------------------------------------------
 
-pub const PLAYER_SLOT_COUNT: usize = Inventory::SIZE;
+pub const PLAYER_SLOT_COUNT: usize = inventory::size;
 
 pub const MAX_SLOTS: usize = 90;
 pub const OUTSIDE_SLOT: i16 = -999;
@@ -316,8 +113,8 @@ impl<'a> Window<'a> {
     }
 
     pub fn add_player(&mut self, inventory: &mut Inventory) {
-        let mut index = Inventory::HOTBAR_SIZE;
-        while index < Inventory::SIZE {
+        let mut index = inventory::hotbar_size as usize;
+        while index < inventory::size {
             self.add(Slot {
                 stack: Some(&mut inventory.slots[index] as *mut Option<Stack>),
                 kind: Kind::Plain,
@@ -326,7 +123,7 @@ impl<'a> Window<'a> {
             index += 1;
         }
         index = 0;
-        while index < Inventory::HOTBAR_SIZE {
+        while index < inventory::hotbar_size as usize {
             self.add(Slot {
                 stack: Some(&mut inventory.slots[index] as *mut Option<Stack>),
                 kind: Kind::Plain,
@@ -341,7 +138,7 @@ impl<'a> Window<'a> {
     }
 
     pub fn hotbar_start(&self) -> usize {
-        self.count - Inventory::HOTBAR_SIZE
+        self.count - inventory::hotbar_size as usize
     }
 
     pub fn stack_at(&self, index: usize) -> Option<Stack> {
@@ -551,7 +348,7 @@ impl<'a> Window<'a> {
         let Some(meta) = self.minted_map else {
             return;
         };
-        if !result.id.eql(Id::Item(Item::MAP)) {
+        if !result.id.eql(Id::Item(Item::map)) {
             return;
         }
         result.meta = meta;
@@ -616,20 +413,19 @@ impl<'a> Window<'a> {
     fn quick_move(&mut self, from: usize) -> Outcome {
         let range = self.quick_range(from);
 
-        let mut targets: [*mut Option<Stack>; MAX_SLOTS] = [std::ptr::null_mut(); MAX_SLOTS];
-        let mut count: usize = 0;
-        for step in 0..range.end - range.start {
-            let index = if range.reverse {
-                range.end - 1 - step
-            } else {
-                range.start + step
-            };
-            let Some(stack) = self.slots[index].stack else {
-                continue;
-            };
-            targets[count] = stack;
-            count += 1;
-        }
+        // SAFETY: every slot in the range points at a distinct live stack for
+        // this window's lifetime, so handing out one `&mut` per slot is sound.
+        let mut targets: Vec<&mut Option<Stack>> = (0..range.end - range.start)
+            .filter_map(|step| {
+                let index = if range.reverse {
+                    range.end - 1 - step
+                } else {
+                    range.start + step
+                };
+                let stack = self.slots[index].stack?;
+                Some(unsafe { &mut *stack })
+            })
+            .collect();
 
         if self.slots[from].kind == Kind::CraftResult {
             let Some(mut result) = crafting::find_match(&self.grid[..], self.grid_side) else {
@@ -637,7 +433,7 @@ impl<'a> Window<'a> {
             };
             self.stamp_minted(&mut result);
             let mut moving = result;
-            Inventory::merge_stack(&targets[0..count], &mut moving);
+            Inventory::merge_stack(&mut targets, &mut moving);
             if moving.count == result.count {
                 return Outcome::default();
             }
@@ -660,7 +456,7 @@ impl<'a> Window<'a> {
             return Outcome::default();
         };
         let before = moving.count;
-        Inventory::merge_stack(&targets[0..count], &mut moving);
+        Inventory::merge_stack(&mut targets, &mut moving);
         // SAFETY: see above.
         unsafe {
             *source = if moving.count == 0 {
@@ -744,14 +540,25 @@ mod tests {
     use super::world::{Block, Id, Stack};
     use super::*;
 
+    const ARMOR_PIECES: [ArmorSlot; 4] = [
+        ArmorSlot::Helmet,
+        ArmorSlot::Chestplate,
+        ArmorSlot::Leggings,
+        ArmorSlot::Boots,
+    ];
+
+    fn armor_piece(index: usize) -> ArmorSlot {
+        ARMOR_PIECES[index]
+    }
+
     #[test]
     fn the_player_window_lays_its_slots_out_the_way_vanilla_numbers_them() {
         let mut inventory = Inventory::default();
         let mut grid: [Option<Stack>; CRAFTING_GRID] = [None; CRAFTING_GRID];
 
-        inventory.slots[0] = Some(Stack::new(Id::Block(Block::STONE), 5));
-        inventory.slots[9] = Some(Stack::new(Id::Block(Block::DIRT), 7));
-        inventory.armor[0] = Some(Stack::new(Id::Item(Item::HELMET_IRON), 1));
+        inventory.slots[0] = Some(Stack::new(Id::Block(Block::stone), 5));
+        inventory.slots[9] = Some(Stack::new(Id::Block(Block::dirt), 7));
+        inventory.armor[0] = Some(Stack::new(Id::Item(Item::helmet_iron), 1));
 
         let grid_slots: [*mut Option<Stack>; CRAFTING_GRID] =
             std::array::from_fn(|slot| &mut grid[slot] as *mut Option<Stack>);
@@ -771,11 +578,11 @@ mod tests {
                 ..Slot::default()
             });
         }
-        for piece in 0..Inventory::ARMOR_SIZE {
+        for piece in 0..inventory::armor_size {
             window.add(Slot {
                 stack: Some(&mut inventory.armor[piece] as *mut Option<Stack>),
                 kind: Kind::Armor,
-                armor: Some(ArmorSlot::from_backing_int(piece as u8)),
+                armor: Some(armor_piece(piece)),
             });
         }
         window.add_player(&mut inventory);
@@ -787,17 +594,17 @@ mod tests {
                 .stack_at(5)
                 .unwrap()
                 .id
-                .eql(Id::Item(Item::HELMET_IRON))
+                .eql(Id::Item(Item::helmet_iron))
         );
-        assert!(window.stack_at(9).unwrap().id.eql(Id::Block(Block::DIRT)));
-        assert!(window.stack_at(36).unwrap().id.eql(Id::Block(Block::STONE)));
+        assert!(window.stack_at(9).unwrap().id.eql(Id::Block(Block::dirt)));
+        assert!(window.stack_at(36).unwrap().id.eql(Id::Block(Block::stone)));
     }
 
     #[test]
     fn picking_a_stack_up_and_putting_it_back_down_goes_through_the_carried_slot() {
         let mut inventory = Inventory::default();
         let mut grid: [Option<Stack>; CRAFTING_GRID] = [None; CRAFTING_GRID];
-        inventory.slots[0] = Some(Stack::new(Id::Block(Block::STONE), 5));
+        inventory.slots[0] = Some(Stack::new(Id::Block(Block::stone), 5));
 
         let grid_slots: [*mut Option<Stack>; CRAFTING_GRID] =
             std::array::from_fn(|slot| &mut grid[slot] as *mut Option<Stack>);
@@ -817,11 +624,11 @@ mod tests {
                 ..Slot::default()
             });
         }
-        for piece in 0..Inventory::ARMOR_SIZE {
+        for piece in 0..inventory::armor_size {
             window.add(Slot {
                 stack: Some(&mut inventory.armor[piece] as *mut Option<Stack>),
                 kind: Kind::Armor,
-                armor: Some(ArmorSlot::from_backing_int(piece as u8)),
+                armor: Some(armor_piece(piece)),
             });
         }
         window.add_player(&mut inventory);
@@ -859,16 +666,16 @@ mod tests {
                 ..Slot::default()
             });
         }
-        for piece in 0..Inventory::ARMOR_SIZE {
+        for piece in 0..inventory::armor_size {
             window.add(Slot {
                 stack: Some(&mut inventory.armor[piece] as *mut Option<Stack>),
                 kind: Kind::Armor,
-                armor: Some(ArmorSlot::from_backing_int(piece as u8)),
+                armor: Some(armor_piece(piece)),
             });
         }
         window.add_player(&mut inventory);
 
-        let mut carried: Option<Stack> = Some(Stack::new(Id::Item(Item::HELMET_IRON), 1));
+        let mut carried: Option<Stack> = Some(Stack::new(Id::Item(Item::helmet_iron), 1));
         window.click(6, Click::Left, false, &mut carried);
         assert!(carried.is_some());
 
@@ -878,7 +685,7 @@ mod tests {
             inventory.armor[0]
                 .unwrap()
                 .id
-                .eql(Id::Item(Item::HELMET_IRON))
+                .eql(Id::Item(Item::helmet_iron))
         );
     }
 
@@ -894,7 +701,7 @@ mod tests {
         };
         window.add_player(&mut inventory);
 
-        let mut carried: Option<Stack> = Some(Stack::new(Id::Block(Block::SAND), 3));
+        let mut carried: Option<Stack> = Some(Stack::new(Id::Block(Block::sand), 3));
         let thrown = window
             .click(OUTSIDE_SLOT, Click::Right, false, &mut carried)
             .thrown

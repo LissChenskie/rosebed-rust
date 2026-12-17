@@ -14,7 +14,6 @@ use rosebed_core::math::{Mat4, Vec3};
 use rosebed_core::world::block_pos::BlockPos;
 use rosebed_core::world::java_random::JavaRandom;
 
-use crate::entity_ext::{EntityExt, play_fall_sound};
 use crate::shims::achievements::{self, AchievementSet};
 use crate::shims::assets;
 use crate::shims::block_update;
@@ -280,7 +279,7 @@ impl Player {
             dir[2] as f64 * RIDE_PUSH_SPEED,
         );
 
-        self.base.update_water_state_in(world_map);
+        self.base.update_water_state(world_map);
         self.update_fire(world_map);
         self.hurt_in_void(world_map);
         self.update_air(world_map);
@@ -328,7 +327,7 @@ impl Player {
             forward *= SNEAK_INPUT_SCALE;
         }
 
-        self.base.update_water_state_in(world_map);
+        self.base.update_water_state(world_map);
         if self.base.in_water {
             self.fall_distance = 0.0;
             self.fire = 0;
@@ -387,7 +386,7 @@ impl Player {
         self.base.motion.x += dir[0] as f64 * speed;
         self.base.motion.z += dir[2] as f64 * speed;
 
-        if self.base.is_on_ladder_in(world_map) {
+        if self.base.is_on_ladder(world_map) {
             let cap = block::ladder_climb_cap;
             self.base.motion.x = self.base.motion.x.clamp(-cap, cap);
             self.base.motion.z = self.base.motion.z.clamp(-cap, cap);
@@ -399,9 +398,9 @@ impl Player {
         }
 
         let before_y = self.base.position.y;
-        let moved = self.base.player_move(world_map);
+        let moved = self.base.r#move(world_map);
         self.update_fall_state(world_map, moved.dy);
-        if self.base.blocked_horizontally && self.base.is_on_ladder_in(world_map) {
+        if self.base.blocked_horizontally && self.base.is_on_ladder(world_map) {
             self.base.motion.y = block::ladder_climb_lift;
         }
         self.hurt_on_cactus(world_map);
@@ -425,7 +424,7 @@ impl Player {
             let blocked_horizontally = moved.blocked_x || moved.blocked_z;
             let step_up = self.base.motion.y + 0.6 - self.base.position.y + before_y;
             if blocked_horizontally
-                && self.base.is_offset_position_in_liquid_in(
+                && self.base.is_offset_position_in_liquid(
                     world_map,
                     self.base.motion.x,
                     step_up,
@@ -634,7 +633,7 @@ impl Player {
             return;
         }
         self.hurt(world_map, damage);
-        play_fall_sound(self, world_map);
+        entity::play_fall_sound(self, world_map);
     }
 
     fn update_fall_state(&mut self, world_map: &World, dy: f64) {

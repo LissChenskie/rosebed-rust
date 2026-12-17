@@ -1,13 +1,15 @@
 //! Port of `src/render/debug_graph.zig`: the frame-time graph drawn over the
 //! debug overlay.
 //!
-//! `gl`, `gui`, `MeshBuilder` and `Shader` are not ported yet; the smallest
-//! stand-ins live in [`crate::shim`] and are marked `PORT-STUB`.
+//! The graph mesh is built with the real `rosebed-render-core` builder and
+//! drawn through the `rosebed-gui` helpers with the workspace `Shader` and
+//! `Gl` types.
 
-use crate::shim::gl;
-use crate::shim::gui;
-use crate::shim::MeshBuilder;
-use crate::shim::Shader;
+use rosebed_gl::constants::DEPTH_TEST;
+use rosebed_gl::Gl;
+use rosebed_gui::gui;
+use rosebed_render_core::mesh_builder::MeshBuilder;
+use rosebed_render_gl::shader::Shader;
 
 /// `sample_count`: the ring holds one frame per graph pixel column.
 pub const SAMPLE_COUNT: usize = 512;
@@ -125,11 +127,12 @@ fn band(
 
 /// `draw`: the graph uses the full pixel resolution as its coordinate space.
 pub fn draw(
-    shader: Shader,
+    gl: &mut dyn Gl,
+    shader: &Shader,
     samples: &Samples,
     pixel_width: f32,
     pixel_height: f32,
-) -> Result<(), gui::GuiError> {
+) {
     let res = gui::Scaled {
         factor: 1.0,
         ortho_width: pixel_width,
@@ -196,16 +199,18 @@ pub fn draw(
         );
     }
 
-    gl::disable(gl::DEPTH_TEST);
-    gui::draw_color_mesh(&mesh, shader)?;
-    gl::enable(gl::DEPTH_TEST);
+    gl.disable(DEPTH_TEST);
+    gui::draw_color_mesh(gl, &mesh, shader);
+    gl.enable(DEPTH_TEST);
     mesh.deinit();
-    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
+    use rosebed_gl::constants::DEPTH_TEST;
+
     use super::*;
+    use crate::test_support::{Call, MockGl, shader};
 
     fn pixel_space() -> gui::Scaled {
         gui::Scaled {
@@ -346,19 +351,29 @@ mod tests {
     }
 
     #[test]
-    fn draw_renders_a_graph_with_recorded_samples() {
+    fn draw_brackets_the_graph_with_depth_testing_off_and_back_on() {
         let mut samples = Samples::default();
         samples.record(0, 0);
         samples.record(2_000_000, 400_000);
+        let mut gl = MockGl::default();
 
-        assert_eq!(Ok(()), draw(Shader::default(), &samples, 320.0, 240.0));
+        draw(&mut gl, &shader(), &samples, 320.0, 240.0);
+
+        assert_eq!(Call::Disable(DEPTH_TEST), gl.calls[0]);
+        assert_eq!(Call::Enable(DEPTH_TEST), gl.calls[gl.calls.len() - 1]);
+        assert!(
+            gl.calls
+                .iter()
+                .any(|call| matches!(call, Call::DrawElements { .. }))
+        );
     }
 
     #[test]
     fn draw_renders_an_empty_graph() {
-        assert_eq!(
-            Ok(()),
-            draw(Shader::default(), &Samples::default(), 320.0, 240.0)
-        );
+        let mut gl = MockGl::default();
+
+        draw(&mut gl, &shader(), &Samples::default(), 320.0, 240.0);
+
+        assert_eq!(Call::Enable(DEPTH_TEST), gl.calls[gl.calls.len() - 1]);
     }
 }

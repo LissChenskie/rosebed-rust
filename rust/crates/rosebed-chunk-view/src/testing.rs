@@ -1,23 +1,27 @@
 //! Port of `src/world/testing.zig`.
 //!
-//! `World`, `Chunk`, `Block` and `assets.Sound` come from the local
-//! `PORT-STUB` shims in [`crate::chunk_view`] until those crates land.
+//! Built on the real workspace ports: `rosebed-world`'s `World` (and its
+//! `SoundSink`), `rosebed-chunk`'s chunk column, `rosebed-block`'s registry,
+//! and the key-only `Sound` adapter `World::SoundSink` carries (fronting the
+//! generated `rosebed-assets` registry).
 
+use rosebed_chunk::chunk::WIDTH;
 use rosebed_core::math::Vec3;
 use rosebed_core::world::block_pos::BlockPos;
+use rosebed_world::world::{SoundSink, World};
 
-use crate::chunk_view::{Block, Chunk, Sound, SoundSink, World};
+use crate::chunk_view::{Block, Sound};
 
 /// `testing.flatWorld`.
 pub fn flat_world(floor_height: u32) -> World {
     let mut w = World::new();
 
     let chunk = w.create_chunk(0, 0);
-    for x in 0..Chunk::WIDTH {
-        for z in 0..Chunk::WIDTH {
+    for x in 0..WIDTH {
+        for z in 0..WIDTH {
             let mut y: u32 = 0;
             while y < floor_height {
-                chunk.set_block(x, y, z, Block::stone);
+                chunk.set_block(x as u32, y, z as u32, Block::stone);
                 y += 1;
             }
         }
@@ -34,11 +38,11 @@ pub fn stone_floor(sky_light: Option<u8>) -> World {
         let mut chunk_z: i32 = -2;
         while chunk_z <= 2 {
             let chunk = w.create_chunk(chunk_x, chunk_z);
-            for x in 0..Chunk::WIDTH {
-                for z in 0..Chunk::WIDTH {
-                    chunk.set_block(x, 0, z, Block::stone);
+            for x in 0..WIDTH {
+                for z in 0..WIDTH {
+                    chunk.set_block(x as u32, 0, z as u32, Block::stone);
                     if let Some(level) = sky_light {
-                        chunk.set_sky_light(x, 1, z, level);
+                        chunk.set_sky_light(x as u32, 1, z as u32, level);
                     }
                 }
             }
@@ -64,7 +68,7 @@ impl HeardSound {
         self_.pitch = pitch;
     }
 
-    fn ignore_record(_: *mut (), _: Option<&str>, _: BlockPos) {}
+    fn ignore_record(_: *mut (), _: Option<&[u8]>, _: BlockPos) {}
 
     pub fn sink(&mut self) -> SoundSink {
         SoundSink {
@@ -110,7 +114,7 @@ mod tests {
         let sink = heard.sink();
         let sound = Sound { key: "random/click" };
         (sink.play_sound)(sink.context, sound, Vec3::new(1.0, 2.0, 3.0), 0.5, 1.25);
-        (sink.play_record)(sink.context, Some("cat"), BlockPos::new(1, 2, 3));
+        (sink.play_record)(sink.context, Some(b"cat"), BlockPos::new(1, 2, 3));
 
         assert_eq!(heard.key, "random/click");
         assert_eq!(heard.volume, 0.5);

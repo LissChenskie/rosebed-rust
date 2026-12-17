@@ -6,4 +6,5 @@ edition = "2024"
 
 [dependencies]
 rosebed-core = { path = "../rosebed-core" }
+rosebed-inventory = { path = "../rosebed-inventory" }
 

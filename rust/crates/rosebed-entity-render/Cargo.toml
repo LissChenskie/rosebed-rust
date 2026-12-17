@@ -10,12 +10,16 @@ repository = "https://github.com/LissChenskie/rosebed-rust"
 rosebed-atlas = { path = "../rosebed-atlas" }
 rosebed-block = { path = "../rosebed-block" }
 rosebed-chunk = { path = "../rosebed-chunk" }
+rosebed-chunk-mesher = { path = "../rosebed-chunk-mesher" }
 rosebed-core = { path = "../rosebed-core" }
 rosebed-entity = { path = "../rosebed-entity" }
+rosebed-entity-fx = { path = "../rosebed-entity-fx" }
 rosebed-held-item = { path = "../rosebed-held-item" }
 rosebed-item = { path = "../rosebed-item" }
+rosebed-light = { path = "../rosebed-light" }
 rosebed-mob-model = { path = "../rosebed-mob-model" }
 rosebed-render-core = { path = "../rosebed-render-core" }
 rosebed-render-gl = { path = "../rosebed-render-gl" }
+rosebed-vehicles = { path = "../rosebed-vehicles" }
 rosebed-world = { path = "../rosebed-world" }
 

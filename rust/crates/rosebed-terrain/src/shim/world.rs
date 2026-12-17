@@ -2,11 +2,12 @@
 //!
 //! The real `World` lives in `rosebed-world`, but it cannot be used here: this
 //! crate is below it in the dependency graph (`rosebed-world` -> `rosebed-light`
-//! -> `rosebed-terrain`), so depending on it would be a cycle, and its `World`
-//! is built on its own chunk/block shims anyway. Only the chunk storage and the
-//! block access / generation seam `TerrainGenerator.zig`, `generator.zig` and
-//! their tests use are included. Lighting, neighbor notifications, scheduled
-//! updates, entities and persistence are not ported.
+//! -> `rosebed-terrain`), so depending on it would be a cycle. For the same
+//! reason the lighting (`rosebed-light`) and persistence (`rosebed-save`)
+//! crates are out of reach from here. Only the chunk storage and the block
+//! access / generation seam `TerrainGenerator.zig`, `generator.zig` and their
+//! tests use are included. Lighting, neighbor notifications, scheduled
+//! updates, entities and persistence are applied by the crates above.
 
 use std::collections::HashMap;
 
@@ -61,13 +62,17 @@ impl World {
         chunk_z: i32,
     ) -> &mut Chunk {
         if !self.chunks.contains_key(&(chunk_x, chunk_z)) {
-            // PORT-STUB: World.loadChunk (persistence) is not ported.
+            // PORT-STUB: `World.loadChunk` (persistence) is not run here:
+            // `rosebed-save` depends on this crate, so it cannot be called
+            // from below it; `rosebed-world` loads stored chunks.
             let chunk = self
                 .chunks
                 .entry((chunk_x, chunk_z))
                 .or_insert_with(|| Chunk::new(chunk_x, chunk_z));
             generator.generate_shape(chunk);
-            // PORT-STUB: light.generateSkylightMap is not ported.
+            // PORT-STUB: `light.generateSkylightMap` is not run here:
+            // `rosebed-light` depends on this crate, so it cannot be called
+            // from below it; callers relight the chunk after generation.
         }
         self.chunks.get_mut(&(chunk_x, chunk_z)).unwrap()
     }
@@ -108,10 +113,93 @@ impl World {
     }
 
     pub fn set_block_with_notify(&mut self, pos: BlockPos, id: Block) -> GenResult<()> {
-        self.set_block(pos, id);
-        // PORT-STUB: the redstone / leaf-decay / fluid / block-update hooks
-        // that `setBlockAndMetadataWithNotify` runs are not ported; the block
-        // itself is placed immediately, as in the original.
+        self.set_block_and_metadata_with_notify(pos, id, 0)
+    }
+
+    /// The block and metadata half of `World.setBlockAndMetadataWithNotify`.
+    ///
+    /// The block and metadata are written exactly as in the original. The
+    /// notification chain it runs afterwards is kept as a stub because the
+    /// crates that own those hooks (`rosebed-redstone`, `rosebed-leaf-decay`,
+    /// `rosebed-fluid`, `rosebed-block-update`) are each written against their
+    /// own `World` shim, and this generation container has none of the
+    /// scheduled-tick, power or update-queue state they operate on. The full
+    /// chain lives in `rosebed-world`, which sits above this crate.
+    pub fn set_block_and_metadata_with_notify(
+        &mut self,
+        pos: BlockPos,
+        id: Block,
+        meta: u8,
+    ) -> GenResult<()> {
+        if pos.y < 0 || pos.y >= HEIGHT as i32 {
+            return Ok(());
+        }
+        let Some(chunk) = self.get_chunk_mut(
+            Self::floor_div(pos.x, WIDTH as i32),
+            Self::floor_div(pos.z, WIDTH as i32),
+        ) else {
+            return Ok(());
+        };
+        let local_x = Self::floor_mod(pos.x, WIDTH as i32) as u32;
+        let local_y = pos.y as u32;
+        let local_z = Self::floor_mod(pos.z, WIDTH as i32) as u32;
+        let _previous = chunk.get_block(local_x, local_y, local_z);
+        let _previous_meta = chunk.get_block_metadata(local_x, local_y, local_z);
+        chunk.set_block(local_x, local_y, local_z, id);
+        // PORT-STUB: `redstone.onBlockRemoved(self, pos, previous,
+        // previous_meta)` would run here when `previous != id`.
+        chunk.set_block_metadata(local_x, local_y, local_z, meta);
+        // PORT-STUB: `leaf_decay.onBlockRemoved(self, pos, previous)` would run
+        // here when `previous != id`.
+        // PORT-STUB: `onBlockAdded` and `notifyBlockChange` (fluid, falling
+        // blocks, TNT, redstone and neighbor updates) are not run.
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn set_block_with_notify_places_the_block_and_resets_metadata() {
+        let mut world = World::new();
+        let chunk = world.create_chunk(0, 0);
+        chunk.set_block(3, 70, 4, Block::stone);
+        chunk.set_block_metadata(3, 70, 4, 7);
+
+        world
+            .set_block_with_notify(BlockPos::new(3, 70, 4), Block::snow_layer)
+            .unwrap();
+
+        let chunk = world.get_chunk(0, 0).unwrap();
+        assert_eq!(Block::snow_layer, chunk.get_block(3, 70, 4));
+        assert_eq!(0, chunk.get_block_metadata(3, 70, 4));
+    }
+
+    #[test]
+    fn set_block_and_metadata_with_notify_keeps_the_given_metadata() {
+        let mut world = World::new();
+        world.create_chunk(0, 0);
+
+        world
+            .set_block_and_metadata_with_notify(BlockPos::new(8, 64, 8), Block::leaves, 3)
+            .unwrap();
+
+        let chunk = world.get_chunk(0, 0).unwrap();
+        assert_eq!(Block::leaves, chunk.get_block(8, 64, 8));
+        assert_eq!(3, chunk.get_block_metadata(8, 64, 8));
+    }
+
+    #[test]
+    fn a_write_outside_a_loaded_chunk_is_dropped_without_creating_one() {
+        let mut world = World::new();
+        world.create_chunk(0, 0);
+
+        world
+            .set_block_and_metadata_with_notify(BlockPos::new(40, 64, 8), Block::stone, 2)
+            .unwrap();
+
+        assert!(world.get_chunk(2, 0).is_none());
     }
 }

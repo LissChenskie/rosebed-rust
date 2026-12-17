@@ -4,6 +4,10 @@
 //! entity trait. The Zig table stores function pointers over `*Animal`; Rust
 //! uses a trait object (`Box<dyn MobEntity>`) instead, since the owning mob
 //! cannot be recovered from an embedded `Animal` without `@fieldParentPtr`.
+//! `rosebed-mobs` is the real port of `mob.zig`, but its registry is bound to
+//! `rosebed_mobs::shim`'s own `Animal`/`Player`/`World` types, which are not
+//! the types this crate's carried-over mobs use, so adopting it would mean
+//! moving all four monsters onto that stack.
 
 use std::any::Any;
 

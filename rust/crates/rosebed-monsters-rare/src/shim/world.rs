@@ -44,67 +44,23 @@ pub mod entity_nbt {
 }
 
 pub mod light {
-    //! PORT-STUB: brightness reads over the real `rosebed-world::World`.
+    //! `src/world/light.zig` is the real `rosebed-light` port.
     //!
-    //! `rosebed-light` is the real `light.zig` port, but its `level_at` /
-    //! `brightness_at` / `relight_chunk` take the concrete
-    //! `rosebed_light::light::world::World` container: `rosebed-light` cannot
-    //! name `rosebed_world::World` because it (dev-)depends on it, so a bridge
-    //! is required. The relight bridge already lives in `rosebed-world`; the
-    //! two brightness reads are mirrored here exactly like the engine computes
-    //! them.
+    //! The engine is generic over `LightWorld`, and `rosebed-world` implements
+    //! that trait for its `World`, so the queries run directly on the real
+    //! `World` with no bridge.
 
-    pub use rosebed_light::light::{BRIGHTNESS_TABLE, MAX_LEVEL, brightness_table, opacity};
-
-    use super::{BlockPos, World};
-
-    pub fn level_at(world_map: &World, pos: BlockPos) -> u8 {
-        let sky = world_map
-            .get_sky_light(pos)
-            .saturating_sub(world_map.skylight_subtracted);
-        sky.max(world_map.get_block_light(pos))
-    }
-
-    pub fn brightness_at(world_map: &World, pos: BlockPos, minimum: u8) -> f32 {
-        world_map.brightness[level_at(world_map, pos).max(minimum) as usize]
-    }
-
-    pub fn relight_chunk(world_map: &mut World, chunk_x: i32, chunk_z: i32) {
-        rosebed_world::light_bridge::relight_chunk(world_map, chunk_x, chunk_z);
-    }
+    pub use rosebed_light::light::{
+        BRIGHTNESS_TABLE, MAX_LEVEL, brightness_at, brightness_table, level_at, opacity,
+        relight_chunk,
+    };
 }
 
 pub mod pathfinder {
-    //! PORT-STUB: the real A* search over the real `World`.
-    //!
-    //! `rosebed-pathfinder` is the real `pathfinder.zig` port, but it is bound
-    //! to its own `World`/`Block` container (it depends on `rosebed-core`
-    //! alone). This bridge copies only the chunk neighbourhood the search can
-    //! reach into that container and runs the real search; no pathfinding
-    //! logic is duplicated here.
+    //! `src/world/pathfinder.zig` is the real `rosebed-pathfinder` port, which
+    //! takes the real `rosebed-world::World` directly.
 
-    use rosebed_block::block::Block;
-    use rosebed_core::world::block_pos::BlockPos;
-    use rosebed_pathfinder::pathfinder as real;
-    use rosebed_world::world::World;
-
-    pub use rosebed_pathfinder::pathfinder::{Mob, Path};
-
-
-    pub fn to_position(
-        world_map: &World,
-        mob: &Mob,
-        target_x: f64,
-        target_y: f64,
-        target_z: f64,
-        max_distance: f32,
-    ) -> Option<Path> {
-        real::to_position(world_map, mob, target_x, target_y, target_z, max_distance)
-    }
-
-    pub fn to_block(world_map: &World, mob: &Mob, pos: BlockPos, max_distance: f32) -> Option<Path> {
-        real::to_block(world_map, mob, pos, max_distance)
-    }
+    pub use rosebed_pathfinder::pathfinder::{Mob, Path, Size, to_block, to_position};
 }
 
 pub mod testing {

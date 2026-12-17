@@ -2,6 +2,9 @@
 //!
 //! Built on the real `rosebed-world`/`rosebed-chunk`/`rosebed-block` types;
 //! only the two small world fixtures the monster tests use are kept.
+//! `rosebed-chunk-view::testing` ports `testing.zig` fully, but its fixtures
+//! build that crate's own `chunk_view` world shim, not
+//! `rosebed-world::World`, so they cannot be reused here.
 
 use rosebed_block::block::Block;
 use rosebed_chunk::chunk::WIDTH;

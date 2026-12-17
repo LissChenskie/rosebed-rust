@@ -1,9 +1,11 @@
 //! PORT-STUB: minimal stand-in for `src/game/entity/Monster.zig`.
 //!
-//! `rosebed-monster` is the real port, but its `Monster` methods take that
-//! crate's own internal `Animal`, `World`, `Players` and `Path` shims; there is
-//! no way to hand it this crate's `Animal`/`rosebed-world::World` without
-//! adopting the whole stack (and losing the carried-over behavior).
+//! `rosebed-monster` is the real port, but its `Monster` methods take
+//! `rosebed-animal`'s `Animal` (plus `rosebed-mobs`' player and path types),
+//! while the four monster files here are carried over on the local
+//! [`crate::shims::animal`] adapter. There is no conversion between the two
+//! `Animal` types, so adopting the real `Monster` would mean rewriting every
+//! mob onto that stack (and losing the carried-over behavior).
 //!
 //! Keeps the monster state (target, attack timers, reach) and the shared AI
 //! helpers. Ownership adaptation: Zig's `attack`/`attack_blocked` function
@@ -300,9 +302,15 @@ impl Monster {
             .scale_hostile_damage(self.attack_strength)
             != 0
         {
-            // PORT-STUB: the entity list's quarry lookup and wolf defence are
-            // not shimmed.
+            // PORT-STUB: `Entities.quarryOf` and the wolf-defence side effect
+            // live on the entity list. Its real port (`rosebed-entities`)
+            // depends on this crate, so no entity list is modelled here; the
+            // player damage below is still applied.
         }
-        player.hurt_by_hostile(world_map, self.attack_strength, animal.base.position);
+        player.hurt_by_hostile(
+            world_map,
+            self.attack_strength,
+            Some(animal.base.position),
+        );
     }
 }

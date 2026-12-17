@@ -24,50 +24,17 @@ pub use rosebed_world::world::World;
 use rosebed_animal::animal::CHASE_PATH_RANGE;
 
 // ---------------------------------------------------------------------------
-// PORT-STUB: `light` queries (`src/world/light.zig`).
+// `light` queries (`src/world/light.zig`).
 //
-// `rosebed-light` is the real port, but its `level_at`/`brightness_at` take the
-// crate's own `rosebed_light::light::world::World` container: `rosebed-light`
-// cannot name `rosebed_world::World` without a dependency cycle. These two
-// queries mirror the engine's reads over the real `World`; the brightness ramp
-// is the engine's own table (also stored in `World::brightness`).
+// `rosebed-light` is the real port and its engine is generic over
+// `LightWorld`; `rosebed-world` implements that trait for its `World`
+// (`rosebed_world::light_bridge`), so the queries run on the real world
+// directly instead of being mirrored here.
 // ---------------------------------------------------------------------------
 pub mod light {
-    use rosebed_block::block::Block;
-    use rosebed_core::world::block_pos::BlockPos;
-    use rosebed_world::world::World;
-
-    pub use rosebed_light::light::{BRIGHTNESS_TABLE, MAX_LEVEL, brightness_table};
-
-    fn stored_level_at(world_map: &World, pos: BlockPos) -> u8 {
-        let sky = world_map
-            .get_sky_light(pos)
-            .saturating_sub(world_map.skylight_subtracted);
-        sky.max(world_map.get_block_light(pos))
-    }
-
-    fn borrows_neighbor_light(id: Block) -> bool {
-        matches!(
-            id,
-            Block::slab | Block::stairs_wood | Block::stairs_cobblestone
-        )
-    }
-
-    pub fn level_at(world_map: &World, pos: BlockPos) -> u8 {
-        if !borrows_neighbor_light(world_map.get_block(pos)) {
-            return stored_level_at(world_map, pos);
-        }
-        let mut level = stored_level_at(world_map, pos.offset(0, 1, 0));
-        level = level.max(stored_level_at(world_map, pos.offset(1, 0, 0)));
-        level = level.max(stored_level_at(world_map, pos.offset(-1, 0, 0)));
-        level = level.max(stored_level_at(world_map, pos.offset(0, 0, 1)));
-        level = level.max(stored_level_at(world_map, pos.offset(0, 0, -1)));
-        level
-    }
-
-    pub fn brightness_at(world_map: &World, pos: BlockPos, minimum: u8) -> f32 {
-        world_map.brightness[level_at(world_map, pos).max(minimum) as usize]
-    }
+    pub use rosebed_light::light::{
+        BRIGHTNESS_TABLE, MAX_LEVEL, brightness_at, brightness_table, level_at,
+    };
 }
 
 // ---------------------------------------------------------------------------
@@ -106,11 +73,13 @@ impl Tick<'_> {
 // PORT-STUB: `Entities.quarryOf` (`src/game/Entities.zig`) and
 // `Wolf.defendOwner` (`src/game/entity/Wolf.zig`).
 //
-// `rosebed-entities`' `Entities::quarry_of` is typed against that crate's own
-// bundled `animal`/`wolf` shims (it does not depend on `rosebed-animal`), and
-// the ported wolf pack AI lives in `rosebed-monsters-rare::wolf`, which this
-// Monster.zig port does not depend on. This adapter keeps the lookup shape
-// over the real `Attacker`/`Player`/`mob` types; the pack alert stays a no-op.
+// `rosebed-entities` is the real port, but it depends on
+// `rosebed-monsters-rare`, which depends on this crate, so adopting it here
+// would be a dependency cycle; its `Quarry::Mob` also carries that crate's
+// wrapper `Animal`, not `rosebed_animal`'s. For the same reason the ported wolf
+// pack AI lives in `rosebed-monsters-rare::wolf` and cannot be called from
+// here. This adapter keeps the lookup shape over the real
+// `Attacker`/`Player`/`mob` types; the pack alert stays a no-op.
 // ---------------------------------------------------------------------------
 pub mod wolf {
     use rosebed_mobs::mob;
@@ -141,7 +110,10 @@ impl Entities {
 }
 
 // PORT-STUB: `src/world/testing.zig` (`flatWorld`); `rosebed-world` ships no
-// testing helper, so the ported tests build the flat floor inline.
+// testing helper. The other `flatWorld` ports are shim-bound: `rosebed-mobs`
+// keeps one inside its shim world and `rosebed-chunk-view::testing` builds
+// chunk-view's own shim `World`, so the ported tests build the flat floor
+// inline over the real `World`.
 pub mod testing {
     use rosebed_chunk::chunk::WIDTH;
 

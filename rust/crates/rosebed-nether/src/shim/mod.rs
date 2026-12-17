@@ -1,9 +1,12 @@
-//! Minimal local shims for the dependencies the ported modules use.
+//! Local shims for the dependencies the ported modules use.
 //!
-//! The full ports live elsewhere (or are being ported in parallel), so this
-//! module extracts only the pieces `portal.zig` and `NetherGenerator.zig`
-//! touch from their Zig dependencies. Every file here is a `PORT-STUB` and
-//! keeps the original behavior for the extracted subset.
+//! `block`, `chunk` and `climate` now re-export the real workspace ports, and
+//! `density` re-exports the upstream math while keeping its own `fill` for the
+//! reasons documented there. The remaining modules (`caves`, `decorate`,
+//! `light`, `springs`, `world`) are still local because their real ports are
+//! bound to other crates' local shim types, or cannot be depended on from here
+//! at all (`rosebed-light`/`rosebed-world` reach this crate through
+//! `rosebed-terrain`). Each file documents its own reason.
 
 pub mod block;
 pub mod caves;

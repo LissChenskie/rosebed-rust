@@ -179,7 +179,7 @@ impl Skeleton {
         if self.pending_arrows > 0 {
             let drops = Drops {
                 count: self.pending_arrows,
-                id: Item::Arrow,
+                id: Item::arrow,
             };
             self.pending_arrows = 0;
             return Some(drops);
@@ -187,7 +187,7 @@ impl Skeleton {
         if self.pending_bones > 0 {
             let drops = Drops {
                 count: self.pending_bones,
-                id: Item::Bone,
+                id: Item::bone,
             };
             self.pending_bones = 0;
             return Some(drops);
@@ -485,8 +485,8 @@ mod tests {
             while let Some(drops) = skeleton.take_drops() {
                 assert!(drops.count >= 1 && drops.count <= 2);
                 match drops.id {
-                    Item::Arrow => arrows += drops.count,
-                    Item::Bone => bones += drops.count,
+                    Item::arrow => arrows += drops.count,
+                    Item::bone => bones += drops.count,
                     other => panic!("unexpected drop {other:?}"),
                 }
             }

@@ -1,5 +1,9 @@
 //! PORT-STUB: the `decorate.zig` pieces `NetherGenerator.decorateChunk`
 //! touches, extracted from `src/world/gen/decorate.zig`.
+//!
+//! `rosebed-decorate` is the real port, but its functions take that crate's
+//! local `World`/`Chunk` shim types, so they cannot be called with this
+//! crate's world. Kept until the decorate world seam is the real one.
 
 use rosebed_core::world::block_pos::BlockPos;
 use rosebed_core::world::java_random::JavaRandom;
@@ -29,7 +33,7 @@ pub fn generate_flower_patch(
         if wy < 1 || wy >= 128 {
             continue;
         }
-        if world.get_block(BlockPos::new(wx, wy, wz)) != Block::Air {
+        if world.get_block(BlockPos::new(wx, wy, wz)) != Block::air {
             continue;
         }
         if !stay_check(world, BlockPos::new(wx, wy, wz)) {

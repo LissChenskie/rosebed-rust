@@ -1,23 +1,19 @@
 //! Thin adapter over the real `rosebed-world` port.
 //!
-//! `World` is [`rosebed_world::world::World`]; this module only re-exports it
-//! and keeps the two pieces Player.zig needs that the world crate does not
-//! provide: the `Dimension` enum and the `flatWorld` test helper.
+//! `World` is [`rosebed_world::world::World`] and `Dimension` is the canonical
+//! [`rosebed_core::world::dimension::Dimension`]; this module only re-exports
+//! them and keeps the `flatWorld` test helper the world crate does not provide.
 
+pub use rosebed_core::world::dimension::Dimension;
 pub use rosebed_world::world::{Difficulty, World};
 
-/// PORT-STUB: `world.Dimension` (`src/world/gen/generator.zig`), reduced to
-/// the variants Player.zig compares against. `rosebed-terrain`'s
-/// `generator::Dimension` is the real port but pulls the whole terrain stack in
-/// for these two variants.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Dimension {
-    Overworld,
-    Nether,
-}
-
 pub mod testing {
-    //! PORT-STUB: `flatWorld` from `src/world/testing.zig`.
+    //! `flatWorld` from `src/world/testing.zig`.
+    //!
+    //! PORT-STUB: `rosebed-world` has no testing module yet. The only ported
+    //! copy in the workspace lives in `rosebed-mobs`, which depends on this
+    //! crate, so it cannot be reused here. This keeps the fixture local until
+    //! `rosebed-world` grows one.
 
     use rosebed_block::block::Block;
     use rosebed_chunk::chunk::{HEIGHT, WIDTH};

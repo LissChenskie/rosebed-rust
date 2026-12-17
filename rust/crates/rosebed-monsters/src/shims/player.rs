@@ -1,29 +1,7 @@
-//! PORT-STUB: minimal stand-in for `src/game/Player.zig`.
+//! Thin adapter onto the real `rosebed-player` port.
+//!
+//! `rosebed-player` is the port of `src/game/Player.zig`, built on
+//! `rosebed-world::World` and `rosebed-entity::Entity`, so its `Player` is
+//! re-exported directly. The old local `Player::new` constructor had no caller.
 
-use rosebed_core::math::Vec3;
-
-use crate::shims::entity::Entity;
-use crate::shims::world::World;
-
-#[derive(Clone, Debug)]
-pub struct Player {
-    pub base: Entity,
-    pub health: i32,
-}
-
-impl Player {
-    pub fn new(position: Vec3) -> Player {
-        Player {
-            base: Entity::init(position, 0.6, 1.8),
-            health: 20,
-        }
-    }
-
-    pub fn hurt_by_hostile(&mut self, _world_map: &World, amount: i32, _from: Vec3) {
-        self.health -= amount;
-    }
-
-    pub fn hurt(&mut self, _world_map: &World, amount: i32) {
-        self.health -= amount;
-    }
-}
+pub use rosebed_player::player::Player;

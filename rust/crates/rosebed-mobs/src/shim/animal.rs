@@ -4,7 +4,7 @@
 //! the mob ids and metadata it registers), so this crate cannot depend back on
 //! it without a dependency cycle. Its `Animal` is also neither `Clone` nor
 //! `Debug`, which the spawner's mob values need, and its hooks are typed over
-//! its own `Players`/`Path` surface rather than this crate's.
+//! its own `Players` surface rather than this crate's.
 //!
 //! Keeps the base mob state the three ported files touch, `Players` (ported
 //! exactly, since the spawner distances depend on it) and the base
@@ -196,7 +196,10 @@ impl Animal {
     }
 
     pub fn play_living_sound(&mut self, _world_map: &World, _rand: &mut JavaRandom) {
-        // PORT-STUB: sound playback is a no-op in the shim world.
+        // PORT-STUB: the shim Animal carries no living-sound identity, and the
+        // real `rosebed-animal` is bound to this crate (dependency cycle), so
+        // nothing here can select a sound. None of the three ported files
+        // depends on hearing one.
     }
 }
 

@@ -64,7 +64,7 @@ pub fn spec() -> animal::Spec {
 fn init(position: Vec3) -> PigZombie {
     let mut self_ = PigZombie {
         animal: animal::spawn(position, spec()),
-        monster: Monster::with_attack_strength(attack_strength),
+        monster: monster::with_attack_strength(attack_strength),
         ticks_existed: 0,
         anger_level: 0,
         angry_sound_delay: 0,
@@ -316,7 +316,7 @@ fn mob_after_tick(animal: *mut Animal, context: Tick<'_>) -> AnyResult<()> {
         self_.rouse_horde(entities, attacker, context.rand);
     }
 
-    self_.monster.deliver_attack(&mut self_.animal, context);
+    monster::deliver_attack(&mut self_.monster, &mut self_.animal, context);
     Ok(())
 }
 
@@ -329,9 +329,10 @@ impl PigZombie {
             .expand(horde_reach, horde_reach, horde_reach);
         let mut horde = entities.of::<PigZombie>(mob::pig_zombie);
         while let Some(other) = horde.next() {
-            if std::ptr::eq(other, self) {
+            if other as *const PigZombie == self as *const PigZombie {
                 continue;
             }
+            let other = unsafe { &mut *other };
             if !bbox.intersects(other.animal.base.bounding_box()) {
                 continue;
             }

@@ -2,6 +2,9 @@
 //!
 //! Only the entry points the four monster files call exist here; the real
 //! entity list, mob management and particle simulation are not shimmed.
+//! `rosebed-entities` is the real port of `Entities.zig`, but it depends on
+//! this crate for the monster types, so it cannot be used here without a
+//! dependency cycle.
 
 use rosebed_core::math::Vec3;
 use rosebed_core::world::java_random::JavaRandom;
@@ -27,7 +30,9 @@ impl Entities {
         _shot: crate::skeleton::Shot,
         _rand: &mut JavaRandom,
     ) -> Result<(), ()> {
-        // PORT-STUB: the arrow entity is not shimmed.
+        // PORT-STUB: the arrow entity belongs to the entity list, which is not
+        // modelled here (see the module note). `rosebed-projectiles` has the
+        // real `Arrow`, but nothing in this shim would own or tick it.
         Ok(())
     }
 
@@ -37,6 +42,8 @@ impl Entities {
         _size: f32,
         _destroyed: &[rosebed_core::world::block_pos::BlockPos],
     ) {
-        // PORT-STUB: exploded-block bookkeeping is not shimmed.
+        // PORT-STUB: exploded-block bookkeeping (destroyed-block lists,
+        // dropped rubble) is part of the entity list, which is not modelled
+        // here (see the module note).
     }
 }

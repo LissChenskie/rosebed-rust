@@ -2,17 +2,20 @@
 //!
 //! The 16x128x16 column, its block storage, metadata, lighting and climate
 //! arrays now live in `rosebed-chunk`. This module keeps the one piece of the
-//! old local shim that an out-of-scope dependent still calls: the `Chunk::new`
-//! constructor name (`rosebed-light` builds `shim::chunk::Chunk::new` and reads
-//! the fields through this type; the real type only has `Chunk::init`). Field
-//! access and every method go straight to the real chunk through `Deref`.
+//! old local shim that out-of-scope dependents still call: the `Chunk::new`
+//! constructor name (`rosebed-light`, `rosebed-level` and `rosebed-client-app`
+//! build `shim::chunk::Chunk::new` and read the fields through this type; the
+//! real type only has `Chunk::init`). Field access and every method go straight
+//! to the real chunk through `Deref`.
 //!
 //! The real chunk is boxed so a `Chunk` handle stays pointer-sized on the
 //! stack; holding the ~84 KB column inline overflowed the stack of
 //! `rosebed-light`'s generator test in debug builds.
 //!
-//! `// PORT-STUB:` keep this adapter until `rosebed-light` is moved onto
-//! `rosebed_chunk::chunk::Chunk::init` directly; it cannot be edited from here.
+//! `// PORT-STUB:` this adapter is required as long as the callers above this
+//! crate use `Chunk::new`: an inherent `new` cannot be added to the foreign
+//! `rosebed_chunk::chunk::Chunk`, and those crates cannot be edited from here.
+//! It can go once they are moved onto `Chunk::init` directly.
 
 use std::ops::{Deref, DerefMut};
 

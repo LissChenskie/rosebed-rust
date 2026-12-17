@@ -10,4 +10,5 @@ repository = "https://github.com/LissChenskie/rosebed-rust"
 rosebed-core = { path = "../rosebed-core" }
 rosebed-block = { path = "../rosebed-block" }
 rosebed-item = { path = "../rosebed-item" }
+rosebed-save = { path = "../rosebed-save" }
 

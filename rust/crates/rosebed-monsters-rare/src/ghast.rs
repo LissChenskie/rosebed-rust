@@ -454,3 +454,7 @@ fn mob_destroy(animal: *mut Animal, gpa: Gpa) {
         gpa.destroy(self_);
     }
 }
+
+impl crate::shim::entities::MobView for Ghast {
+    const TYPE_ID: mob::Id = mob::ghast;
+}

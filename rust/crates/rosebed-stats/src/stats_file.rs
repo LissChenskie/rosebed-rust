@@ -14,27 +14,9 @@ use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::Path;
 
+use rosebed_assets::achievement::map_txt;
+
 use crate::stats::{self, Stats};
-
-// ---------------------------------------------------------------------------
-// PORT-STUB: `assets`
-// ---------------------------------------------------------------------------
-
-/// PORT-STUB: stands in for the generated `assets` module (`src/assets/root.zig`,
-/// produced by the `fetch-assets` step from the Beta 1.7.3 client jar, which is
-/// not checked in). Only the achievement id -> GUID map that [`guid`] reads is
-/// named here.
-mod assets {
-    pub mod achievement {
-        pub mod map_txt {
-            /// The `achievement/map.txt` table: one `id,guid` pair per line.
-            /// The real file is generated from the game jar; until the asset
-            /// pipeline is ported this is empty, so [`super::super::super::guid`]
-            /// always returns `None`.
-            pub const bytes: &[u8] = b"";
-        }
-    }
-}
 
 pub const dir_name: &str = "stats";
 pub const default_username: &str = "Player";
@@ -51,7 +33,7 @@ struct Entry {
 pub fn guid(stat_id: u32) -> Option<&'static [u8]> {
     let prefix = format!("{stat_id},");
     let prefix = prefix.as_bytes();
-    for line in assets::achievement::map_txt::bytes.split(|byte| *byte == b'\r' || *byte == b'\n') {
+    for line in map_txt.bytes.split(|byte| *byte == b'\r' || *byte == b'\n') {
         if line.is_empty() {
             continue;
         }
@@ -747,5 +729,11 @@ mod tests {
         let tampered = replace_all(&text, b"\"2010\":7", b"\"2010\":700");
 
         assert!(decode(&tampered).is_none());
+    }
+
+    #[test]
+    fn the_guid_table_comes_from_the_embedded_achievement_map() {
+        assert!(guid(2010).is_some());
+        assert_eq!(None, guid(u32::MAX));
     }
 }

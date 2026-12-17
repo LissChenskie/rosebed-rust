@@ -11,4 +11,4 @@ pub use rosebed_core::world::java_random;
 pub use rosebed_core::world::nbt;
 pub use rosebed_world::world::{Difficulty, SoundSink, World};
 
-pub use crate::shims::item::{Id, Item, Stack};
+pub use crate::shims::item::{Id, IdExt, Item, Stack};

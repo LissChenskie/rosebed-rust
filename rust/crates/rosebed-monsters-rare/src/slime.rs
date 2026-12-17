@@ -462,10 +462,11 @@ fn mob_after_tick(animal: *mut Animal, tick_context: Tick<'_>) -> AnyResult<()> 
         let Some(view) = tick_context.players.by_id(player.base.id) else { continue };
         if let Some(damage) = self_.attack_damage(tick_context.world_map, view) {
             let absorbed = player.absorbs_hit(damage);
-            if let Some(from) = entities.quarry_of(crate::shim::entities::QuarrySource {
+            if let Some(from) = entities.quarry_of(Some(animal::Attacker {
                 position: self_.animal.base.position,
                 mob: self_.animal.base.id,
-            }) {
+                ..animal::Attacker::default()
+            })) {
                 crate::wolf::defend_owner(entities, player, from, tick_context.world_map.pvp);
             }
             player.hurt_from(tick_context.world_map, damage, self_.animal.base.position);

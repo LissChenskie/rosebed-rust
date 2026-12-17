@@ -4,10 +4,11 @@
 //! PNG surface/stream helpers and writes it to `screenshots/<timestamp>.png`,
 //! numbering repeats that land in the same second.
 //!
-//! `rosebed-gl` provides the GL entry points and `rosebed-sdl3` the calendar
-//! time. SDL's `Surface`/`Stream` are runtime-gated in `rosebed-sdl3` (they
-//! call into SDL3), so the pure-Rust stand-ins at the bottom of this file are
-//! kept, marked `PORT-STUB:`.
+//! `rosebed-gl` provides the GL entry points, `rosebed-sdl3` the calendar
+//! time and `rosebed-core` the zlib encoder. SDL's `Surface`/`Stream` handles
+//! are runtime-gated in `rosebed-sdl3` (they call into SDL3 and only exist with
+//! its `runtime` feature, which needs a linked SDL3), so the pure-Rust
+//! stand-ins at the bottom of this file are kept, marked `PORT-STUB:`.
 
 use std::io::Write;
 use std::path::Path;
@@ -210,13 +211,14 @@ pub mod sdl3 {
 
             /// `Surface.savePngIo(stream, close_io)`.
             ///
-            /// PORT-STUB: SDL encodes with zlib; this writes a valid PNG
-            /// using stored (uncompressed) deflate blocks instead, so the file
-            /// is readable but not byte-identical to SDL's output. `close_io`
-            /// is a no-op because the Rust `Stream` owns its buffer.
+            /// `close_io` is a no-op because the Rust `Stream` owns its
+            /// buffer. The PNG is real: the IDAT payload is zlib-compressed
+            /// through `rosebed-core`'s port of `deflate.zig`, the same
+            /// compression SDL applies.
             pub fn save_png_io(&self, stream: &mut Stream, close_io: bool) -> Result<(), Error> {
                 let _ = close_io;
-                stream.write_all(&encode_png(self.width, self.height, &self.pixels));
+                let png = encode_png(self.width, self.height, &self.pixels)?;
+                stream.write_all(&png);
                 Ok(())
             }
 
@@ -236,16 +238,6 @@ pub mod sdl3 {
             !crc
         }
 
-        fn adler32(data: &[u8]) -> u32 {
-            let mut a = 1u32;
-            let mut b = 0u32;
-            for &byte in data {
-                a = (a + u32::from(byte)) % 65_521;
-                b = (b + a) % 65_521;
-            }
-            (b << 16) | a
-        }
-
         fn write_chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
             out.extend_from_slice(&(data.len() as u32).to_be_bytes());
             let start = out.len();
@@ -256,7 +248,7 @@ pub mod sdl3 {
         }
 
         /// A minimal 8-bit RGB PNG with one "none" filter byte per row.
-        fn encode_png(width: usize, height: usize, rgb: &[u8]) -> Vec<u8> {
+        fn encode_png(width: usize, height: usize, rgb: &[u8]) -> Result<Vec<u8>, Error> {
             let stride = width * 3;
             let mut raw = Vec::with_capacity((stride + 1) * height);
             for row in 0..height {
@@ -264,22 +256,12 @@ pub mod sdl3 {
                 raw.extend_from_slice(&rgb[row * stride..(row + 1) * stride]);
             }
 
-            // zlib stream: header, stored deflate blocks, Adler-32.
-            let mut zlib = vec![0x78, 0x01];
-            if raw.is_empty() {
-                zlib.extend_from_slice(&[1, 0, 0, 0xFF, 0xFF]);
-            }
-            let mut offset = 0;
-            while offset < raw.len() {
-                let chunk = (raw.len() - offset).min(0xFFFF);
-                let final_block = offset + chunk == raw.len();
-                zlib.push(u8::from(final_block));
-                zlib.extend_from_slice(&(chunk as u16).to_le_bytes());
-                zlib.extend_from_slice(&(!(chunk as u16)).to_le_bytes());
-                zlib.extend_from_slice(&raw[offset..offset + chunk]);
-                offset += chunk;
-            }
-            zlib.extend_from_slice(&adler32(&raw).to_be_bytes());
+            // SDL compresses the scanlines with zlib. `rosebed-core` already
+            // ports `deflate.zig` on top of flate2, so reuse the real encoder
+            // instead of writing stored (uncompressed) blocks.
+            use rosebed_core::world::deflate::{self, Container};
+            let zlib = deflate::compress(Container::Zlib, &raw)
+                .map_err(|error| Error::sdl(error.to_string()))?;
 
             let mut out = Vec::new();
             out.extend_from_slice(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]);
@@ -290,7 +272,7 @@ pub mod sdl3 {
             write_chunk(&mut out, b"IHDR", &header);
             write_chunk(&mut out, b"IDAT", &zlib);
             write_chunk(&mut out, b"IEND", &[]);
-            out
+            Ok(out)
         }
     }
 
@@ -412,17 +394,29 @@ mod tests {
 
         let properties = stream.get_properties().unwrap();
         let png = properties.dynamic_memory.unwrap();
-        // The second row's pixels come first in the raw scanlines.
-        assert!(png.windows(6).any(|window| window == [7, 8, 9, 10, 11, 12]));
-        let first = png
-            .windows(6)
-            .position(|window| window == [1, 2, 3, 4, 5, 6])
-            .unwrap();
-        let second = png
-            .windows(6)
-            .position(|window| window == [7, 8, 9, 10, 11, 12])
-            .unwrap();
-        assert!(second < first);
+        // Each scanline is a "none" filter byte followed by the row's pixels;
+        // the second row of the original surface now comes first.
+        assert_eq!(
+            scanlines(png),
+            [0, 7, 8, 9, 10, 11, 12, 0, 1, 2, 3, 4, 5, 6]
+        );
+    }
+
+    /// The IDAT payload of an encoded PNG.
+    fn idat(png: &[u8]) -> &[u8] {
+        let start = png.windows(4).position(|window| window == b"IDAT").unwrap();
+        let length = u32::from_be_bytes(png[start - 4..start].try_into().unwrap()) as usize;
+        &png[start + 4..start + 4 + length]
+    }
+
+    /// The filtered scanlines behind an encoded PNG.
+    fn scanlines(png: &[u8]) -> Vec<u8> {
+        rosebed_core::world::deflate::decompress(
+            rosebed_core::world::deflate::Container::Zlib,
+            idat(png),
+            usize::MAX,
+        )
+        .unwrap()
     }
 
     #[test]
@@ -437,21 +431,37 @@ mod tests {
         let mut stream = sdl3::io_stream::Stream::init_from_dynamic_mem().unwrap();
         surface.save_png_io(&mut stream, false).unwrap();
 
-        assert_eq!(stream.get_size().unwrap(), 8 + 25 + 30 + 12);
         let properties = stream.get_properties().unwrap();
         let png = properties.dynamic_memory.unwrap();
+        assert_eq!(stream.get_size().unwrap(), png.len());
         assert_eq!(&png[..8], &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]);
         assert_eq!(&png[12..16], b"IHDR");
         assert_eq!(&png[16..24], &[0, 0, 0, 2, 0, 0, 0, 1]);
-        // IDAT: zlib header, one stored block holding the filtered row.
-        let idat = png.windows(4).position(|window| window == b"IDAT").unwrap();
-        assert_eq!(
-            &png[idat + 4..idat + 4 + 14],
-            &[0x78, 0x01, 0x01, 7, 0, 0xF8, 0xFF, 0, 1, 2, 3, 4, 5, 6]
-        );
+        // IDAT: a real zlib stream holding the one filtered row.
+        assert_eq!(scanlines(png), [0, 1, 2, 3, 4, 5, 6]);
         assert_eq!(
             &png[png.len() - 8..],
             &[b'I', b'E', b'N', b'D', 0xAE, 0x42, 0x60, 0x82]
         );
+    }
+
+    #[test]
+    fn a_saved_png_compresses_its_scanlines() {
+        let width = 128;
+        let height = 128;
+        let pixels = vec![42u8; width * height * 3];
+        let surface = sdl3::surface::Surface::init_from(
+            width,
+            height,
+            sdl3::surface::PixelFormat::RGB24,
+            &pixels,
+        )
+        .unwrap();
+        let mut stream = sdl3::io_stream::Stream::init_from_dynamic_mem().unwrap();
+        surface.save_png_io(&mut stream, false).unwrap();
+
+        // The raw scanlines are width * height * 3 + height bytes; zlib
+        // shrinks a constant image far below that. Stored blocks could not.
+        assert!(stream.get_size().unwrap() < width * height * 3);
     }
 }

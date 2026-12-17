@@ -8,7 +8,9 @@
 //! adapter, while this crate runs on the real `rosebed_animal::animal::Animal`.
 //! Adopting the real registry would fork the entity model, so only the
 //! registry-independent pieces are re-exported and the callback table stays
-//! here with the same shape as the Zig original.
+//! here with the same shape as the Zig original. [`get`] registers exactly the
+//! six monster types this crate hosts (Ghast, Giant, PigZombie, Slime, Squid,
+//! Wolf); every other vanilla id falls back to [`DEFAULT_TYPE`].
 
 use rosebed_core::math::Vec3;
 
@@ -165,8 +167,16 @@ impl Default for Type {
     }
 }
 
-pub fn get(_id: Id) -> &'static Type {
-    &DEFAULT_TYPE
+pub fn get(id: Id) -> &'static Type {
+    match id {
+        ghast => &crate::ghast::mob_type,
+        giant => &crate::giant::mob_type,
+        pig_zombie => &crate::pig_zombie::mob_type,
+        slime => &crate::slime::mob_type,
+        squid => &crate::squid::mob_type,
+        wolf => &crate::wolf::mob_type,
+        _ => &DEFAULT_TYPE,
+    }
 }
 
 pub fn watch(type_id: Id, animal: *const Animal, out: &mut Watched) {
@@ -175,20 +185,12 @@ pub fn watch(type_id: Id, animal: *const Animal, out: &mut Watched) {
         flags |= 1 << burning_flag;
     }
     out.add(flags_key, MetadataValue::Byte(flags));
-    match type_id {
-        slime => crate::slime::mob_watch(animal, out),
-        wolf => crate::wolf::mob_watch(animal, out),
-        _ => {}
-    }
+    (get(type_id).watch)(animal, out);
 }
 
 pub fn adopt(type_id: Id, animal: *mut Animal, metadata: &Metadata) {
     if let Some(flags) = metadata.byte_at(flags_key) {
         unsafe { &mut *animal }.fire = if flags & (1 << burning_flag) != 0 { 1 } else { 0 };
     }
-    match type_id {
-        slime => crate::slime::mob_adopt(animal, metadata),
-        wolf => crate::wolf::mob_adopt(animal, metadata),
-        _ => {}
-    }
+    (get(type_id).adopt)(animal, metadata);
 }

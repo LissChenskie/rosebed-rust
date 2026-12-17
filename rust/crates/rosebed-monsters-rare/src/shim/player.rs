@@ -1,82 +1,10 @@
-//! PORT-STUB: minimal local stand-in for `src/game/Player.zig`, covering the
-//! damage entry points the wolf/monster shims call.
+//! Adapter over the real `rosebed-player` port.
 //!
-//! `rosebed-player` is a real port, but its `Player` is a full entity (with its
-//! own world/block/raycast adapters and inventory) that cannot be constructed
-//! from this crate's `Tick` context, which only carries an erased pointer and
-//! the fields the mob registry reaches. Its `Name` is re-used directly.
+//! `Player` and `Name` are `rosebed_player::player`. The mob shims only carry
+//! pointers to live players (the `Tick` roster) and call the damage entry
+//! points (`absorbs_hit`, `hurt_from`, `hurt_by_hostile`), so no part of the
+//! player needs a local stand-in.
 
-pub use rosebed_player::player::Name;
-
-use crate::shim::animal::{EntityId, no_id};
-use crate::shim::world::World;
-use rosebed_core::math::{Aabb, Vec3};
+pub use rosebed_player::player::{Name, Player};
 
 pub const max_name: usize = rosebed_player::player::MAX_NAME;
-
-#[derive(Clone, Copy, Debug)]
-pub struct PlayerBase {
-    pub id: EntityId,
-    pub position: Vec3,
-}
-
-impl PlayerBase {
-    pub fn at(id: EntityId, position: Vec3) -> PlayerBase {
-        PlayerBase { id, position }
-    }
-
-    pub fn bounding_box(&self) -> Aabb {
-        let half = 0.3;
-        Aabb::new(
-            self.position.x - half,
-            self.position.y,
-            self.position.z - half,
-            self.position.x + half,
-            self.position.y + 1.8,
-            self.position.z + half,
-        )
-    }
-}
-
-pub struct Player {
-    pub base: PlayerBase,
-    pub health: i32,
-}
-
-impl Player {
-    pub fn new(id: EntityId, position: Vec3) -> Player {
-        Player { base: PlayerBase::at(id, position), health: 20 }
-    }
-
-    pub fn absorbs_hit(&self, amount: i32) -> bool {
-        if self.health <= 0 || amount == 0 {
-            return true;
-        }
-        false
-    }
-
-    pub fn hurt_from(&mut self, _world_map: &World, amount: i32, _source: Vec3) {
-        if self.health <= 0 || amount == 0 {
-            return;
-        }
-        self.health -= amount;
-    }
-
-    pub fn hurt_by_hostile(
-        &mut self,
-        world_map: &World,
-        amount: i32,
-        source: Option<Vec3>,
-    ) {
-        match source {
-            Some(at) => self.hurt_from(world_map, world_map.difficulty.scale_hostile_damage(amount), at),
-            None => self.hurt_from(
-                world_map,
-                world_map.difficulty.scale_hostile_damage(amount),
-                Vec3::ZERO,
-            ),
-        }
-    }
-
-    pub const no_id: EntityId = no_id;
-}

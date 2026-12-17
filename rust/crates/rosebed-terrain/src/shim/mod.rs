@@ -5,8 +5,8 @@
 //! ports in `rosebed-worldgen-features` / `rosebed-decorate`; `chunk` adapts
 //! `rosebed-chunk` for an out-of-scope dependent; `bridge` holds the type
 //! conversions those adapters need. `world` stays local because `rosebed-world`
-//! sits above this crate, and `density` keeps the `fill` loop because the real
-//! one is typed to `rosebed-worldgen`'s reduced `Block` shim.
+//! sits above this crate, and `density` re-exports the real `rosebed-worldgen`
+//! port.
 
 pub(crate) mod bridge;
 pub mod caves;

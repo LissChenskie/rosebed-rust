@@ -1118,17 +1118,6 @@ impl Painting {
     pub fn place(tile: [i32; 3], direction: i32, art: Art) -> Painting {
         let size = art.info();
 
-        let mut half_x = size.size_x as f32;
-        let half_y = size.size_y as f32 / 32.0;
-        let mut half_z = size.size_x as f32;
-        if direction != 0 && direction != 2 {
-            half_x = 0.5;
-        } else {
-            half_z = 0.5;
-        }
-        half_x /= 32.0;
-        half_z /= 32.0;
-
         let mut x = tile[0] as f32 + 0.5;
         let mut y = tile[1] as f32 + 0.5;
         let mut z = tile[2] as f32 + 0.5;
@@ -1150,8 +1139,8 @@ impl Painting {
         Painting {
             base: Entity::init(
                 Vec3::new(x as f64, y as f64, z as f64),
-                (half_x * 2.0) as f64,
-                (half_y * 2.0) as f64,
+                size.size_x as f64 / 16.0,
+                size.size_y as f64 / 16.0,
             ),
             art,
             direction,

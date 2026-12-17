@@ -1,21 +1,21 @@
-//! PORT-STUB: thin adapter onto the real workspace world crates.
+//! Thin adapters onto the real workspace world crates.
 //!
-//! `World`, `Chunk`, `Block`, `Side` and the item id space come from
-//! `rosebed-world`, `rosebed-chunk`, `rosebed-block` and `rosebed-item`. Only
-//! what those crates cannot express for the entity renderer stays here, each
-//! marked with the exact reason:
+//! `World`, `Chunk`, `Block`, `Side`, the item id space and the light engine
+//! come from `rosebed-world`, `rosebed-chunk`, `rosebed-block`,
+//! `rosebed-item` and `rosebed-light`. The light accessors are the engine's
+//! own functions: `rosebed-light` is generic over `LightWorld` and
+//! `rosebed-world` implements that trait for the real `World`, so no sampling
+//! logic is duplicated here.
 //!
-//! - [`light::level_at`] / [`light::brightness_at`]: `rosebed-light` is the real
-//!   port of `light.zig`, but it takes `rosebed_light::light::world::World`, a
-//!   separate container that cannot hold `rosebed_world::world::World` (the
-//!   dependency would cycle). Copying the 3x3 chunk neighbourhood per sample
-//!   would be far too expensive for a per-entity brightness read, so the two
-//!   small accessors stay here.
-//! - [`ChunkView`]: `rosebed-chunk-view`'s view wraps its own shim world/chunk
-//!   and its chunk has no climate accessors, so this view delegates straight to
-//!   the real `World` instead.
-//! - [`testing::flat_world`]: test plumbing only; `rosebed-chunk-view`'s
-//!   testing helper builds its own shim world, so this one builds a real one.
+//! Only what those crates cannot express for the entity renderer stays here,
+//! each with the exact reason:
+//!
+//! - [`ChunkView`]: PORT-STUB. `rosebed-chunk-view`'s view wraps its own shim
+//!   world/chunk and its chunk has no climate accessors, so this view
+//!   delegates straight to the real `World` instead.
+//! - [`testing::flat_world`]: PORT-STUB, test plumbing only.
+//!   `rosebed-chunk-view`'s testing helper builds its own shim world, so this
+//!   one builds a real one.
 
 #![allow(dead_code)]
 
@@ -36,94 +36,10 @@ pub const CHUNK_HEIGHT: usize = rosebed_chunk::chunk::HEIGHT;
 // ---------------------------------------------------------------------------
 
 pub mod light {
-    use super::{Block, BlockPos, ChunkView, World};
-
-    pub const MAX_LEVEL: u8 = 15;
-
-    /// The read-only cell interface both `World` and `ChunkView` expose.
-    pub trait LightAccess {
-        fn get_block(&self, pos: BlockPos) -> Block;
-        fn get_sky_light(&self, pos: BlockPos) -> u8;
-        fn get_block_light(&self, pos: BlockPos) -> u8;
-        fn skylight_subtracted(&self) -> u8;
-        fn brightness(&self) -> &[f32; 16];
-    }
-
-    impl LightAccess for World {
-        fn get_block(&self, pos: BlockPos) -> Block {
-            World::get_block(self, pos)
-        }
-        fn get_sky_light(&self, pos: BlockPos) -> u8 {
-            World::get_sky_light(self, pos)
-        }
-        fn get_block_light(&self, pos: BlockPos) -> u8 {
-            World::get_block_light(self, pos)
-        }
-        fn skylight_subtracted(&self) -> u8 {
-            self.skylight_subtracted
-        }
-        fn brightness(&self) -> &[f32; 16] {
-            &self.brightness
-        }
-    }
-
-    impl LightAccess for ChunkView<'_> {
-        fn get_block(&self, pos: BlockPos) -> Block {
-            ChunkView::get_block(self, pos)
-        }
-        fn get_sky_light(&self, pos: BlockPos) -> u8 {
-            ChunkView::get_sky_light(self, pos)
-        }
-        fn get_block_light(&self, pos: BlockPos) -> u8 {
-            ChunkView::get_block_light(self, pos)
-        }
-        fn skylight_subtracted(&self) -> u8 {
-            self.world_map.skylight_subtracted
-        }
-        fn brightness(&self) -> &[f32; 16] {
-            &self.world_map.brightness
-        }
-    }
-
-    fn stored_level_at<W: LightAccess + ?Sized>(world_map: &W, pos: BlockPos) -> u8 {
-        let sky = world_map
-            .get_sky_light(pos)
-            .saturating_sub(world_map.skylight_subtracted());
-        sky.max(world_map.get_block_light(pos))
-    }
-
-    fn borrows_neighbor_light(id: Block) -> bool {
-        matches!(
-            id,
-            Block::slab | Block::stairs_wood | Block::stairs_cobblestone
-        )
-    }
-
-    pub fn level_at<W: LightAccess + ?Sized>(world_map: &W, pos: BlockPos) -> u8 {
-        if !borrows_neighbor_light(world_map.get_block(pos)) {
-            return stored_level_at(world_map, pos);
-        }
-        let mut level = stored_level_at(world_map, pos.offset(0, 1, 0));
-        level = level.max(stored_level_at(world_map, pos.offset(1, 0, 0)));
-        level = level.max(stored_level_at(world_map, pos.offset(-1, 0, 0)));
-        level = level.max(stored_level_at(world_map, pos.offset(0, 0, 1)));
-        level = level.max(stored_level_at(world_map, pos.offset(0, 0, -1)));
-        level
-    }
-
-    pub fn brightness_at<W: LightAccess + ?Sized>(
-        world_map: &W,
-        pos: BlockPos,
-        minimum: u8,
-    ) -> f32 {
-        world_map.brightness()[level_at(world_map, pos).max(minimum) as usize]
-    }
-
-    /// Delegates to the real `rosebed-light` engine through
-    /// `rosebed-world`'s chunk-state bridge.
-    pub fn relight_chunk(world_map: &mut World, chunk_x: i32, chunk_z: i32) {
-        rosebed_world::light_bridge::relight_chunk(world_map, chunk_x, chunk_z);
-    }
+    pub use rosebed_light::light::{
+        brightness_at, brightness_table, emission, level_at, relight_chunk, BRIGHTNESS_TABLE,
+        MAX_LEVEL,
+    };
 }
 
 // ---------------------------------------------------------------------------

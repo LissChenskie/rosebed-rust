@@ -201,9 +201,9 @@ impl Creeper {
                 return;
             }
             *pending_record = if rand.next_int_bound(2) == 0 {
-                Some(Item::Record13)
+                Some(Item::record_13)
             } else {
-                Some(Item::RecordCat)
+                Some(Item::record_cat)
             };
         });
         if !hurt {
@@ -505,7 +505,7 @@ impl CreeperDrops {
             };
         }
         world::Stack {
-            id: world::Id::Item(Item::Gunpowder),
+            id: world::Id::Item(Item::gunpowder),
             count: 1,
             meta: 0,
         }
@@ -517,6 +517,7 @@ const _: () = ();
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shims::item::IdExt;
     use crate::shims::testing;
 
     #[test]
@@ -690,13 +691,13 @@ mod tests {
                     assert_eq!(dropped, drops.stack().id.item());
                     record = Some(dropped);
                 } else {
-                    assert_eq!(Item::Gunpowder, drops.stack().id.item());
+                    assert_eq!(Item::gunpowder, drops.stack().id.item());
                 }
             }
 
             match record.expect("a skeleton kill must leave a record") {
-                Item::Record13 => saw_13 = true,
-                Item::RecordCat => saw_cat = true,
+                Item::record_13 => saw_13 = true,
+                Item::record_cat => saw_cat = true,
                 other => panic!("unexpected record {other:?}"),
             }
         }
@@ -759,7 +760,7 @@ mod tests {
 
             if let Some(drops) = creeper.take_drops() {
                 assert!(drops.count >= 1 && drops.count <= 2);
-                assert_eq!(Item::Gunpowder, drops.stack().id.item());
+                assert_eq!(Item::gunpowder, drops.stack().id.item());
                 dropped_something = true;
             } else {
                 dropped_nothing = true;

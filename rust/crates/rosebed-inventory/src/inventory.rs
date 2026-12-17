@@ -8,8 +8,8 @@
 //! `rosebed-block` and `rosebed-item` crates, but the two do not know each
 //! other: `rosebed-block`'s own `Id`/`Stack` are bound to its stub item
 //! module. This file therefore mirrors `Id`/`Stack` on top of the real item
-//! registry, and shims the save entry. Each shim is marked `PORT-STUB` and is
-//! extracted from the real Zig source.
+//! registry. `world.save.InventoryEntry` is taken straight from the real
+//! `rosebed-save` port.
 
 #![allow(non_upper_case_globals)]
 
@@ -17,10 +17,17 @@ pub use rosebed_block::block::Block;
 pub use rosebed_item::item::{ArmorSlot, Item};
 
 // ---------------------------------------------------------------------------
-// PORT-STUB shims for the not-yet-ported parts of `src/world/`
+// `world.Id` / `world.Stack` mirrors
 // ---------------------------------------------------------------------------
+//
+// `rosebed-block` is the real port of `block.zig`, but its `Id`/`Stack` wrap
+// `rosebed_block::item::Item`, a stub of `item.zig`, while the real item
+// registry is `rosebed-item`. `rosebed-world::stack_shim` has the same split
+// and only the subset `World.zig` uses (no `key`, `is_vanilla`, `resolve`,
+// `max_damage` or `damage`), so it cannot stand in for `Inventory.zig` either.
+// The two mirrors below therefore stay here, complete, over the real `Item`.
 
-/// PORT-STUB: `world.Id`, the `Id` union from `src/world/block.zig`
+/// PORT-STUB (kept): `world.Id`, the `Id` union from `src/world/block.zig`
 /// (`union(enum) { block: Block, item: Item }`), rebuilt over `rosebed-item`'s
 /// real `Item` because the block crate's `Id` is tied to its item stub.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -86,11 +93,24 @@ impl Id {
             Id::Item(id) => id.is_vanilla(),
         }
     }
+
+    /// `Id.resolve` from `block.zig`.
+    pub fn resolve(stored: i16, name: &str) -> Option<Id> {
+        if name.is_empty() {
+            return Some(Id::from_numeric(stored));
+        }
+        let raw = stored as u16;
+        if raw < 256 {
+            Block::from_key(name).map(Id::Block)
+        } else {
+            Item::from_key(name).map(Id::Item)
+        }
+    }
 }
 
-/// PORT-STUB: `world.Stack` (`block.Stack` in `src/world/block.zig`), the
-/// carried item stack. Only the fields and methods `Inventory.zig` uses are
-/// ported (`displayName`, `blockMeta` and `isDamaged` have no caller here).
+/// PORT-STUB (kept): `world.Stack` (`block.Stack` in `src/world/block.zig`),
+/// the carried item stack, mirrored over the real `Item` for the same reason
+/// as [`Id`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Stack {
     pub id: Id,
@@ -103,12 +123,30 @@ impl Stack {
         Stack { id, count, meta: 0 }
     }
 
+    /// `Stack.displayName` from `block.zig`.
+    pub fn display_name(self) -> &'static str {
+        match self.id {
+            Id::Block(id) => id.display_name(self.block_meta()),
+            Id::Item(id) => id.display_name(self.meta),
+        }
+    }
+
+    /// `Stack.blockMeta` from `block.zig`.
+    pub fn block_meta(self) -> u8 {
+        (self.meta & 0xF) as u8
+    }
+
     /// `Stack.maxDamage` from `block.zig`.
     pub fn max_damage(self) -> u16 {
         match self.id {
             Id::Block(_) => 0,
             Id::Item(id) => id.max_damage(),
         }
+    }
+
+    /// `Stack.isDamaged` from `block.zig`.
+    pub fn is_damaged(self) -> bool {
+        self.max_damage() > 0 && self.meta > 0
     }
 
     /// `Stack.damage` from `block.zig`.
@@ -127,17 +165,12 @@ impl Stack {
 
 pub type ItemStack = Stack;
 
-/// PORT-STUB: `world.save.InventoryEntry` from `src/world/save.zig`
-/// (`slot: u8, id: i16, count: u8, damage: i16 = 0, key: []const u8 = ""`).
-/// `key` is `&'static str` because every key in the Rust registries is static.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub struct InventoryEntry {
-    pub slot: u8,
-    pub id: i16,
-    pub count: u8,
-    pub damage: i16,
-    pub key: &'static str,
-}
+/// `world.save.InventoryEntry` from `src/world/save.zig`, re-exported from the
+/// real `rosebed-save` port (`slot: u8, id: i16, count: u8, damage: i16 = 0,
+/// key: []const u8 = ""`). `key` is `&'static str` because every key in the
+/// Rust registries is static. The save type is not `Copy`, so the helpers
+/// below take entries by reference.
+pub use rosebed_save::save::InventoryEntry;
 
 // ---------------------------------------------------------------------------
 // Inventory
@@ -368,7 +401,7 @@ impl Inventory {
         }
     }
 
-    pub fn stack_from_entry(entry: InventoryEntry) -> Option<ItemStack> {
+    pub fn stack_from_entry(entry: &InventoryEntry) -> Option<ItemStack> {
         if entry.count == 0 {
             return None;
         }
@@ -401,13 +434,13 @@ impl Inventory {
                 if usize::from(index) >= armor_size {
                     continue;
                 }
-                self.armor[armor_size - 1 - usize::from(index)] = Inventory::stack_from_entry(*entry);
+                self.armor[armor_size - 1 - usize::from(index)] = Inventory::stack_from_entry(entry);
                 continue;
             }
             if usize::from(entry.slot) >= self.slots.len() {
                 continue;
             }
-            self.slots[usize::from(entry.slot)] = Inventory::stack_from_entry(*entry);
+            self.slots[usize::from(entry.slot)] = Inventory::stack_from_entry(entry);
         }
     }
 }
@@ -542,5 +575,36 @@ mod tests {
         let mut restored = Inventory::default();
         restored.load_save_entries(&entries);
         assert_eq!(inv.armor, restored.armor);
+    }
+
+    #[test]
+    fn the_stack_mirror_keeps_the_originals_resolve_name_meta_and_damage_rules() {
+        let stone = Id::block(Block::stone);
+        assert_eq!(1, stone.numeric());
+        assert_eq!(stone, Id::from_numeric(1));
+        assert_eq!(Some(stone), Id::resolve(1, "stone"));
+        assert_eq!(None, Id::resolve(1, "diamond"));
+        assert_eq!(Some(Id::block(Block::planks)), Id::resolve(5, ""));
+
+        let diamond = Id::item(Item::diamond);
+        assert_eq!(264, diamond.numeric());
+        assert_eq!(diamond, Id::from_numeric(264));
+        assert_eq!(Some(diamond), Id::resolve(264, "diamond"));
+        assert_eq!(None, Id::resolve(264, "stone"));
+
+        let mut pickaxe = Stack::new(Id::item(Item::pickaxe_iron), 1);
+        assert_eq!("Iron Pickaxe", pickaxe.display_name());
+        assert_eq!(0, pickaxe.block_meta());
+        assert!(!pickaxe.is_damaged());
+        pickaxe.damage(1);
+        assert_eq!(1, pickaxe.meta);
+        assert!(pickaxe.is_damaged());
+
+        let wool = Stack {
+            id: Id::block(Block::wool),
+            count: 1,
+            meta: 0x12,
+        };
+        assert_eq!(2, wool.block_meta());
     }
 }

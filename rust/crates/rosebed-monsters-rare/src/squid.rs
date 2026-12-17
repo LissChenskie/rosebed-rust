@@ -345,6 +345,10 @@ fn mob_destroy(animal: *mut Animal, gpa: Gpa) {
     }
 }
 
+impl crate::shim::entities::MobView for Squid {
+    const TYPE_ID: mob::Id = mob::squid;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

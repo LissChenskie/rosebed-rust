@@ -1,39 +1,20 @@
-//! PORT-STUB: minimal stand-in for `src/world/item.zig`.
+//! Thin adapter onto the real item registry and the world's stack types.
 //!
-//! Only the item ids the monster drop tables name, plus the small
-//! `Id`/`Stack` pair the world adapter passes around. `rosebed-block` has an
-//! `item` module, but it is itself a reduced stub of the item registry (it
-//! only names the items `block.zig` needs), so there is no real item port to
-//! consolidate onto yet.
+//! `rosebed-item` is the real port of `src/world/item.zig`, and
+//! `rosebed-world`'s `stack_shim` already mirrors `world.Id`/`world.Stack`
+//! (`block.zig`) over it. The old local item enum is gone; [`IdExt`] keeps the
+//! Zig-style `stack.id.item` access the carried-over tests use.
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Item {
-    Arrow,
-    Bone,
-    Feather,
-    Gunpowder,
-    Record13,
-    RecordCat,
-    String,
+pub use rosebed_item::item::Item;
+pub use rosebed_world::stack_shim::{Id, Stack};
+
+/// Extension mirroring Zig's tagged-union field access `id.item`.
+pub trait IdExt {
+    fn item(self) -> Item;
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Stack {
-    pub id: Id,
-    pub count: u8,
-    pub meta: u16,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Id {
-    Block(rosebed_block::block::Block),
-    Item(Item),
-}
-
-impl Id {
-    /// The Zig tests read `stack.id.item`; this keeps that field-access
-    /// behavior, trapping on a block id exactly like the untagged union.
-    pub fn item(self) -> Item {
+impl IdExt for Id {
+    fn item(self) -> Item {
         match self {
             Id::Item(item) => item,
             Id::Block(block) => panic!("expected an item id, found block {block:?}"),

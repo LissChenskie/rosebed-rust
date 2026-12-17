@@ -9,7 +9,7 @@ use rosebed_core::world::java_random::JavaRandom;
 use crate::shim::block::Block;
 use crate::shim::caves;
 use crate::shim::chunk::Chunk;
-use crate::shim::climate::{Sample, GRID_SIZE};
+use crate::shim::climate::{GRID_SIZE, Sample};
 use crate::shim::decorate;
 use crate::shim::density;
 use crate::shim::springs;
@@ -74,12 +74,7 @@ impl NetherGenerator {
 
         for x in 0..crate::shim::chunk::WIDTH {
             for z in 0..crate::shim::chunk::WIDTH {
-                chunk.set_climate(
-                    x as u32,
-                    z as u32,
-                    TEMPERATURE as f32,
-                    HUMIDITY as f32,
-                );
+                chunk.set_climate(x as u32, z as u32, TEMPERATURE as f32, HUMIDITY as f32);
             }
         }
 
@@ -93,7 +88,13 @@ impl NetherGenerator {
         density::fill(chunk, &field, NetherPicker);
 
         self.dress_surface(chunk);
-        caves::carve(caves::Variant::Nether, chunk, chunk.x, chunk.z, self.world_seed);
+        caves::carve(
+            caves::Variant::Nether,
+            chunk,
+            chunk.x,
+            chunk.z,
+            self.world_seed,
+        );
     }
 
     fn compute_density_field(&self, out: &mut density::Field, x_offset: i32, z_offset: i32) {
@@ -105,7 +106,11 @@ impl NetherGenerator {
         let mut blend_field = [0.0f64; density::SIZE_X * density::SIZE_Y * density::SIZE_Z];
         self.blend_noise.generate(
             &mut blend_field,
-            PerlinOffset { x: fx, y: 0.0, z: fz },
+            PerlinOffset {
+                x: fx,
+                y: 0.0,
+                z: fz,
+            },
             PerlinSize {
                 x: density::SIZE_X,
                 y: density::SIZE_Y,
@@ -121,7 +126,11 @@ impl NetherGenerator {
         let mut main_field = [0.0f64; density::SIZE_X * density::SIZE_Y * density::SIZE_Z];
         self.main_noise.generate(
             &mut main_field,
-            PerlinOffset { x: fx, y: 0.0, z: fz },
+            PerlinOffset {
+                x: fx,
+                y: 0.0,
+                z: fz,
+            },
             PerlinSize {
                 x: density::SIZE_X,
                 y: density::SIZE_Y,
@@ -137,7 +146,11 @@ impl NetherGenerator {
         let mut upper_field = [0.0f64; density::SIZE_X * density::SIZE_Y * density::SIZE_Z];
         self.upper_noise.generate(
             &mut upper_field,
-            PerlinOffset { x: fx, y: 0.0, z: fz },
+            PerlinOffset {
+                x: fx,
+                y: 0.0,
+                z: fz,
+            },
             PerlinSize {
                 x: density::SIZE_X,
                 y: density::SIZE_Y,
@@ -156,7 +169,8 @@ impl NetherGenerator {
             for iz in 0..density::SIZE_Z {
                 for iy in 0..density::SIZE_Y {
                     let idx = density::index(ix, iz, iy);
-                    let mut value = density::blend(main_field[idx], upper_field[idx], blend_field[idx]);
+                    let mut value =
+                        density::blend(main_field[idx], upper_field[idx], blend_field[idx]);
                     value -= pillar[iy];
 
                     if iy > density::SIZE_Y - 4 {
@@ -179,23 +193,43 @@ impl NetherGenerator {
         let mut soul_field = [0.0f64; 256];
         self.surface_noise.generate(
             &mut soul_field,
-            PerlinOffset { x: base_x, y: base_z, z: 0.0 },
+            PerlinOffset {
+                x: base_x,
+                y: base_z,
+                z: 0.0,
+            },
             PerlinSize { x: 16, y: 16, z: 1 },
-            PerlinScale { x: NOISE_SCALE, y: NOISE_SCALE, z: 1.0 },
+            PerlinScale {
+                x: NOISE_SCALE,
+                y: NOISE_SCALE,
+                z: 1.0,
+            },
         );
 
         let mut gravel_field = [0.0f64; 256];
         self.surface_noise.generate(
             &mut gravel_field,
-            PerlinOffset { x: base_x, y: 109.0134, z: base_z },
+            PerlinOffset {
+                x: base_x,
+                y: 109.0134,
+                z: base_z,
+            },
             PerlinSize { x: 16, y: 1, z: 16 },
-            PerlinScale { x: NOISE_SCALE, y: 1.0, z: NOISE_SCALE },
+            PerlinScale {
+                x: NOISE_SCALE,
+                y: 1.0,
+                z: NOISE_SCALE,
+            },
         );
 
         let mut depth_field = [0.0f64; 256];
         self.depth_variation_noise.generate(
             &mut depth_field,
-            PerlinOffset { x: base_x, y: base_z, z: 0.0 },
+            PerlinOffset {
+                x: base_x,
+                y: base_z,
+                z: 0.0,
+            },
             PerlinSize { x: 16, y: 16, z: 1 },
             PerlinScale {
                 x: NOISE_SCALE * 2.0,
@@ -209,57 +243,56 @@ impl NetherGenerator {
                 let noise_index = x * 16 + z;
                 let soulish = soul_field[noise_index] + self.rand.next_double() * 0.2 > 0.0;
                 let gravelly = gravel_field[noise_index] + self.rand.next_double() * 0.2 > 0.0;
-                let surface_depth: i32 = (depth_field[noise_index] / 3.0
-                    + 3.0
-                    + self.rand.next_double() * 0.25) as i32;
+                let surface_depth: i32 =
+                    (depth_field[noise_index] / 3.0 + 3.0 + self.rand.next_double() * 0.25) as i32;
 
                 let mut remaining_filler: i32 = -1;
-                let mut top_block: Block = Block::Netherrack;
-                let mut filler_block: Block = Block::Netherrack;
+                let mut top_block: Block = Block::netherrack;
+                let mut filler_block: Block = Block::netherrack;
 
                 let mut y: i32 = 127;
                 while y >= 0 {
                     if y >= 127 - self.rand.next_int_bound(5) {
-                        chunk.set_block(x as u32, y as u32, z as u32, Block::Bedrock);
+                        chunk.set_block(x as u32, y as u32, z as u32, Block::bedrock);
                         y -= 1;
                         continue;
                     }
                     if y <= self.rand.next_int_bound(5) {
-                        chunk.set_block(x as u32, y as u32, z as u32, Block::Bedrock);
+                        chunk.set_block(x as u32, y as u32, z as u32, Block::bedrock);
                         y -= 1;
                         continue;
                     }
 
                     let current = chunk.get_block(x as u32, y as u32, z as u32);
-                    if current == Block::Air {
+                    if current == Block::air {
                         remaining_filler = -1;
                         y -= 1;
                         continue;
                     }
-                    if current != Block::Netherrack {
+                    if current != Block::netherrack {
                         y -= 1;
                         continue;
                     }
 
                     if remaining_filler == -1 {
                         if surface_depth <= 0 {
-                            top_block = Block::Air;
-                            filler_block = Block::Netherrack;
+                            top_block = Block::air;
+                            filler_block = Block::netherrack;
                         } else if y >= SURFACE_LEVEL - 4 && y <= SURFACE_LEVEL + 1 {
-                            top_block = Block::Netherrack;
-                            filler_block = Block::Netherrack;
+                            top_block = Block::netherrack;
+                            filler_block = Block::netherrack;
                             if gravelly {
-                                top_block = Block::Gravel;
-                                filler_block = Block::Netherrack;
+                                top_block = Block::gravel;
+                                filler_block = Block::netherrack;
                             }
                             if soulish {
-                                top_block = Block::SoulSand;
-                                filler_block = Block::SoulSand;
+                                top_block = Block::soul_sand;
+                                filler_block = Block::soul_sand;
                             }
                         }
 
-                        if y < SURFACE_LEVEL && top_block == Block::Air {
-                            top_block = Block::StationaryLava;
+                        if y < SURFACE_LEVEL && top_block == Block::air {
+                            top_block = Block::stationary_lava;
                         }
 
                         remaining_filler = surface_depth;
@@ -287,7 +320,7 @@ impl NetherGenerator {
             let x = base_x + self.rand.next_int_bound(16) + 8;
             let y = self.rand.next_int_bound(120) + 4;
             let z = base_z + self.rand.next_int_bound(16) + 8;
-            springs::generate_hell(world, BlockPos::new(x, y, z), Block::FlowingLava);
+            springs::generate_hell(world, BlockPos::new(x, y, z), Block::flowing_lava);
         }
 
         let roll = self.rand.next_int_bound(10);
@@ -326,7 +359,7 @@ impl NetherGenerator {
                 world,
                 &mut self.rand,
                 BlockPos::new(x, y, z),
-                Block::MushroomBrown,
+                Block::mushroom_brown,
                 decorate::mushroom_can_stay_at,
             );
         }
@@ -339,7 +372,7 @@ impl NetherGenerator {
                 world,
                 &mut self.rand,
                 BlockPos::new(x, y, z),
-                Block::MushroomRed,
+                Block::mushroom_red,
                 decorate::mushroom_can_stay_at,
             );
         }
@@ -378,12 +411,12 @@ struct NetherPicker;
 impl density::Picker for NetherPicker {
     fn pick(&self, _bx: u32, by: u32, _bz: u32, value: f64) -> Block {
         if value > 0.0 {
-            return Block::Netherrack;
+            return Block::netherrack;
         }
         if by < LAVA_LEVEL {
-            Block::StationaryLava
+            Block::stationary_lava
         } else {
-            Block::Air
+            Block::air
         }
     }
 }
@@ -393,33 +426,33 @@ fn generate_fire_patch(world: &mut World, rand: &mut JavaRandom, pos: BlockPos) 
         let wx = pos.x + rand.next_int_bound(8) - rand.next_int_bound(8);
         let wy = pos.y + rand.next_int_bound(4) - rand.next_int_bound(4);
         let wz = pos.z + rand.next_int_bound(8) - rand.next_int_bound(8);
-        if world.get_block(BlockPos::new(wx, wy, wz)) != Block::Air {
+        if world.get_block(BlockPos::new(wx, wy, wz)) != Block::air {
             continue;
         }
-        if world.get_block(BlockPos::new(wx, wy - 1, wz)) != Block::Netherrack {
+        if world.get_block(BlockPos::new(wx, wy - 1, wz)) != Block::netherrack {
             continue;
         }
-        world.set_block_with_notify(BlockPos::new(wx, wy, wz), Block::Fire);
+        world.set_block_with_notify(BlockPos::new(wx, wy, wz), Block::fire);
     }
 }
 
 const GLOWSTONE_SPREAD_ATTEMPTS: usize = 1500;
 
 fn generate_glowstone_cluster(world: &mut World, rand: &mut JavaRandom, pos: BlockPos) {
-    if world.get_block(pos) != Block::Air {
+    if world.get_block(pos) != Block::air {
         return;
     }
-    if world.get_block(pos.offset(0, 1, 0)) != Block::Netherrack {
+    if world.get_block(pos.offset(0, 1, 0)) != Block::netherrack {
         return;
     }
 
-    world.set_block_with_notify(pos, Block::Glowstone);
+    world.set_block_with_notify(pos, Block::glowstone);
 
     for _ in 0..GLOWSTONE_SPREAD_ATTEMPTS {
         let wx = pos.x + rand.next_int_bound(8) - rand.next_int_bound(8);
         let wy = pos.y - rand.next_int_bound(12);
         let wz = pos.z + rand.next_int_bound(8) - rand.next_int_bound(8);
-        if world.get_block(BlockPos::new(wx, wy, wz)) != Block::Air {
+        if world.get_block(BlockPos::new(wx, wy, wz)) != Block::air {
             continue;
         }
 
@@ -432,7 +465,7 @@ fn generate_glowstone_cluster(world: &mut World, rand: &mut JavaRandom, pos: Blo
             (0, 0, -1),
             (0, 0, 1),
         ] {
-            if world.get_block(BlockPos::new(wx + dx, wy + dy, wz + dz)) == Block::Glowstone {
+            if world.get_block(BlockPos::new(wx + dx, wy + dy, wz + dz)) == Block::glowstone {
                 touching += 1;
             }
         }
@@ -440,7 +473,7 @@ fn generate_glowstone_cluster(world: &mut World, rand: &mut JavaRandom, pos: Blo
             continue;
         }
 
-        world.set_block_with_notify(BlockPos::new(wx, wy, wz), Block::Glowstone);
+        world.set_block_with_notify(BlockPos::new(wx, wy, wz), Block::glowstone);
     }
 }
 
@@ -452,7 +485,7 @@ mod tests {
     /// temporaries overflows libtest's 2 MiB thread stack in debug builds.
     fn generated_chunk(seed: i64, chunk_x: i32, chunk_z: i32) -> (NetherGenerator, Box<Chunk>) {
         let mut generator = NetherGenerator::new(seed);
-        let mut chunk = Box::new(Chunk::new(chunk_x, chunk_z));
+        let mut chunk = Box::new(Chunk::init(chunk_x, chunk_z));
         generator.generate_shape(&mut chunk);
         (generator, chunk)
     }
@@ -498,19 +531,19 @@ mod tests {
         let mut highest_floor: u32 = 0;
         for x in 0..16u32 {
             for z in 0..16u32 {
-                assert_eq!(Block::Bedrock, chunk.get_block(x, 0, z));
-                assert_eq!(Block::Bedrock, chunk.get_block(x, 127, z));
+                assert_eq!(Block::bedrock, chunk.get_block(x, 0, z));
+                assert_eq!(Block::bedrock, chunk.get_block(x, 127, z));
 
                 let mut floor: u32 = 0;
                 for y in 0..8u32 {
-                    if chunk.get_block(x, y, z) == Block::Bedrock {
+                    if chunk.get_block(x, y, z) == Block::bedrock {
                         floor = y;
                     }
                 }
                 let mut ceiling: u32 = 127;
                 let mut y: u32 = 127;
                 while y > 119 {
-                    if chunk.get_block(x, y, z) == Block::Bedrock {
+                    if chunk.get_block(x, y, z) == Block::bedrock {
                         ceiling = y;
                     }
                     y -= 1;
@@ -535,13 +568,13 @@ mod tests {
             for z in 0..16u32 {
                 for y in 0..128u32 {
                     let id = chunk.get_block(x, y, z);
-                    assert_ne!(Block::Stone, id);
-                    assert_ne!(Block::StationaryWater, id);
-                    assert!(id != Block::Dirt && id != Block::Grass);
-                    if id == Block::Netherrack {
+                    assert_ne!(Block::stone, id);
+                    assert_ne!(Block::stationary_water, id);
+                    assert!(id != Block::dirt && id != Block::grass);
+                    if id == Block::netherrack {
                         netherrack += 1;
                     }
-                    if id == Block::StationaryLava {
+                    if id == Block::stationary_lava {
                         lava += 1;
                         assert!(y < LAVA_LEVEL, "lava at y = {y}");
                     }
@@ -590,7 +623,7 @@ mod tests {
                 for x in 0..16u32 {
                     for z in 0..16u32 {
                         for y in 60..70u32 {
-                            chunk.set_block(x, y, z, Block::Netherrack);
+                            chunk.set_block(x, y, z, Block::netherrack);
                         }
                     }
                 }
@@ -606,13 +639,13 @@ mod tests {
         let mut rand = JavaRandom::new(7);
         generate_glowstone_cluster(&mut w, &mut rand, BlockPos::new(8, 59, 8));
 
-        assert_eq!(Block::Glowstone, w.get_block(BlockPos::new(8, 59, 8)));
+        assert_eq!(Block::glowstone, w.get_block(BlockPos::new(8, 59, 8)));
 
         let mut hanging: usize = 0;
         for x in 0..16i32 {
             for z in 0..16i32 {
                 for y in 47..60i32 {
-                    if w.get_block(BlockPos::new(x, y, z)) == Block::Glowstone {
+                    if w.get_block(BlockPos::new(x, y, z)) == Block::glowstone {
                         hanging += 1;
                     }
                 }
@@ -624,16 +657,16 @@ mod tests {
     #[test]
     fn a_glowstone_cluster_needs_air_under_netherrack_to_start() {
         let mut w = netherrack_ceiling();
-        w.set_block(BlockPos::new(8, 59, 8), Block::Netherrack);
+        w.set_block(BlockPos::new(8, 59, 8), Block::netherrack);
 
         let mut rand = JavaRandom::new(7);
         generate_glowstone_cluster(&mut w, &mut rand, BlockPos::new(8, 59, 8));
-        assert_eq!(Block::Netherrack, w.get_block(BlockPos::new(8, 59, 8)));
+        assert_eq!(Block::netherrack, w.get_block(BlockPos::new(8, 59, 8)));
 
         let mut open = netherrack_ceiling();
-        open.set_block(BlockPos::new(8, 70, 8), Block::Air);
+        open.set_block(BlockPos::new(8, 70, 8), Block::air);
         generate_glowstone_cluster(&mut open, &mut rand, BlockPos::new(8, 70, 8));
-        assert_eq!(Block::Air, open.get_block(BlockPos::new(8, 70, 8)));
+        assert_eq!(Block::air, open.get_block(BlockPos::new(8, 70, 8)));
     }
 
     #[test]
@@ -649,9 +682,9 @@ mod tests {
                         50,
                         z,
                         if x < 8 {
-                            Block::Netherrack
+                            Block::netherrack
                         } else {
-                            Block::SoulSand
+                            Block::soul_sand
                         },
                     );
                 }
@@ -664,11 +697,11 @@ mod tests {
         let mut lit: usize = 0;
         for x in 0..16i32 {
             for z in 0..16i32 {
-                if w.get_block(BlockPos::new(x, 51, z)) != Block::Fire {
+                if w.get_block(BlockPos::new(x, 51, z)) != Block::fire {
                     continue;
                 }
                 lit += 1;
-                assert_eq!(Block::Netherrack, w.get_block(BlockPos::new(x, 50, z)));
+                assert_eq!(Block::netherrack, w.get_block(BlockPos::new(x, 50, z)));
             }
         }
         assert!(lit > 0);
@@ -715,7 +748,7 @@ mod tests {
         w.ensure_decorated(&mut generator, 0, 0);
 
         assert!(w.is_decorated(0, 0));
-        assert_eq!(Block::Bedrock, w.get_block(BlockPos::new(8, 0, 8)));
-        assert_eq!(Block::Bedrock, w.get_block(BlockPos::new(8, 127, 8)));
+        assert_eq!(Block::bedrock, w.get_block(BlockPos::new(8, 0, 8)));
+        assert_eq!(Block::bedrock, w.get_block(BlockPos::new(8, 127, 8)));
     }
 }

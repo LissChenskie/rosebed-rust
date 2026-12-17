@@ -51,7 +51,7 @@ pub fn block_path_weight(world_map: &World, pos: BlockPos) -> f32 {
 fn init(position: Vec3) -> Giant {
     let mut self_ = Giant {
         animal: animal::spawn(position, spec()),
-        monster: Monster::with_attack_strength(attack_strength),
+        monster: monster::with_attack_strength(attack_strength),
         ticks_existed: 0,
     };
     self_.animal.action_state = update_action_state;
@@ -209,8 +209,12 @@ fn mob_destroy(animal: *mut Animal, gpa: Gpa) {
 
 fn mob_after_tick(animal: *mut Animal, context: Tick<'_>) -> AnyResult<()> {
     let self_ = parent(animal);
-    self_.monster.deliver_attack(&mut self_.animal, context);
+    monster::deliver_attack(&mut self_.monster, &mut self_.animal, context);
     Ok(())
+}
+
+impl crate::shim::entities::MobView for Giant {
+    const TYPE_ID: mob::Id = mob::giant;
 }
 
 #[cfg(test)]

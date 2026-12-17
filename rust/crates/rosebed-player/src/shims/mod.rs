@@ -3,12 +3,13 @@
 //!
 //! Consolidated onto real crates and no longer here: `block`
 //! (`rosebed-block`), `item`/`inventory` (`rosebed-item`/`rosebed-inventory`),
-//! the `entity` data model and helpers (`rosebed-entity`), `world`
-//! (`rosebed-world`), `fluid` (`rosebed-fluid`) and the `achievements` ids
-//! (`rosebed-achievements`).
+//! the `entity` data model, helpers and world-bound methods (`rosebed-entity`),
+//! `physics`/`raycast` (`rosebed-game-physics`), `world` (`rosebed-world`),
+//! `fluid` (`rosebed-fluid`), `Dimension` (`rosebed-core`'s canonical enum)
+//! and the `achievements` ids (`rosebed-achievements`).
 //!
-//! Each module kept below starts with a `PORT-STUB:` note naming the real
-//! crate and the exact reason it cannot be dropped yet.
+//! Each module kept below documents what it re-exports and, where a
+//! `PORT-STUB:` marker remains, the exact reason it cannot be dropped yet.
 
 pub mod achievements;
 pub mod assets;

@@ -112,49 +112,24 @@ pub fn copy_back_from_decorate(world: &mut World, mirror: &rosebed_decorate::dec
 // rosebed-nether
 // ---------------------------------------------------------------------------
 
-/// Map a registry block onto the nether crate's minimal `Block` enum.
-///
-/// The nether shim only names the blocks the nether generator and portal code
-/// touch. Anything else collapses to air; nether content never contains such
-/// a block, so the loss only shows if a caller feeds an overworld column to
-/// the nether generator, which is not a supported use.
+/// Identity: `rosebed-nether` now re-exports the real block registry type.
 pub fn to_nether_block(
     block: rosebed_block::block::Block,
 ) -> rosebed_nether::shim::block::Block {
-    use rosebed_nether::shim::block::Block as Target;
-    match block.id() {
-        0 => Target::Air,
-        1 => Target::Stone,
-        2 => Target::Grass,
-        3 => Target::Dirt,
-        7 => Target::Bedrock,
-        8 => Target::FlowingWater,
-        9 => Target::StationaryWater,
-        10 => Target::FlowingLava,
-        11 => Target::StationaryLava,
-        13 => Target::Gravel,
-        39 => Target::MushroomBrown,
-        40 => Target::MushroomRed,
-        49 => Target::Obsidian,
-        51 => Target::Fire,
-        87 => Target::Netherrack,
-        88 => Target::SoulSand,
-        89 => Target::Glowstone,
-        90 => Target::Portal,
-        _ => Target::Air,
-    }
+    block
 }
 
+/// Identity: `rosebed-nether` now re-exports the real block registry type.
 pub fn from_nether_block(
     block: rosebed_nether::shim::block::Block,
 ) -> rosebed_block::block::Block {
-    rosebed_block::block::Block::from_id(block.id())
+    block
 }
 
 pub fn nether_chunk_from(chunk: &Chunk) -> rosebed_nether::shim::chunk::Chunk {
     // Blocks only: the nether port's shape and decoration passes never touch
     // metadata or lighting, so those stay on the real `rosebed-chunk` column.
-    let mut target = rosebed_nether::shim::chunk::Chunk::new(chunk.x, chunk.z);
+    let mut target = rosebed_nether::shim::chunk::Chunk::init(chunk.x, chunk.z);
     for x in 0..WIDTH as u32 {
         for z in 0..WIDTH as u32 {
             for y in 0..HEIGHT as u32 {
@@ -187,7 +162,7 @@ pub fn nether_world_from(world: &World) -> rosebed_nether::shim::world::World {
         let target = mirror
             .chunks
             .entry((chunk_x, chunk_z))
-            .or_insert_with(|| rosebed_nether::shim::chunk::Chunk::new(chunk_x, chunk_z));
+            .or_insert_with(|| rosebed_nether::shim::chunk::Chunk::init(chunk_x, chunk_z));
         for x in 0..WIDTH as u32 {
             for z in 0..WIDTH as u32 {
                 for y in 0..HEIGHT as u32 {

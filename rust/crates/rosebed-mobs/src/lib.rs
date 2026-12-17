@@ -5,12 +5,13 @@
 //! [`shim`] adapts them to the workspace ports:
 //!
 //! - Real crates: `rosebed-entity`, `rosebed-net`, `rosebed-entity-fx`,
-//!   `rosebed-player`, `rosebed-game-physics`, and `rosebed-world` with
-//!   `rosebed-block`, `rosebed-chunk` and `rosebed-light`.
+//!   `rosebed-player`, `rosebed-game-physics`, `rosebed-pathfinder`, and
+//!   `rosebed-world` with `rosebed-block`, `rosebed-chunk`, `rosebed-light`
+//!   and `rosebed-worldgen`.
 //! - Still local with a `// PORT-STUB:` reason: `animal`, `entities` and
 //!   `mobs` (their real crates depend on `rosebed-mobs`, so adopting them here
-//!   would be a dependency cycle), plus the `pathfinder`, `block_update` and
-//!   `light` query helpers inside the `world` adapter.
+//!   would be a dependency cycle), plus the `block_update` helper inside the
+//!   `world` adapter.
 
 pub mod mob;
 pub mod mob_spawner;

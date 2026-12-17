@@ -7,8 +7,9 @@
 //! `rosebed_inventory::inventory::ItemStack`, whose `Id` is the inventory
 //! crate's union over the same two types. The two crates do not know each
 //! other (and `rosebed-tiles` cannot depend on `rosebed-inventory` without
-//! editing that crate), so the tile stacks are converted here at the screen
-//! boundary. Block and item ids line up one to one.
+//! editing that crate), so the tile stacks are re-wrapped here at the screen
+//! boundary. Both unions carry the same real block and item ids, so the
+//! conversion only rebuilds the wrapper.
 
 use rosebed_inventory::inventory::{self, ItemStack};
 use rosebed_tiles::shims::block;
@@ -23,11 +24,33 @@ pub fn from_tile_stack(stack: block::Stack) -> ItemStack {
 
 fn from_tile_id(id: block::Id) -> inventory::Id {
     match id {
-        block::Id::Block(tile_block) => {
-            inventory::Id::Block(inventory::Block::from_id(tile_block.id()))
-        }
-        block::Id::Item(tile_item) => {
-            inventory::Id::Item(inventory::Item::from_raw(tile_item.raw()))
-        }
+        block::Id::Block(tile_block) => inventory::Id::Block(tile_block),
+        block::Id::Item(tile_item) => inventory::Id::Item(tile_item),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rosebed_tiles::shims::block::{Block, Id};
+    use rosebed_tiles::shims::item::Item;
+
+    #[test]
+    fn a_tile_stack_keeps_its_id_count_and_meta_across_the_boundary() {
+        let converted = from_tile_stack(block::Stack {
+            id: Id::Block(Block::planks),
+            count: 12,
+            meta: 3,
+        });
+        assert_eq!(inventory::Id::Block(Block::planks), converted.id);
+        assert_eq!(12, converted.count);
+        assert_eq!(3, converted.meta);
+
+        let converted = from_tile_stack(block::Stack {
+            id: Id::Item(Item::diamond),
+            count: 1,
+            meta: 0,
+        });
+        assert_eq!(inventory::Id::Item(Item::diamond), converted.id);
     }
 }

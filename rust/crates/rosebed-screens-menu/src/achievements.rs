@@ -246,8 +246,8 @@ fn block_uv(block: Block) -> Uv {
 /// or item discriminant); the stack icon renderer takes the inventory `Id`.
 fn icon_stack(icon: achievements::world::Id) -> ItemStack {
     let numeric = match icon {
-        achievements::world::Id::Block(block) => block as u8 as i16,
-        achievements::world::Id::Item(item) => item as u16 as i16,
+        achievements::world::Id::Block(block) => block.id() as i16,
+        achievements::world::Id::Item(item) => item.raw() as i16,
     };
     ItemStack {
         id: inventory::Id::from_numeric(numeric),

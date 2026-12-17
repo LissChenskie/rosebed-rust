@@ -27,10 +27,12 @@
 //! assert_eq!(6 * 6 * 4, mesh.vertices.len());
 //! ```
 //!
-//! PORT-STUB: [`game`] and [`world`] re-export the reduced render snapshots
-//! from `src/shims/`. `src/shims/game.rs` documents what is omitted from the
-//! real game types (simulation, AI, spawning, drops) and why; `src/shims/
-//! world.rs` documents the light-sampling and chunk-view adapters.
+//! PORT-STUB: [`game`] re-exports the reduced render snapshots from
+//! `src/shims/game.rs`, which documents what is omitted from the real game
+//! types (simulation, AI, spawning, drops) and why. [`world`] re-exports the
+//! real `rosebed-world` / `rosebed-block` / `rosebed-item` types and the
+//! `rosebed-light` engine; only its `ChunkView` and testing helper are local
+//! adapters, documented in `src/shims/world.rs`.
 
 pub use crate::entity_render::CameraBasis;
 

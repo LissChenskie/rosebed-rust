@@ -4,11 +4,13 @@
 //! The shared pieces now come from the real workspace crates where they can:
 //! `rosebed-world` (with `rosebed-block`, `rosebed-chunk` and `rosebed-light`)
 //! for the world, `rosebed-entity` for `Entity`, `rosebed-entity-nbt` for the
-//! stored records, `rosebed-net` for watched metadata and the generated
-//! `rosebed-assets` registry for sounds. The remaining modules under [`shims`]
-//! are local adapters or stand-ins for ports that are
-//! tied to their own internal shim stacks; every reduced spot is marked
-//! `PORT-STUB:` with the reason.
+//! stored records, `rosebed-net` for watched metadata, the generated
+//! `rosebed-assets` registry for sounds, `rosebed-item` (through
+//! `rosebed-world`'s stack shim) for drops, `rosebed-pathfinder` for pathing,
+//! `rosebed-player` for the player and `rosebed-game-physics` for collision
+//! and raycast queries. The remaining modules under [`shims`] are adapters or
+//! stand-ins for ports that are tied to their own internal shim stacks; every
+//! reduced spot is marked `PORT-STUB:` with the reason.
 //!
 //! Ownership adaptations from Zig (also noted in each module):
 //! - Zig's `@fieldParentPtr` recoveries of an owning mob from an embedded

@@ -141,19 +141,6 @@ fn worn_armor(stack: Option<ItemStack>) -> Option<rosebed_item::item::Armor> {
     }
 }
 
-// PORT-STUB: `rosebed-mob-model` mirrors `world.item.ArmorSlot` as its own
-// enum (it does not depend on `rosebed-item`), so the two four-variant enums
-// are mapped here.
-fn armor_slot(slot: rosebed_item::item::ArmorSlot) -> mob_model::ArmorSlot {
-    use rosebed_item::item::ArmorSlot;
-    match slot {
-        ArmorSlot::Helmet => mob_model::ArmorSlot::Helmet,
-        ArmorSlot::Chestplate => mob_model::ArmorSlot::Chestplate,
-        ArmorSlot::Leggings => mob_model::ArmorSlot::Leggings,
-        ArmorSlot::Boots => mob_model::ArmorSlot::Boots,
-    }
-}
-
 fn draw_preview(gl: &mut dyn Gl, ui: &gui::Ui, player_model: mob_model::Model, inventory: &Inventory) {
     let org = container::origin(ui.res, container::HEIGHT);
 
@@ -181,7 +168,7 @@ fn draw_preview(gl: &mut dyn Gl, ui: &gui::Ui, player_model: mob_model::Model, i
 
     for stack in inventory.armor {
         let Some(piece) = worn_armor(stack) else { continue };
-        let layer = mob_model::biped_armor(armor_slot(piece.slot));
+        let layer = mob_model::biped_armor(piece.slot);
 
         let mut worn = MeshBuilder::default();
         append_player_preview(
@@ -253,6 +240,15 @@ mod tests {
 
     use super::*;
 
+    // `Window` re-exports `rosebed-inventory`'s `ArmorSlot`, so the screen's
+    // armour column and the protocol window share one enum.
+    const ARMOR_PIECES: [inventory::ArmorSlot; inventory::armor_size] = [
+        inventory::ArmorSlot::Helmet,
+        inventory::ArmorSlot::Chestplate,
+        inventory::ArmorSlot::Leggings,
+        inventory::ArmorSlot::Boots,
+    ];
+
     #[test]
     fn the_armour_column_sits_where_container_player_puts_it_helmet_at_the_top() {
         let layout = slots();
@@ -281,7 +277,7 @@ mod tests {
             window.add(window::Slot {
                 stack: Some(&mut player.armor[piece] as *mut _),
                 kind: Kind::Armor,
-                armor: Some(window::world::item::ArmorSlot::from_backing_int(piece as u8)),
+                armor: Some(ARMOR_PIECES[piece]),
             });
         }
         window.add_player(&mut player);

@@ -5,4 +5,8 @@ edition = "2024"
 
 
 [dependencies]
+rosebed-block = { path = "../rosebed-block" }
+rosebed-chunk = { path = "../rosebed-chunk" }
 rosebed-core = { path = "../rosebed-core" }
+rosebed-light = { path = "../rosebed-light" }
+rosebed-world = { path = "../rosebed-world" }

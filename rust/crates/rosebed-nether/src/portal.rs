@@ -19,8 +19,8 @@ fn set_block_at(world: &mut World, pos: BlockPos, id: Block) {
 }
 
 pub fn spans_x(world: &World, pos: BlockPos) -> bool {
-    block_at(world, pos.offset(-1, 0, 0)) == Block::Portal
-        || block_at(world, pos.offset(1, 0, 0)) == Block::Portal
+    block_at(world, pos.offset(-1, 0, 0)) == Block::portal
+        || block_at(world, pos.offset(1, 0, 0)) == Block::portal
 }
 
 pub fn bounds(world: &World, pos: BlockPos) -> block::Bounds {
@@ -28,18 +28,18 @@ pub fn bounds(world: &World, pos: BlockPos) -> block::Bounds {
 }
 
 pub fn faces_neighbour(world: &World, pos: BlockPos, side: Side) -> bool {
-    if block_at(world, pos) == Block::Portal {
+    if block_at(world, pos) == Block::portal {
         return false;
     }
 
-    let along_x = (block_at(world, pos.offset(-1, 0, 0)) == Block::Portal
-        && block_at(world, pos.offset(-2, 0, 0)) != Block::Portal)
-        || (block_at(world, pos.offset(1, 0, 0)) == Block::Portal
-            && block_at(world, pos.offset(2, 0, 0)) != Block::Portal);
-    let along_z = (block_at(world, pos.offset(0, 0, -1)) == Block::Portal
-        && block_at(world, pos.offset(0, 0, -2)) != Block::Portal)
-        || (block_at(world, pos.offset(0, 0, 1)) == Block::Portal
-            && block_at(world, pos.offset(0, 0, 2)) != Block::Portal);
+    let along_x = (block_at(world, pos.offset(-1, 0, 0)) == Block::portal
+        && block_at(world, pos.offset(-2, 0, 0)) != Block::portal)
+        || (block_at(world, pos.offset(1, 0, 0)) == Block::portal
+            && block_at(world, pos.offset(2, 0, 0)) != Block::portal);
+    let along_z = (block_at(world, pos.offset(0, 0, -1)) == Block::portal
+        && block_at(world, pos.offset(0, 0, -2)) != Block::portal)
+        || (block_at(world, pos.offset(0, 0, 1)) == Block::portal
+            && block_at(world, pos.offset(0, 0, 2)) != Block::portal);
 
     match side {
         Side::West | Side::East => along_x,
@@ -53,13 +53,13 @@ pub fn try_create(world: &mut World, origin: BlockPos) -> bool {
 
     let mut step_x: i32 = 0;
     let mut step_z: i32 = 0;
-    if block_at(world, pos.offset(-1, 0, 0)) == Block::Obsidian
-        || block_at(world, pos.offset(1, 0, 0)) == Block::Obsidian
+    if block_at(world, pos.offset(-1, 0, 0)) == Block::obsidian
+        || block_at(world, pos.offset(1, 0, 0)) == Block::obsidian
     {
         step_x = 1;
     }
-    if block_at(world, pos.offset(0, 0, -1)) == Block::Obsidian
-        || block_at(world, pos.offset(0, 0, 1)) == Block::Obsidian
+    if block_at(world, pos.offset(0, 0, -1)) == Block::obsidian
+        || block_at(world, pos.offset(0, 0, 1)) == Block::obsidian
     {
         step_z = 1;
     }
@@ -67,7 +67,7 @@ pub fn try_create(world: &mut World, origin: BlockPos) -> bool {
         return false;
     }
 
-    if block_at(world, pos.offset(-step_x, 0, -step_z)) == Block::Air {
+    if block_at(world, pos.offset(-step_x, 0, -step_z)) == Block::air {
         pos = pos.offset(-step_x, 0, -step_z);
     }
 
@@ -75,8 +75,7 @@ pub fn try_create(world: &mut World, origin: BlockPos) -> bool {
     while across <= FRAME_WIDTH {
         let mut up: i32 = -1;
         while up <= FRAME_HEIGHT {
-            let on_frame =
-                across == -1 || across == FRAME_WIDTH || up == -1 || up == FRAME_HEIGHT;
+            let on_frame = across == -1 || across == FRAME_WIDTH || up == -1 || up == FRAME_HEIGHT;
             if (across == -1 || across == FRAME_WIDTH) && (up == -1 || up == FRAME_HEIGHT) {
                 up += 1;
                 continue;
@@ -84,10 +83,10 @@ pub fn try_create(world: &mut World, origin: BlockPos) -> bool {
 
             let found = block_at(world, pos.offset(step_x * across, up, step_z * across));
             if on_frame {
-                if found != Block::Obsidian {
+                if found != Block::obsidian {
                     return false;
                 }
-            } else if found != Block::Air && found != Block::Fire {
+            } else if found != Block::air && found != Block::fire {
                 return false;
             }
             up += 1;
@@ -101,7 +100,11 @@ pub fn try_create(world: &mut World, origin: BlockPos) -> bool {
     while across < FRAME_WIDTH {
         let mut up: i32 = 0;
         while up < FRAME_HEIGHT {
-            set_block_at(world, pos.offset(step_x * across, up, step_z * across), Block::Portal);
+            set_block_at(
+                world,
+                pos.offset(step_x * across, up, step_z * across),
+                Block::portal,
+            );
             up += 1;
         }
         across += 1;
@@ -114,48 +117,48 @@ pub fn try_create(world: &mut World, origin: BlockPos) -> bool {
 pub fn on_neighbor_change(world: &mut World, pos: BlockPos) {
     let mut side_x: i32 = 0;
     let mut side_z: i32 = 1;
-    if block_at(world, pos.offset(-1, 0, 0)) == Block::Portal
-        || block_at(world, pos.offset(1, 0, 0)) == Block::Portal
+    if block_at(world, pos.offset(-1, 0, 0)) == Block::portal
+        || block_at(world, pos.offset(1, 0, 0)) == Block::portal
     {
         side_x = 1;
         side_z = 0;
     }
 
     let mut foot = pos;
-    while block_at(world, foot.offset(0, -1, 0)) == Block::Portal {
+    while block_at(world, foot.offset(0, -1, 0)) == Block::portal {
         foot = foot.offset(0, -1, 0);
     }
 
-    if block_at(world, foot.offset(0, -1, 0)) != Block::Obsidian {
-        set_block_at(world, pos, Block::Air);
+    if block_at(world, foot.offset(0, -1, 0)) != Block::obsidian {
+        set_block_at(world, pos, Block::air);
         return;
     }
 
     let mut height: i32 = 1;
-    while height < 4 && block_at(world, foot.offset(0, height, 0)) == Block::Portal {
+    while height < 4 && block_at(world, foot.offset(0, height, 0)) == Block::portal {
         height += 1;
     }
 
-    if height != FRAME_HEIGHT || block_at(world, foot.offset(0, height, 0)) != Block::Obsidian {
-        set_block_at(world, pos, Block::Air);
+    if height != FRAME_HEIGHT || block_at(world, foot.offset(0, height, 0)) != Block::obsidian {
+        set_block_at(world, pos, Block::air);
         return;
     }
 
-    let along_x = block_at(world, pos.offset(-1, 0, 0)) == Block::Portal
-        || block_at(world, pos.offset(1, 0, 0)) == Block::Portal;
-    let along_z = block_at(world, pos.offset(0, 0, -1)) == Block::Portal
-        || block_at(world, pos.offset(0, 0, 1)) == Block::Portal;
+    let along_x = block_at(world, pos.offset(-1, 0, 0)) == Block::portal
+        || block_at(world, pos.offset(1, 0, 0)) == Block::portal;
+    let along_z = block_at(world, pos.offset(0, 0, -1)) == Block::portal
+        || block_at(world, pos.offset(0, 0, 1)) == Block::portal;
     if along_x && along_z {
-        set_block_at(world, pos, Block::Air);
+        set_block_at(world, pos, Block::air);
         return;
     }
 
-    let forward_framed = block_at(world, pos.offset(side_x, 0, side_z)) == Block::Obsidian
-        && block_at(world, pos.offset(-side_x, 0, -side_z)) == Block::Portal;
-    let backward_framed = block_at(world, pos.offset(-side_x, 0, -side_z)) == Block::Obsidian
-        && block_at(world, pos.offset(side_x, 0, side_z)) == Block::Portal;
+    let forward_framed = block_at(world, pos.offset(side_x, 0, side_z)) == Block::obsidian
+        && block_at(world, pos.offset(-side_x, 0, -side_z)) == Block::portal;
+    let backward_framed = block_at(world, pos.offset(-side_x, 0, -side_z)) == Block::obsidian
+        && block_at(world, pos.offset(side_x, 0, side_z)) == Block::portal;
     if !forward_framed && !backward_framed {
-        set_block_at(world, pos, Block::Air);
+        set_block_at(world, pos, Block::air);
     }
 }
 
@@ -177,11 +180,11 @@ pub fn find_existing(world: &World, from: Vec3) -> Option<Vec3> {
             let dz = z as f64 + 0.5 - from.z;
             let mut y: i32 = 127;
             while y >= 0 {
-                if block_at(world, BlockPos::new(x, y, z)) != Block::Portal {
+                if block_at(world, BlockPos::new(x, y, z)) != Block::portal {
                     y -= 1;
                     continue;
                 }
-                while block_at(world, BlockPos::new(x, y - 1, z)) == Block::Portal {
+                while block_at(world, BlockPos::new(x, y - 1, z)) == Block::portal {
                     y -= 1;
                 }
 
@@ -202,18 +205,22 @@ pub fn find_existing(world: &World, from: Vec3) -> Option<Vec3> {
         return None;
     }
 
-    let mut out = Vec3::new(best.x as f64 + 0.5, best.y as f64 + 0.5, best.z as f64 + 0.5);
+    let mut out = Vec3::new(
+        best.x as f64 + 0.5,
+        best.y as f64 + 0.5,
+        best.z as f64 + 0.5,
+    );
 
-    if block_at(world, best.offset(-1, 0, 0)) == Block::Portal {
+    if block_at(world, best.offset(-1, 0, 0)) == Block::portal {
         out.x -= 0.5;
     }
-    if block_at(world, best.offset(1, 0, 0)) == Block::Portal {
+    if block_at(world, best.offset(1, 0, 0)) == Block::portal {
         out.x += 0.5;
     }
-    if block_at(world, best.offset(0, 0, -1)) == Block::Portal {
+    if block_at(world, best.offset(0, 0, -1)) == Block::portal {
         out.z -= 0.5;
     }
-    if block_at(world, best.offset(0, 0, 1)) == Block::Portal {
+    if block_at(world, best.offset(0, 0, 1)) == Block::portal {
         out.z += 0.5;
     }
 
@@ -238,7 +245,7 @@ fn clearance_at(world: &World, pos: BlockPos, step_x: i32, step_z: i32, depth: i
                 if !block_at(world, cell).material().is_solid() {
                     return false;
                 }
-            } else if block_at(world, cell) != Block::Air {
+            } else if block_at(world, cell) != Block::air {
                 return false;
             }
         }
@@ -267,11 +274,11 @@ fn search_placement(
             let mut y: i32 = 127;
 
             'column: while y >= 0 {
-                if block_at(world, BlockPos::new(x, y, z)) != Block::Air {
+                if block_at(world, BlockPos::new(x, y, z)) != Block::air {
                     y -= 1;
                     continue;
                 }
-                while y > 0 && block_at(world, BlockPos::new(x, y - 1, z)) == Block::Air {
+                while y > 0 && block_at(world, BlockPos::new(x, y - 1, z)) == Block::air {
                     y -= 1;
                 }
 
@@ -286,13 +293,7 @@ fn search_placement(
 
                     let mut depth: i32 = 0;
                     while depth < depths {
-                        if !clearance_at(
-                            world,
-                            BlockPos::new(x, y, z),
-                            step_x,
-                            step_z,
-                            depth,
-                        ) {
+                        if !clearance_at(world, BlockPos::new(x, y, z), step_x, step_z, depth) {
                             y -= 1;
                             continue 'column;
                         }
@@ -362,7 +363,11 @@ pub fn create(world: &mut World, rand: &mut JavaRandom, from: Vec3) {
                         up,
                         (across - 1) * step_z - side * step_x,
                     );
-                    set_block_at(world, cell, if up < 0 { Block::Obsidian } else { Block::Air });
+                    set_block_at(
+                        world,
+                        cell,
+                        if up < 0 { Block::obsidian } else { Block::air },
+                    );
                     up += 1;
                 }
                 across += 1;
@@ -377,7 +382,15 @@ pub fn create(world: &mut World, rand: &mut JavaRandom, from: Vec3) {
             for up in -1..4 {
                 let cell = origin.offset((across - 1) * step_x, up, (across - 1) * step_z);
                 let frame = across == 0 || across == 3 || up == -1 || up == FRAME_HEIGHT;
-                set_block_at(world, cell, if frame { Block::Obsidian } else { Block::Portal });
+                set_block_at(
+                    world,
+                    cell,
+                    if frame {
+                        Block::obsidian
+                    } else {
+                        Block::portal
+                    },
+                );
             }
         }
         world.editing_blocks = false;
@@ -412,7 +425,7 @@ mod tests {
                 let chunk = w.create_chunk(chunk_x, chunk_z);
                 for x in 0..16u32 {
                     for z in 0..16u32 {
-                        chunk.set_block(x, 63, z, Block::Stone);
+                        chunk.set_block(x, 63, z, Block::stone);
                     }
                 }
             }
@@ -427,15 +440,15 @@ mod tests {
             while up <= FRAME_HEIGHT {
                 let on_frame =
                     across == -1 || across == FRAME_WIDTH || up == -1 || up == FRAME_HEIGHT;
-                let corner = (across == -1 || across == FRAME_WIDTH)
-                    && (up == -1 || up == FRAME_HEIGHT);
+                let corner =
+                    (across == -1 || across == FRAME_WIDTH) && (up == -1 || up == FRAME_HEIGHT);
                 if !on_frame || corner {
                     up += 1;
                     continue;
                 }
                 w.set_block(
                     BlockPos::new(8 + step_x * across, 64 + up, 8 + step_z * across),
-                    Block::Obsidian,
+                    Block::obsidian,
                 );
                 up += 1;
             }
@@ -458,7 +471,7 @@ mod tests {
                 let mut up: i32 = 0;
                 while up < FRAME_HEIGHT {
                     assert_eq!(
-                        Block::Portal,
+                        Block::portal,
                         w.get_block(BlockPos::new(
                             8 + step_x * across,
                             64 + up,
@@ -479,8 +492,8 @@ mod tests {
 
         assert!(!try_create(&mut w, BlockPos::new(8, 64, 8)));
 
-        w.set_block(BlockPos::new(7, 64, 8), Block::Obsidian);
-        w.set_block(BlockPos::new(8, 64, 7), Block::Obsidian);
+        w.set_block(BlockPos::new(7, 64, 8), Block::obsidian);
+        w.set_block(BlockPos::new(8, 64, 7), Block::obsidian);
         assert!(!try_create(&mut w, BlockPos::new(8, 64, 8)));
     }
 
@@ -500,7 +513,7 @@ mod tests {
             while up < FRAME_HEIGHT {
                 on_neighbor_change(&mut w, BlockPos::new(8 + across, 64 + up, 8));
                 assert_eq!(
-                    Block::Portal,
+                    Block::portal,
                     w.get_block(BlockPos::new(8 + across, 64 + up, 8))
                 );
                 up += 1;
@@ -528,7 +541,7 @@ mod tests {
                 for x in 0..16u32 {
                     for z in 0..16u32 {
                         for y in 0..64u32 {
-                            chunk.set_block(x, y, z, Block::Stone);
+                            chunk.set_block(x, y, z, Block::stone);
                         }
                     }
                 }
@@ -547,7 +560,7 @@ mod tests {
         let at_x = landed.x.floor() as i32;
         let at_y = landed.y.floor() as i32;
         let at_z = landed.z.floor() as i32;
-        assert_eq!(Block::Portal, w.get_block(BlockPos::new(at_x, at_y, at_z)));
+        assert_eq!(Block::portal, w.get_block(BlockPos::new(at_x, at_y, at_z)));
         assert!(find_existing(&w, Vec3::new(8.5, 64.0, 8.5)).is_some());
     }
 
@@ -567,16 +580,15 @@ mod tests {
         let at_y = landed.y.floor() as i32;
         let at_z = landed.z.floor() as i32;
 
-        assert_eq!(Block::Portal, w.get_block(BlockPos::new(at_x, at_y, at_z)));
+        assert_eq!(Block::portal, w.get_block(BlockPos::new(at_x, at_y, at_z)));
         assert!(at_y >= 70 && at_y <= 118, "at_y = {at_y}");
         assert_eq!(
-            Block::Obsidian,
+            Block::obsidian,
             w.get_block(BlockPos::new(at_x, at_y - 1, at_z))
         );
     }
 
     #[test]
-    #[ignore = "needs light.zig relightChunk, not yet ported (see shim::light::relight_chunk)"]
     fn a_portal_lights_the_frame_it_stands_in() {
         let mut w = lit_portal_world();
 
@@ -609,9 +621,9 @@ mod tests {
         let at_y = landed.y.floor() as i32;
         let at_z = landed.z.floor() as i32;
 
-        assert_eq!(Block::Portal, w.get_block(BlockPos::new(at_x, at_y, at_z)));
+        assert_eq!(Block::portal, w.get_block(BlockPos::new(at_x, at_y, at_z)));
         assert_eq!(
-            Block::Obsidian,
+            Block::obsidian,
             w.get_block(BlockPos::new(at_x, at_y - 1, at_z))
         );
 

@@ -589,6 +589,7 @@ dependencies = [
  "rosebed-block",
  "rosebed-chunk",
  "rosebed-core",
+ "rosebed-worldgen",
 ]
 
 [[package]]
@@ -815,12 +816,14 @@ dependencies = [
 name = "rosebed-entities-misc"
 version = "0.1.0"
 dependencies = [
- "rosebed-assets",
  "rosebed-bed-tnt",
  "rosebed-block",
  "rosebed-chunk",
  "rosebed-core",
+ "rosebed-entity",
  "rosebed-entity-nbt",
+ "rosebed-game-physics",
+ "rosebed-world",
 ]
 
 [[package]]

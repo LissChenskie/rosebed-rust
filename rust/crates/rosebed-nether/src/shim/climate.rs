@@ -1,12 +1,8 @@
-//! PORT-STUB: minimal `Climate.Sample` shim, extracted from
-//! `src/world/gen/Climate.zig`.
+//! Re-export of the real `rosebed-worldgen` climate sample
+//! (`src/world/gen/Climate.zig`).
 //!
 //! `NetherGenerator.sampleClimate` only fills the two fixed grids; the noise
-//! machinery behind `Climate` itself is not ported here.
+//! machinery behind `Climate` lives in `rosebed-worldgen` and is not needed
+//! here, but the `Sample` container is the real one.
 
-pub const GRID_SIZE: usize = 16;
-
-pub struct Sample {
-    pub temperature: [f64; GRID_SIZE * GRID_SIZE],
-    pub humidity: [f64; GRID_SIZE * GRID_SIZE],
-}
+pub use rosebed_worldgen::climate::{GRID_SIZE, Sample};

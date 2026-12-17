@@ -246,7 +246,7 @@ pub struct Drops {
 impl Drops {
     pub fn stack(&self) -> world::Stack {
         world::Stack {
-            id: world::Id::Item(Item::String),
+            id: world::Id::Item(Item::string),
             count: 1,
             meta: 0,
         }
@@ -322,6 +322,7 @@ impl MobEntity for Spider {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shims::item::IdExt;
     use rosebed_block::block::Block;
     use rosebed_chunk::chunk::WIDTH as CHUNK_WIDTH;
 
@@ -570,7 +571,7 @@ mod tests {
 
             if let Some(drops) = spider.take_drops() {
                 assert!(drops.count >= 1 && drops.count <= 2);
-                assert_eq!(Item::String, drops.stack().id.item());
+                assert_eq!(Item::string, drops.stack().id.item());
                 dropped_something = true;
             } else {
                 dropped_nothing = true;

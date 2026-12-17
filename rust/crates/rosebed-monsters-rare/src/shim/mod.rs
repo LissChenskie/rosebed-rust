@@ -3,14 +3,19 @@
 //!
 //! Fully backed by real crates:
 //! - [`world`] re-exports `rosebed-world`, `rosebed-block`, `rosebed-chunk`,
-//!   `rosebed-core` and `rosebed-entity-nbt`.
+//!   `rosebed-core`, `rosebed-entity-nbt`, `rosebed-light` and
+//!   `rosebed-pathfinder`.
 //! - [`animal`] re-exports `rosebed-animal`.
 //! - [`physics`]/[`raycast`] re-export `rosebed-game-physics`.
+//! - [`player`] re-exports `rosebed-player`.
+//! - [`sheep`] re-exports `rosebed-animals`.
+//! - [`monster`] re-exports `rosebed-monster` and bridges only
+//!   `deliver_attack` to the local entity list.
 //! - [`assets`] adapts the generated `rosebed-assets` registry to
 //!   `rosebed-world`'s key-only sound type.
 //!
 //! Still local (each documents its `PORT-STUB:` reason): [`entities`],
-//! [`gpa`], [`mob`], [`monster`], [`player`], [`sheep`] and [`zombie`].
+//! [`gpa`], [`mob`], [`zombie`] and the [`world::testing`] builders.
 
 pub mod assets;
 pub mod animal;
