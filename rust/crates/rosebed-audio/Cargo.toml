@@ -23,7 +23,7 @@ rosebed-runtime = { path = "../rosebed-runtime" }
 
 # The real SDL3 layer. Audio formats/specs and the 3D point are pure types;
 # the default `no-link` keeps the test build free of an SDL3 install. The
-# mixer/track/audio/stream handles are compiled only by `sdl-mixer`
-# (`runtime` + `mixer`); a final binary adds one of rosebed-sdl3's `link-*`
-# features.
+# mixer/track/audio handles are compiled only by `sdl-mixer` (`runtime` +
+# `mixer`) and the I/O stream by `runtime`; a final binary adds one of
+# rosebed-sdl3's `link-*` features.
 rosebed-sdl3 = { path = "../rosebed-sdl3" }

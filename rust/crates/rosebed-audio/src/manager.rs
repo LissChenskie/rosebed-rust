@@ -14,12 +14,13 @@
 //!   indices and a small pool selector instead. Observable behavior is
 //!   identical.
 //! * `sdl3` is the real [`rosebed_sdl3`] layer where it is link-free: the audio
-//!   format/spec and the 3D point are re-exported from it. Its mixer, track,
-//!   audio and stream handles are runtime-gated (`runtime` + `mixer`), so the
-//!   `PORT-STUB` traits below cover exactly what this file uses. The SDL audio
-//!   objects sit behind those traits so a real SDL3_mixer backend can implement
-//!   them: [`crate::sdl_mixer`] does that over `rosebed_sdl3::mixer` behind the
-//!   `sdl-mixer` feature.
+//!   format/spec and the 3D point are re-exported from it. Its mixer, track
+//!   and audio handles are compiled only with `runtime` + `mixer`, and its I/O
+//!   stream only with `runtime`; the default `no-link` build enables neither
+//!   feature, so the `PORT-STUB` traits below cover exactly what this file
+//!   uses. The SDL audio objects sit behind those traits so a real SDL3_mixer
+//!   backend can implement them: [`crate::sdl_mixer`] does that over
+//!   `rosebed_sdl3::mixer` behind the `sdl-mixer` feature.
 //! * The generated `assets` module is the [`rosebed_assets`] registry, which
 //!   embeds the fetched resource tree exactly like the Zig build's
 //!   `src/assets/root.zig`.
@@ -78,7 +79,8 @@ impl std::error::Error for Error {}
 
 /// The `sdl3` shim: the real [`rosebed_sdl3`] types where they are link-free,
 /// and local trait stand-ins for the handles that only exist with
-/// `rosebed-sdl3`'s `runtime` + `mixer` features.
+/// `rosebed-sdl3`'s `runtime` feature (and `mixer` for the mixer, track and
+/// audio objects).
 ///
 /// The audio objects are described by traits. The real backend
 /// ([`crate::sdl_mixer`], behind the `sdl-mixer` feature) implements
@@ -100,9 +102,11 @@ pub mod sdl3 {
         pub use rosebed_sdl3::mixer::Point3d;
 
         /// PORT-STUB: `mixer.Mixer`, the top-level SDL_mixer object.
-        /// `rosebed_sdl3::mixer::Mixer` is the real handle, but it is only
-        /// compiled with `runtime` + `mixer`; this trait keeps the manager
-        /// generic over it (and over the offline test fakes).
+        /// `rosebed_sdl3::mixer::Mixer` is the real handle, but it is compiled
+        /// only with `runtime` + `mixer` (the default `no-link` build enables
+        /// neither), so this trait keeps the manager generic over it (and over
+        /// the offline test fakes); the `sdl-mixer` backend implements it for
+        /// the real handle.
         ///
         /// The Zig wrapper also needs a global `sdl3.mixer.init()` before a
         /// mixer can be created and `sdl3.mixer.quit()` after it is destroyed;
@@ -143,9 +147,11 @@ pub mod sdl3 {
         }
 
         /// PORT-STUB: `mixer.Track`, one mixing input.
-        /// `rosebed_sdl3::mixer::Track` is the real handle, but it is only
-        /// compiled with `runtime` + `mixer`; this trait keeps the manager
-        /// generic over it (and over the offline test fakes).
+        /// `rosebed_sdl3::mixer::Track` is the real handle, but it is compiled
+        /// only with `runtime` + `mixer` (the default `no-link` build enables
+        /// neither), so this trait keeps the manager generic over it (and over
+        /// the offline test fakes); the `sdl-mixer` backend implements it for
+        /// the real handle.
         pub trait Track {
             /// `mixer.Audio`.
             type Audio: Audio;
@@ -178,15 +184,17 @@ pub mod sdl3 {
         }
 
         /// PORT-STUB: `mixer.Audio`, an opaque, shareable handle to audio data.
-        /// `rosebed_sdl3::mixer::Audio` is the real handle, but it is only
-        /// compiled with `runtime` + `mixer`. Zig's `Audio.deinit` is `Drop`
-        /// in a real backend; handles are copyable, hence [`Clone`].
+        /// `rosebed_sdl3::mixer::Audio` is the real handle, but it is compiled
+        /// only with `runtime` + `mixer` (the default `no-link` build enables
+        /// neither). Zig's `Audio.deinit` is `Drop` in a real backend; handles
+        /// are copyable, hence [`Clone`].
         pub trait Audio: Clone {}
 
         /// PORT-STUB: `io_stream.Stream`, an opaque SDL I/O handle used as a
         /// track input. `rosebed_sdl3::iostream::Stream` is the real handle,
-        /// but it is only compiled with `runtime`. Zig passes `[:0]const u8`
-        /// paths; Rust file APIs take ordinary [`Path`]s.
+        /// but it is compiled only with `runtime` (not in the default
+        /// `no-link` build). Zig passes `[:0]const u8` paths; Rust file APIs
+        /// take ordinary [`Path`]s.
         pub trait Stream: Sized {
             /// `io_stream.Stream.initFromConstMem(data)`.
             fn init_from_const_mem(data: &'static [u8]) -> Result<Self, Error>;
