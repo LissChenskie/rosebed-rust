@@ -1139,9 +1139,10 @@ fn tick_carried_maps(&mut self, level: &mut game::Level) -> SessionResult {
         data.update_markers(yaw, &states);
         if slot == selected {
             // PORT-STUB: `rosebed-map`'s `MapData::update_colors` is the real
-            // port, but it takes rosebed-map's own `World` shim, not the server
-            // world, and `data` is borrowed from that world. The payload is
-            // marked dirty so markers still go out.
+            // port, but it takes rosebed-map's own `World` shim (rosebed-world
+            // depends on rosebed-map, so the real world cannot be passed the
+            // other way), and `data` is borrowed from that world. The payload
+            // is marked dirty so markers still go out.
             data.mark_dirty();
         }
 
@@ -2820,10 +2821,11 @@ fn use_item_on(
         return self.use_bucket(level, fill, pos, face);
     }
 
-    // PORT-STUB: the real `rosebed-item` `Def.on_use` hook takes rosebed-item's
-    // own `World`/`Side` shim types, which the server's `World` is not. The
-    // previous local shim registered no `on_use` hook for any item either, so
-    // no behaviour is lost while the two world types stay apart.
+    // PORT-STUB: the real `rosebed-item` `Def.on_use` hook takes
+    // `rosebed_item::item::World`, an empty stand-in that crate keeps because
+    // it cannot depend on `rosebed-world` (a cycle), so the server's `World`
+    // cannot be handed to it. No ported item registers an `on_use` hook, so
+    // no behaviour is lost.
 
     if held == world::Item::door_wood || held == world::Item::door_iron {
         if face != world::Side::Up {

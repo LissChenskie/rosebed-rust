@@ -20,8 +20,9 @@
 //!   mixes both) uses `rosebed-inventory`'s, and the real sign/note records
 //!   live in `rosebed-tiles`.
 //! - The world-coupled helpers (`tnt`, `block_update`, `portal`, `farming`,
-//!   `jukebox`, `redstone`, `note` triggers) stay local because each real port
-//!   takes its own concrete `World` shim.
+//!   `jukebox`, `note` triggers) stay local because each real port takes its
+//!   own concrete `World` shim; `redstone` reuses the real engine by moving
+//!   this world into its wrapper for the call.
 //!
 //! Every kept shim carries a `PORT-STUB:` comment with the exact reason.
 

@@ -1579,8 +1579,8 @@ impl Entities {
     pub fn spawn_treat_reaction(&mut self, animal: &Animal, tamed: bool, rand: &mut JavaRandom) {
         let _ = (animal, tamed, rand);
         // PORT-STUB: `rosebed-entity-fx` has the real particle types, but this
-        // entity list has no particle storage and the session sends no
-        // particle packets, so nothing is spawned.
+        // entity list has no particle storage and `rosebed-net` has no
+        // particle packet, so nothing is spawned.
     }
 
     pub fn hurt_target(

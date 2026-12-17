@@ -19,6 +19,7 @@ rosebed-map = { path = "../rosebed-map" }
 rosebed-mobs = { path = "../rosebed-mobs" }
 rosebed-net = { path = "../rosebed-net" }
 rosebed-player = { path = "../rosebed-player" }
+rosebed-redstone = { path = "../rosebed-redstone" }
 rosebed-stats = { path = "../rosebed-stats" }
 rosebed-terrain = { path = "../rosebed-terrain" }
 rosebed-tiles = { path = "../rosebed-tiles" }

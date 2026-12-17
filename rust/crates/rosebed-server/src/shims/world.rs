@@ -21,9 +21,10 @@
 //!   its stack shim.
 //!
 //! The world-coupled helpers stay local where the real port takes its own
-//! concrete `World` shim (`tnt`, `portal`, `farming`, `redstone`); `note` and
-//! `jukebox` delegate to the real `rosebed-world` methods, and `block_update`
-//! uses the real `rosebed-world` placement subset where it can.
+//! concrete `World` shim (`tnt`, `portal`, `farming`); `redstone` moves this
+//! world into `rosebed-redstone`'s wrapper for the call, `note` and `jukebox`
+//! delegate to the real `rosebed-world` methods, and `block_update` uses the
+//! real `rosebed-world` placement subset where it can.
 
 use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
@@ -521,7 +522,9 @@ pub mod tnt {
 
     pub fn prime_by_player(world_map: &mut World, pos: BlockPos) {
         prime(world_map, pos, FUSE_TICKS);
-        // PORT-STUB: no sound sink exists in this crate, so the fuse is silent.
+        // PORT-STUB: `rosebed-world` has the sound sink the real
+        // `primeByPlayer` calls, but this server installs none and
+        // `rosebed-net` has no sound packet, so the fuse stays silent.
     }
 
     pub fn prime_by_explosion(world_map: &mut World, pos: BlockPos, rand: &mut JavaRandom) {
@@ -568,8 +571,9 @@ pub mod block_update {
         ) {
             // PORT-STUB: the side-specific support rules (lever/button on a
             // face, ladder backing, trapdoor facing) live in
-            // `rosebed-block-update`, which is built on its own `World`/
-            // `Block` shims and cannot take this world.
+            // `rosebed-block-update`. It now uses the real `rosebed-block`
+            // ids and `rosebed-chunk` storage, but still drives its own
+            // `World` container, which cannot hold this world.
             return true;
         }
         // The real `canPlaceAt` subset that only needs block queries is
@@ -754,11 +758,15 @@ pub mod redstone {
     use super::*;
 
     pub fn activate(world_map: &mut World, pos: BlockPos) -> bool {
-        let _ = (world_map, pos);
-        // PORT-STUB: `rosebed-redstone`'s `activate` is the real engine, but it
-        // takes its own `redstone::world::World` (local chunk storage, sound
-        // sink and dispenser types), which cannot hold this world.
-        false
+        // `rosebed-redstone` drives its own `World`, but that type is the real
+        // `rosebed-world` world plus the redstone callback glue its
+        // `behavior_shims` cannot provide. The wrapper adds no state of its
+        // own, so the world moves across for the call and back afterwards.
+        let mut redstone_world = rosebed_redstone::redstone::world::World::init();
+        std::mem::swap(&mut *redstone_world, &mut world_map.inner);
+        let activated = rosebed_redstone::redstone::activate(&mut redstone_world, pos);
+        std::mem::swap(&mut *redstone_world, &mut world_map.inner);
+        activated
     }
 }
 
@@ -803,3 +811,26 @@ pub mod jukebox {
 
 
 pub use rosebed_chunk::chunk_payload;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn activating_a_lever_runs_the_real_redstone_engine_on_the_same_world() {
+        let mut world = World::init();
+        world.create_chunk(0, 0);
+        let at = BlockPos::new(8, 64, 8);
+        world.set_block_with_notify(at.offset(0, -1, 0), Block::stone);
+        world.set_block_with_notify(at, Block::lever);
+        world.set_block_metadata(at, 0);
+
+        assert!(redstone::activate(&mut world, at));
+
+        // The lever flipped to powered and the world came back from the
+        // `rosebed-redstone` wrapper with its chunk and block intact.
+        assert_eq!(rosebed_block::block::power_bit, world.get_block_metadata(at));
+        assert_eq!(Block::lever, world.get_block(at));
+        assert_eq!(1, world.chunks.len());
+    }
+}
