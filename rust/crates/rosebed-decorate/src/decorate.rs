@@ -1,12 +1,12 @@
 //! Port of `src/world/gen/decorate.zig`: terrain decoration - vein blobs,
 //! ores, clay, trees and surface plants.
 //!
-//! The world pieces this module needs are still being ported in parallel, so
-//! the smallest local shims live at the top of this file, each marked
-//! `PORT-STUB` with the real Zig source it stands in for. Everything below
-//! them is a faithful port: the same RNG draws in the same order, the same
-//! f32/f64 mixing, the same loop bounds and the same block writes as the Zig
-//! original.
+//! The real biome and chunk ports are used directly. The world pieces this
+//! module still needs are shimmed locally, each marked `PORT-STUB` with the
+//! real Zig source it stands in for and why it cannot be replaced yet.
+//! Everything below them is a faithful port: the same RNG draws in the same
+//! order, the same f32/f64 mixing, the same loop bounds and the same block
+//! writes as the Zig original.
 
 use std::collections::HashMap;
 
@@ -14,37 +14,24 @@ use rosebed_block::block::{Block, Material};
 use rosebed_core::math::util;
 use rosebed_core::world::block_pos::BlockPos;
 use rosebed_core::world::java_random::JavaRandom;
+use rosebed_worldgen::biome::Biome;
 
-use self::biome::Biome;
+// The real ports of the chunk column and the biome enum live in
+// `rosebed-chunk` and `rosebed-worldgen`; re-export them under the paths this
+// crate has always exposed.
+pub use rosebed_chunk::chunk::{Chunk, HEIGHT, VOLUME, WIDTH};
+pub use rosebed_worldgen::biome;
 
 // ---------------------------------------------------------------------------
-// PORT-STUB: local shims for dependencies ported elsewhere
+// PORT-STUB: local shims for dependencies that cannot be depended on
 // ---------------------------------------------------------------------------
-
-/// PORT-STUB: stands in for `src/world/gen/biome.zig`.
-///
-/// Only the enum itself and the variants `decorate.zig` matches on are
-/// included, in the Zig enum's declaration order.
-pub mod biome {
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub enum Biome {
-        Tundra,
-        Savanna,
-        Desert,
-        Swampland,
-        Taiga,
-        Shrubland,
-        Forest,
-        Plains,
-        SeasonalForest,
-        Rainforest,
-    }
-}
 
 /// PORT-STUB: stands in for `src/world/light.zig`.
 ///
-/// Only the two helpers `decorate.zig` calls are included; both are ported
-/// faithfully from the Zig source.
+/// The real port lives in `rosebed-light`, but it cannot be used here:
+/// `rosebed-light` depends on `rosebed-terrain`, which depends on this crate,
+/// so a dependency would be a cycle. Only the two helpers `decorate.zig`
+/// calls are included; both are ported faithfully from the Zig source.
 pub mod light {
     use super::{Block, World};
     use rosebed_core::world::block_pos::BlockPos;
@@ -79,60 +66,17 @@ pub mod light {
     }
 }
 
-// PORT-STUB: stands in for `src/world/Chunk.zig` (and `NibbleArray.zig`).
-// Only the block and metadata storage the decoration routines and their tests
-// touch is included: the same `(x << 11) | (z << 7) | y` indexing, 16x128x16
-// dimensions and air/zero defaults. `u4` metadata is carried as `u8` and
-// masked to four bits on write.
-pub const WIDTH: usize = 16;
-pub const HEIGHT: usize = 128;
-pub const VOLUME: usize = WIDTH * HEIGHT * WIDTH;
-
-pub struct Chunk {
-    pub x: i32,
-    pub z: i32,
-    blocks: [Block; VOLUME],
-    metadata: [u8; VOLUME],
-}
-
-impl Chunk {
-    pub fn new(x: i32, z: i32) -> Chunk {
-        Chunk {
-            x,
-            z,
-            blocks: [Block::air; VOLUME],
-            metadata: [0; VOLUME],
-        }
-    }
-
-    fn block_index(x: u32, y: u32, z: u32) -> usize {
-        ((x << 11) | (z << 7) | y) as usize
-    }
-
-    pub fn get_block(&self, x: u32, y: u32, z: u32) -> Block {
-        self.blocks[Self::block_index(x, y, z)]
-    }
-
-    pub fn set_block(&mut self, x: u32, y: u32, z: u32, id: Block) {
-        self.blocks[Self::block_index(x, y, z)] = id;
-    }
-
-    pub fn get_block_metadata(&self, x: u32, y: u32, z: u32) -> u8 {
-        self.metadata[Self::block_index(x, y, z)]
-    }
-
-    pub fn set_block_metadata(&mut self, x: u32, y: u32, z: u32, value: u8) {
-        self.metadata[Self::block_index(x, y, z)] = value & 0xF;
-    }
-}
-
 // PORT-STUB: stands in for `src/world/World.zig`.
 //
-// Only the chunk map and the block/metadata accessors `decorate.zig` and its
-// tests use are included, with the Zig semantics preserved: chunk coordinates
-// are floor-divided (negative positions wrap), out-of-range heights and
-// missing chunks read as air / metadata 0, and writes outside the world or
-// into missing chunks are ignored.
+// The real port lives in `rosebed-world`, but it cannot be used here:
+// `rosebed-world` depends on `rosebed-light`, which depends on
+// `rosebed-terrain`, which depends on this crate, so a dependency would be a
+// cycle. Only the chunk map and the block/metadata accessors `decorate.zig`
+// and its tests use are included, with the Zig semantics preserved: chunk
+// coordinates are floor-divided (negative positions wrap), out-of-range
+// heights and missing chunks read as air / metadata 0, and writes outside the
+// world or into missing chunks are ignored. Chunk storage is the real
+// `rosebed_chunk::chunk::Chunk`.
 pub struct World {
     chunks: HashMap<(i32, i32), Chunk>,
 }
@@ -147,7 +91,7 @@ impl World {
     pub fn create_chunk(&mut self, chunk_x: i32, chunk_z: i32) -> &mut Chunk {
         self.chunks
             .entry((chunk_x, chunk_z))
-            .or_insert_with(|| Chunk::new(chunk_x, chunk_z))
+            .or_insert_with(|| Chunk::init(chunk_x, chunk_z))
     }
 
     fn floor_div(value: i32, divisor: i32) -> i32 {
