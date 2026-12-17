@@ -15,6 +15,7 @@ rosebed-animal = { path = "../rosebed-animal" }
 rosebed-gameplay = { path = "../rosebed-gameplay" }
 rosebed-inventory = { path = "../rosebed-inventory" }
 rosebed-item = { path = "../rosebed-item" }
+rosebed-level = { path = "../rosebed-level" }
 rosebed-mobs = { path = "../rosebed-mobs" }
 rosebed-net = { path = "../rosebed-net" }
 rosebed-player = { path = "../rosebed-player" }

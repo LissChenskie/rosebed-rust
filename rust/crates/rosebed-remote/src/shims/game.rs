@@ -571,14 +571,23 @@ impl Entities {
 
 // --- src/game/Level.zig ------------------------------------------------
 
-// PORT-STUB: `rosebed-level` ports `Level.zig`, but its `Level` is itself a hub
-// over a local `Entities` adapter that has only items/falling blocks/primed
-// tnt/mobs/boats/minecarts/hooks (no arrows, fireballs, thrown, paintings,
-// pickups or particles), keeps occupants as `Rc<RefCell<Player>>` and the
-// roster as `PlayerRef`s with `PlayerView`s. Adopting it would lose the wire
-// entities the connection owns and fork its value `Player`, so this adapter
-// keeps exactly the Level surface `Connection.zig` uses over the real `World`,
-// `Generator` and `Entities`.
+/// The reduced level hub the connection drives.
+///
+/// It keeps exactly the `Level` surface `Connection.zig` reaches: a real
+/// `rosebed-world` [`world::World`], the generator identity, the wire entity
+/// lists and the occupants/roster. It is public because
+/// [`crate::connection::Connection::handle`] takes it; dependents that hold
+/// the workspace `rosebed_level::level::Level` can use
+/// [`crate::connection::Connection::handle_with_level`] instead.
+///
+/// PORT-STUB: `rosebed-level` ports `Level.zig`, but its `Level` is itself a hub
+/// over a local `Entities` adapter that has only items/falling blocks/primed
+/// tnt/mobs/boats/minecarts/hooks (no arrows, fireballs, thrown, paintings,
+/// pickups or particles), keeps occupants as `Rc<RefCell<Player>>` and the
+/// roster as `PlayerRef`s with `PlayerView`s. Adopting it would lose the wire
+/// entities the connection owns and fork its value `Player`, so this adapter
+/// keeps exactly the Level surface `Connection.zig` uses over the real `World`,
+/// `Generator` and `Entities`.
 pub struct Occupant {
     pub player: Player,
     pub active: bool,
@@ -595,6 +604,8 @@ pub struct Level {
 }
 
 impl Level {
+    /// Build an empty level; `attach` and `enter` follow, as in `Level.init`
+    /// call sites in the original.
     pub fn init(generator: world::Generator) -> Level {
         let mut world_map = world::World::init();
         world_map.has_sky = generator.dimension().has_sky();
@@ -609,18 +620,42 @@ impl Level {
         }
     }
 
+    /// Register the world hooks.
+    ///
     /// PORT-STUB: the world hooks (`entity_io`, `entity_probe`) belong to
     /// unported subsystems.
     pub fn attach(&mut self) {}
 
+    /// Add a player as an occupant, assigning it the next entity id.
     pub fn enter(&mut self, mut player: Player) {
         player.base.id = self.entities.take_id();
         self.roster.push(player.base.id);
         self.occupants.push(Occupant { player, active: true });
     }
 
+    /// The players currently in the level, in entry order.
     pub fn players(&self) -> &[Occupant] {
         &self.occupants
+    }
+
+    /// The first occupant's player, if one has entered.
+    pub fn player(&self) -> Option<&Player> {
+        self.occupants.first().map(|occupant| &occupant.player)
+    }
+
+    /// The first occupant's player, mutably.
+    pub fn player_mut(&mut self) -> Option<&mut Player> {
+        self.occupants.first_mut().map(|occupant| &mut occupant.player)
+    }
+
+    /// The wire entities spawned by the connection.
+    pub fn entities(&self) -> &Entities {
+        &self.entities
+    }
+
+    /// The wire entities spawned by the connection, mutably.
+    pub fn entities_mut(&mut self) -> &mut Entities {
+        &mut self.entities
     }
 
     pub fn deinit(&mut self) {

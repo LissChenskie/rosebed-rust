@@ -196,6 +196,9 @@ pub struct Connection {
     pub opened: Option<Opened>,
     pub aiming_at: [i32; 3],
     pub aiming_cart: game::EntityId,
+    /// The wire-side level [`Connection::handle_with_level`] drives. Its
+    /// entity lists persist across packets; see that method for the bridge.
+    wire_level: Option<game::Level>,
 }
 
 impl Default for Connection {
@@ -225,6 +228,7 @@ impl Default for Connection {
             opened: None,
             aiming_at: [0, 0, 0],
             aiming_cart: game::NO_ID,
+            wire_level: None,
         }
     }
 }
@@ -313,6 +317,100 @@ impl Connection {
             },
             State::Playing => self.handle_playing(level, message),
         }
+    }
+
+    /// Drive the connection against the workspace `rosebed-level` hub.
+    ///
+    /// [`Connection::handle`] speaks the reduced wire [`game::Level`]; this
+    /// adapter bridges the two hubs instead of asking callers to fork their
+    /// state:
+    /// - `rosebed_world::World` is the same type in both hubs, so it is
+    ///   swapped into the wire level for the call and swapped back afterwards;
+    /// - the local players are the same `rosebed_player::Player` type (the
+    ///   workspace hub keeps them behind `Rc<RefCell<_>>`), so each one is
+    ///   swapped into the wire level and swapped back;
+    /// - the wire entity lists stay with the connection across calls.
+    ///
+    /// Callers that hold a `rosebed_level::level::Level` should prefer this
+    /// over [`Connection::handle`] plus a hand-built wire level.
+    ///
+    /// PORT-STUB: the two hubs carry different entity models (the wire hub has
+    /// arrows/fireballs/thrown/paintings/pickups/particles and value mobs; the
+    /// workspace hub has its own reduced lists), so entities spawned by the
+    /// connection live in [`Connection::wire_level`] rather than being merged
+    /// into the caller's level.
+    pub fn handle_with_level(
+        &mut self,
+        level: &mut rosebed_level::level::Level,
+        username: &str,
+        message: packet::Packet,
+    ) -> Result<()> {
+        self.with_wire_level(level, |connection, wire| {
+            connection.handle(wire, username, message)
+        })
+    }
+
+    /// The wire-side level kept by [`Connection::handle_with_level`], once it
+    /// has run. Its entity lists are the entities the server spawned.
+    pub fn wire_level(&self) -> Option<&game::Level> {
+        self.wire_level.as_ref()
+    }
+
+    /// The wire-side level, mutably, for ticking its bodies.
+    pub fn wire_level_mut(&mut self) -> Option<&mut game::Level> {
+        self.wire_level.as_mut()
+    }
+
+    fn with_wire_level<R>(
+        &mut self,
+        level: &mut rosebed_level::level::Level,
+        drive: impl FnOnce(&mut Connection, &mut game::Level) -> R,
+    ) -> R {
+        let mut wire = match self.wire_level.take() {
+            Some(wire) => wire,
+            None => {
+                let dimension = match level.generator.dimension() {
+                    rosebed_core::world::dimension::Dimension::Overworld => {
+                        world::Dimension::Overworld
+                    }
+                    rosebed_core::world::dimension::Dimension::Nether => world::Dimension::Nether,
+                };
+                game::Level::init(world::Generator::new(
+                    dimension,
+                    level.generator.world_seed(),
+                ))
+            }
+        };
+
+        std::mem::swap(&mut wire.world_map, &mut level.world_map);
+
+        wire.occupants = level
+            .occupants
+            .iter()
+            .map(|occupant| game::Occupant {
+                player: game::Player::spawn(Vec3::ZERO),
+                active: occupant.active,
+            })
+            .collect();
+        for (target, source) in level.occupants.iter().zip(wire.occupants.iter_mut()) {
+            std::mem::swap(&mut *target.player.borrow_mut(), &mut source.player);
+        }
+
+        wire.roster = level.roster.iter().map(|player| player.borrow().base.id).collect();
+        wire.spawn = level.spawn;
+        wire.tick_count = level.tick_count;
+
+        let result = drive(self, &mut wire);
+
+        std::mem::swap(&mut wire.world_map, &mut level.world_map);
+        for (target, source) in level.occupants.iter().zip(wire.occupants.iter_mut()) {
+            std::mem::swap(&mut *target.player.borrow_mut(), &mut source.player);
+        }
+        level.spawn = wire.spawn;
+        level.tick_count = wire.tick_count;
+
+        self.wire_level = Some(wire);
+        result
     }
 
     fn handle_playing(&mut self, level: &mut game::Level, message: packet::Packet) -> Result<()> {
@@ -1913,6 +2011,21 @@ mod tests {
         game::Level::init(world::Generator::new(world::Dimension::Overworld, 1))
     }
 
+    fn workspace_level() -> rosebed_level::level::Level {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        use rosebed_level::level::world as workspace_world;
+
+        let mut level = rosebed_level::level::Level::init(workspace_world::Generator::init(
+            workspace_world::Dimension::Overworld,
+            1,
+        ));
+        level.attach();
+        level.enter(Rc::new(RefCell::new(game::Player::spawn(Vec3::ZERO))));
+        level
+    }
+
     fn drain(connection: &mut Connection, out: &mut Vec<packet::Packet>) {
         let bytes = connection.take_outbox();
 
@@ -2382,5 +2495,97 @@ mod tests {
 
         let bytes = connection.take_outbox();
         assert_eq!(0, bytes.len());
+    }
+
+    #[test]
+    fn handle_with_level_bridges_the_workspace_level() {
+        let mut level = workspace_level();
+        level.world_map.create_chunk(0, 0);
+
+        let mut connection = Connection::default();
+        connection.state = State::Playing;
+
+        connection
+            .handle_with_level(
+                &mut level,
+                TESTING_USERNAME,
+                packet::Packet::BlockChange {
+                    x: 5,
+                    y: 70,
+                    z: 6,
+                    block: world::Block::planks.id(),
+                    metadata: 3,
+                },
+            )
+            .unwrap();
+
+        assert_eq!(
+            world::Block::planks,
+            level.world_map.get_block(BlockPos::new(5, 70, 6))
+        );
+        assert_eq!(3, level.world_map.get_block_metadata(BlockPos::new(5, 70, 6)));
+
+        connection
+            .handle_with_level(
+                &mut level,
+                TESTING_USERNAME,
+                packet::Packet::PlayerLookMove {
+                    x: 12.5,
+                    y: 70.0 + game::PLAYER_EYE_HEIGHT,
+                    stance: 70.0,
+                    z: -8.25,
+                    yaw: 33.0,
+                    pitch: -7.0,
+                    on_ground: false,
+                },
+            )
+            .unwrap();
+
+        assert!(connection.placed);
+        let player = level.occupants[0].player.borrow();
+        assert!((player.base.position.x - 12.5).abs() < 1.0e-9);
+        assert!((player.base.position.y - 70.0).abs() < 1.0e-9);
+        assert!((player.yaw - 33.0).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn handle_with_level_keeps_wire_entities_across_packets() {
+        let mut level = workspace_level();
+
+        let mut connection = Connection::default();
+        connection.state = State::Playing;
+
+        connection
+            .handle_with_level(
+                &mut level,
+                TESTING_USERNAME,
+                packet::Packet::PickupSpawn {
+                    entity_id: 9,
+                    item_id: world::Block::stone.id() as i16,
+                    count: 1,
+                    damage: 0,
+                    x: 0,
+                    y: 64,
+                    z: 0,
+                    rotation: 0,
+                    pitch: 0,
+                    roll: 0,
+                },
+            )
+            .unwrap();
+
+        let wire = connection.wire_level().unwrap();
+        assert_eq!(1, wire.entities.items.len());
+        assert_eq!(9, wire.entities.items[0].base.id);
+
+        connection
+            .handle_with_level(
+                &mut level,
+                TESTING_USERNAME,
+                packet::Packet::DestroyEntity { entity_id: 9 },
+            )
+            .unwrap();
+
+        assert!(connection.wire_level().unwrap().entities.items.is_empty());
     }
 }
