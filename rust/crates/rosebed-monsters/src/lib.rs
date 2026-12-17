@@ -4,8 +4,9 @@
 //! The shared pieces now come from the real workspace crates where they can:
 //! `rosebed-world` (with `rosebed-block`, `rosebed-chunk` and `rosebed-light`)
 //! for the world, `rosebed-entity` for `Entity`, `rosebed-entity-nbt` for the
-//! stored records and `rosebed-net` for watched metadata. The remaining
-//! modules under [`shims`] are local adapters or stand-ins for ports that are
+//! stored records, `rosebed-net` for watched metadata and the generated
+//! `rosebed-assets` registry for sounds. The remaining modules under [`shims`]
+//! are local adapters or stand-ins for ports that are
 //! tied to their own internal shim stacks; every reduced spot is marked
 //! `PORT-STUB:` with the reason.
 //!
