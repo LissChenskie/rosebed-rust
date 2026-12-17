@@ -3099,7 +3099,7 @@ impl Entities {
             if chunk_of(it.base.position.x) != chunk_x || chunk_of(it.base.position.z) != chunk_z {
                 continue;
             }
-            out.push(shim::world::entity_nbt::store_item(it.to_record()));
+            out.push(shim::world::entity_nbt::store_item(&it.to_record()));
         }
         for arrow in &self.arrows {
             if arrow.dead {
@@ -3110,7 +3110,9 @@ impl Entities {
             {
                 continue;
             }
-            out.push(shim::world::entity_nbt::store_arrow(shim::arrow::to_record(arrow)));
+            out.push(shim::world::entity_nbt::store_arrow(
+                &shim::arrow::to_record(arrow),
+            ));
         }
         for painting in &self.paintings {
             if chunk_of(painting.position.x) != chunk_x || chunk_of(painting.position.z) != chunk_z
@@ -3118,7 +3120,7 @@ impl Entities {
                 continue;
             }
             out.push(shim::world::entity_nbt::store_painting(
-                shim::painting::to_record(painting),
+                &shim::painting::to_record(painting),
             ));
         }
         for boat in &self.boats {
@@ -3130,7 +3132,9 @@ impl Entities {
             {
                 continue;
             }
-            out.push(shim::world::entity_nbt::store_boat(shim::boat::to_record(boat)));
+            out.push(shim::world::entity_nbt::store_boat(
+                &shim::boat::to_record(boat),
+            ));
         }
         for cart in &self.minecarts {
             if cart.dead {
@@ -3141,7 +3145,9 @@ impl Entities {
             {
                 continue;
             }
-            out.push(shim::world::entity_nbt::store_minecart(shim::minecart::to_record(cart)));
+            out.push(shim::world::entity_nbt::store_minecart(
+                &shim::minecart::to_record(cart),
+            ));
         }
     }
 
@@ -3158,10 +3164,13 @@ impl Entities {
             return;
         }
         if let Some(record) = shim::world::entity_nbt::load_item(&entity) {
-            self.items
-                .push(shim::item_entity::ItemEntity::from_record(record));
+            let mut item = shim::item_entity::ItemEntity::from_record(record);
+            item.base.id = self.take_id();
+            self.items.push(item);
         } else if let Some(record) = shim::world::entity_nbt::load_arrow(&entity) {
-            self.arrows.push(shim::arrow::from_record(record));
+            let mut arrow = shim::arrow::from_record(record);
+            arrow.base.id = self.take_id();
+            self.arrows.push(arrow);
         } else if let Some(record) = shim::world::entity_nbt::load_painting(&entity) {
             if let Some(painting) = shim::painting::from_record(record) {
                 self.spawn_painting(painting);
@@ -3222,14 +3231,16 @@ impl Entities {
 
     pub fn entity_io(&mut self) -> shim::world::EntityIo {
         shim::world::EntityIo {
-            context: self as *mut Entities,
+            context: self as *mut Entities as *mut (),
             collect: |context, chunk_x, chunk_z, out| {
                 // SAFETY: the context is the `Entities` that handed out this io.
-                unsafe { (*context).collect_chunk_entities(chunk_x, chunk_z, out) }
+                unsafe {
+                    (*(context as *mut Entities)).collect_chunk_entities(chunk_x, chunk_z, out)
+                }
             },
             restore: |context, entity| {
                 // SAFETY: the context is the `Entities` that handed out this io.
-                unsafe { (*context).restore_chunk_entity(entity) }
+                unsafe { (*(context as *mut Entities)).restore_chunk_entity(entity) }
             },
         }
     }
@@ -3397,23 +3408,6 @@ impl Entities {
     }
 }
 
-/// PORT-STUB: `Moving.shoveAlong` from `src/world/piston.zig`; the real
-/// `rosebed-world` `Moving` keeps the state but not this helper.
-trait MovingShove {
-    fn shove_along(&self, amount: f32) -> Vec3;
-}
-
-impl MovingShove for shim::world::piston::Moving {
-    fn shove_along(&self, amount: f32) -> Vec3 {
-        let delta = self.facing.step();
-        Vec3::new(
-            amount as f64 * delta[0] as f64,
-            amount as f64 * delta[1] as f64,
-            amount as f64 * delta[2] as f64,
-        )
-    }
-}
-
 fn shove_box(shove: &shim::world::PistonShove) -> Option<Aabb> {
     let stored = shove.state.stored;
     if stored == block::Block::air || stored == block::Block::piston_moving {
@@ -3490,31 +3484,6 @@ fn shove_entity(base: &mut Entity, world_map: &World, push: Vec3) {
     base.motion = kept;
 }
 
-/// PORT-STUB: the `slowed_by`/`scaled_by` helpers of the old local particle
-/// stand-in. The real `rosebed-entity-fx` particle keeps the same fields but
-/// does not expose these two combinators.
-#[allow(dead_code)]
-trait ParticleShrink {
-    fn slowed_by(self, factor: f32) -> Self;
-    fn scaled_by(self, factor: f32) -> Self;
-}
-
-impl ParticleShrink for shim::particle::Particle {
-    fn slowed_by(mut self, factor: f32) -> Self {
-        self.base.motion.x *= factor as f64;
-        self.base.motion.y = (self.base.motion.y - 0.1) * factor as f64 + 0.1;
-        self.base.motion.z *= factor as f64;
-        self
-    }
-
-    fn scaled_by(mut self, factor: f32) -> Self {
-        self.base.width = shim::particle::SIZE * factor as f64;
-        self.base.height = shim::particle::SIZE * factor as f64;
-        self.scale *= factor;
-        self
-    }
-}
-
 // =========================================================================
 // PORT-STUB shims
 // =========================================================================
@@ -3558,6 +3527,7 @@ pub mod shim {
                 pub const DRR: Sound = Sound::from_asset(rosebed_assets::sounds::random::drr);
                 pub const POP: Sound = Sound::from_asset(rosebed_assets::sounds::random::pop);
                 pub const EXPLODE: Sound = Sound::from_asset(rosebed_assets::sounds::random::explode);
+                pub const FIZZ: Sound = Sound::from_asset(rosebed_assets::sounds::random::fizz);
             }
 
             pub mod ambient {
@@ -3604,7 +3574,7 @@ pub mod shim {
         //! The real `rosebed-entity` port of `src/game/Entity.zig`.
 
         pub use rosebed_entity::entity::{
-            dismount_position, Entity, Id, Moved, Remote, NO_ID,
+            dismount_position, step_fire_contact, Entity, FireContact, Id, Moved, Remote, NO_ID,
         };
 
         use rosebed_core::math::Vec3;
@@ -3880,18 +3850,16 @@ pub mod shim {
         //! Adapter over the real `rosebed-world` port of `src/world/World.zig`.
         //!
         //! `World`, `Chunk`, `Difficulty`, `PistonShove`, `piston::Moving`,
-        //! `SoundSink` and the weather types are the real ports. The entity NBT
-        //! records, the `Entities` entity-io bridge and the redstone minecart
-        //! hook stay local PORT-STUBs: the real NBT is
-        //! `rosebed_core::world::nbt`, but per-kind entity NBT is not ported
-        //! (the save/load tests are ignored), and `rosebed-world`'s `EntityIo`
-        //! is typed over that real NBT.
+        //! `SoundSink`, `EntityIo`, the weather types, NBT and the per-kind
+        //! entity records are the real ports. Only the dispenser payload stays
+        //! local: `rosebed-world`'s `Dispensed` carries its own `Stack` shim,
+        //! which is a different item identity than this manager's.
 
         pub use rosebed_chunk::chunk::Chunk;
         pub use rosebed_core::world::block_pos::BlockPos;
         pub use rosebed_core::world::java_random::JavaRandom;
         pub use rosebed_core::world::weather::{FLASH_TICKS, Weather};
-        pub use rosebed_world::world::{Difficulty, PistonShove, SoundSink, World};
+        pub use rosebed_world::world::{Difficulty, EntityIo, PistonShove, SoundSink, World};
 
         pub use super::block::{Block, Side};
         pub use super::item::{Id, Item, Stack};
@@ -3910,13 +3878,9 @@ pub mod shim {
             pub stack: Stack,
         }
 
-        /// PORT-STUB: the lit-TNT payload the entity manager accepts; the
-        /// real `rosebed-world` `PrimedTnt` is the world's own block entity.
-        #[derive(Clone, Copy)]
-        pub struct PrimedTnt {
-            pub pos: BlockPos,
-            pub fuse: i32,
-        }
+        /// The lit-TNT payload the entity manager accepts, from the real
+        /// `rosebed-world` port.
+        pub use rosebed_world::world::PrimedTnt;
 
         pub mod piston {
             //! `piston.zig`'s `Moving`, from the real `rosebed-world` port.
@@ -3924,102 +3888,105 @@ pub mod shim {
             pub use rosebed_world::tile_shims::piston::Moving;
         }
 
-        /// PORT-STUB: `rosebed-world`'s `EntityIo` carries
-        /// `rosebed_core::world::nbt` tags, but the per-kind entity NBT
-        /// (item, arrow, painting, boat, minecart, mob records) is not ported
-        /// in this hub crate. The entity manager keeps its reduced records.
-        #[derive(Clone, Copy)]
-        pub struct EntityIo {
-            pub context: *mut super::super::Entities,
-            pub collect: fn(*mut super::super::Entities, i32, i32, &mut Vec<nbt::Tag>),
-            pub restore: fn(*mut super::super::Entities, nbt::Compound),
-        }
-
         pub mod nbt {
-            //! PORT-STUB: the `Tag`/`Compound` shapes of `src/world/nbt.zig`,
-            //! reduced to what entity io needs.
+            //! The real `rosebed_core::world::nbt` port of `src/world/nbt.zig`.
 
-            #[derive(Clone, Debug, Default)]
-            pub struct Compound {
-                pub mob_type: Option<super::super::mob::Id>,
-            }
+            pub use rosebed_core::world::nbt::*;
 
-            #[derive(Clone, Debug, Default)]
-            pub struct Tag {
-                pub compound: Compound,
-            }
-
+            /// Rust NBT owns its buffers, so dropping the tag is the deinit.
             pub fn deinit(_tag: &mut Tag) {}
         }
 
         pub mod entity_nbt {
-            //! PORT-STUB: the record shapes of `src/world/entity_nbt.zig`,
-            //! collapsed to one opaque record type.
+            //! The real `rosebed-entity-nbt` port of
+            //! `src/world/entity_nbt.zig`: the per-kind records plus their
+            //! store/load functions over the real NBT.
 
-            use super::super::animal::Animal;
-            use super::super::mob;
-            use super::nbt;
-
-            #[derive(Clone, Copy, Debug, Default)]
-            pub struct Record;
-
-            pub fn store_item(_record: Record) -> nbt::Tag {
-                nbt::Tag::default()
-            }
-
-            pub fn store_arrow(_record: Record) -> nbt::Tag {
-                nbt::Tag::default()
-            }
-
-            pub fn store_painting(_record: Record) -> nbt::Tag {
-                nbt::Tag::default()
-            }
-
-            pub fn store_boat(_record: Record) -> nbt::Tag {
-                nbt::Tag::default()
-            }
-
-            pub fn store_minecart(_record: Record) -> nbt::Tag {
-                nbt::Tag::default()
-            }
-
-            pub fn load_item(_entity: &nbt::Compound) -> Option<Record> {
-                None
-            }
-
-            pub fn load_arrow(_entity: &nbt::Compound) -> Option<Record> {
-                None
-            }
-
-            pub fn load_painting(_entity: &nbt::Compound) -> Option<Record> {
-                None
-            }
-
-            pub fn load_boat(_entity: &nbt::Compound) -> Option<Record> {
-                None
-            }
-
-            pub fn load_minecart(_entity: &nbt::Compound) -> Option<Record> {
-                None
-            }
-
-            pub fn store_cow(_animal: &Animal) -> nbt::Tag {
-                nbt::Tag {
-                    compound: nbt::Compound {
-                        mob_type: Some(mob::COW),
-                    },
-                }
-            }
+            pub use rosebed_entity_nbt::entity_nbt::*;
         }
 
         pub mod redstone {
-            //! PORT-STUB: `src/world/redstone.zig`'s minecart hook. The real
-            //! `rosebed-world` redstone shim only covers block updates, so the
-            //! rail hook stays a no-op adapter.
+            //! `src/world/redstone.zig`'s detector-rail hook, ported over the
+            //! real `rosebed-world` world (`rosebed-redstone` keeps the same
+            //! logic but is typed over its own world shim).
 
+            use rosebed_core::math::util::floor_double;
             use rosebed_core::math::Aabb;
+            use rosebed_core::world::block_pos::BlockPos;
 
-            pub fn on_minecart_over_rail(_world_map: &mut super::World, _box: Aabb) {}
+            use super::super::block::{Block, rail_flag_bit, rail_shape_mask};
+            use super::World;
+
+            const DETECTOR_INSET: f64 = 2.0 / 16.0;
+            const DETECTOR_HEIGHT: f64 = 0.25;
+
+            pub fn detector_box(pos: BlockPos) -> Aabb {
+                let fx: f64 = f64::from(pos.x);
+                let fy: f64 = f64::from(pos.y);
+                let fz: f64 = f64::from(pos.z);
+                Aabb::new(
+                    fx + DETECTOR_INSET,
+                    fy,
+                    fz + DETECTOR_INSET,
+                    fx + 1.0 - DETECTOR_INSET,
+                    fy + DETECTOR_HEIGHT,
+                    fz + 1.0 - DETECTOR_INSET,
+                )
+            }
+
+            pub fn on_minecart_over_rail(world_map: &mut World, cart: Aabb) {
+                let min_x = floor_double(cart.min_x);
+                let max_x = floor_double(cart.max_x);
+                let min_y = floor_double(cart.min_y);
+                let max_y = floor_double(cart.max_y);
+                let min_z = floor_double(cart.min_z);
+                let max_z = floor_double(cart.max_z);
+                for x in min_x..=max_x {
+                    for y in min_y..=max_y {
+                        for z in min_z..=max_z {
+                            let pos = BlockPos::new(x, y, z);
+                            if world_map.get_block(pos) != Block::rail_detector {
+                                continue;
+                            }
+                            if !detector_box(pos).intersects(cart) {
+                                continue;
+                            }
+                            set_detector_rail(world_map, pos, true);
+                        }
+                    }
+                }
+            }
+
+            fn set_detector_rail(world_map: &mut World, pos: BlockPos, occupied: bool) {
+                let metadata = world_map.get_block_metadata(pos);
+                let live = metadata & rail_flag_bit != 0;
+
+                if occupied && !live {
+                    world_map.set_block_metadata_with_notify(pos, metadata | rail_flag_bit);
+                    world_map.notify_blocks_of_neighbor_change(pos, Block::rail_detector);
+                    world_map.notify_blocks_of_neighbor_change(
+                        pos.offset(0, -1, 0),
+                        Block::rail_detector,
+                    );
+                }
+
+                if !occupied && live {
+                    world_map.set_block_metadata_with_notify(pos, metadata & rail_shape_mask);
+                    world_map.notify_blocks_of_neighbor_change(pos, Block::rail_detector);
+                    world_map.notify_blocks_of_neighbor_change(
+                        pos.offset(0, -1, 0),
+                        Block::rail_detector,
+                    );
+                }
+
+                if occupied {
+                    world_map.schedule_block_update(
+                        pos,
+                        Block::rail_detector,
+                        Block::rail_detector.tick_rate(),
+                    );
+                }
+            }
         }
 
         pub mod testing {
@@ -4053,30 +4020,343 @@ pub mod shim {
     }
 
     pub mod explosion {
-        //! PORT-STUB: `rosebed-gameplay` ports `src/game/explosion.zig`, but
-        //! its `detonate` is typed over that crate's own shim
-        //! `Entities`/`World`/`Player` stand-ins, not this hub's manager.
-        //! Converting whole entity lists between the two representations is
-        //! not feasible here, so the blast stays a no-op and the Entity lists
-        //! are left untouched.
+        //! `src/game/explosion.zig`, over the manager's entity lists and the
+        //! real `rosebed-world` world.
 
-        use rosebed_core::math::Vec3;
+        use std::collections::HashSet;
+
+        use rosebed_core::math::util;
+        use rosebed_core::math::{Aabb, Vec3};
+        use rosebed_core::world::block_pos::BlockPos;
         use rosebed_core::world::java_random::JavaRandom;
 
         use super::super::Entities;
+        use super::assets;
+        use super::block::Block;
+        use super::entity::Entity;
+        use super::particle;
         use super::player::Player;
+        use super::raycast;
         use super::world::World;
+
+        pub const SHELL_RESOLUTION: usize = 16;
+        pub const RAY_STEP: f32 = 0.3;
+        pub const RAY_FALLOFF: f32 = 12.0 / 16.0;
+        pub const STRENGTH_SPREAD_LOW: f32 = 0.7;
+        pub const STRENGTH_SPREAD_HIGH: f32 = 0.6;
+        pub const DAMAGE_RADIUS_SCALE: f32 = 2.0;
+        pub const DAMAGE_SCALE: f64 = 8.0;
+        pub const DROP_CHANCE: f32 = 0.3;
+        pub const FIRE_CHANCE: i32 = 3;
+        pub const PARTICLE_SPREAD: f64 = 0.5;
+        pub const PARTICLE_FALLOFF: f64 = 0.1;
+        pub const BLAST_VOLUME: f32 = 4.0;
+        pub const BLAST_PITCH_SPREAD: f32 = 0.2;
+        pub const BLAST_PITCH_SCALE: f32 = 0.7;
+
+        const TNT_FUSE_TICKS: i32 = 80;
+
+        pub fn blast_pitch(rand: &mut JavaRandom) -> f32 {
+            (1.0 + (rand.next_float() - rand.next_float()) * BLAST_PITCH_SPREAD)
+                * BLAST_PITCH_SCALE
+        }
+
+        pub type Destroyed = Vec<BlockPos>;
 
         #[allow(clippy::too_many_arguments)]
         pub fn detonate(
-            _entities: &mut Entities,
-            _world_map: &mut World,
-            _roster: &[*mut Player],
-            _at: Vec3,
-            _size: f32,
-            _flaming: bool,
-            _rand: &mut JavaRandom,
+            entities: &mut Entities,
+            world_map: &mut World,
+            roster: &[*mut Player],
+            at: Vec3,
+            size: f32,
+            flaming: bool,
+            rand: &mut JavaRandom,
         ) {
+            let mut destroyed: Destroyed = Vec::new();
+
+            carve_blocks(world_map, at, size, rand, &mut destroyed);
+            throw_entities(entities, world_map, roster, at, size, rand);
+            if flaming {
+                light_fires(world_map, &destroyed, rand);
+            }
+            world_map.play_sound_effect(
+                at,
+                assets::sounds::random::EXPLODE,
+                BLAST_VOLUME,
+                blast_pitch(rand),
+            );
+            scatter_rubble(entities, world_map, at, size, &destroyed, rand);
+            entities.record_blast(at, size, &destroyed);
+        }
+
+        fn carve_blocks(
+            world_map: &World,
+            at: Vec3,
+            size: f32,
+            rand: &mut JavaRandom,
+            destroyed: &mut Destroyed,
+        ) {
+            let mut seen: HashSet<BlockPos> = HashSet::new();
+
+            let span: f32 = (SHELL_RESOLUTION - 1) as f32;
+            for ix in 0..SHELL_RESOLUTION {
+                for iy in 0..SHELL_RESOLUTION {
+                    for iz in 0..SHELL_RESOLUTION {
+                        if !on_shell(ix, iy, iz) {
+                            continue;
+                        }
+
+                        let mut dx: f64 = (ix as f32 / span * 2.0 - 1.0) as f64;
+                        let mut dy: f64 = (iy as f32 / span * 2.0 - 1.0) as f64;
+                        let mut dz: f64 = (iz as f32 / span * 2.0 - 1.0) as f64;
+                        let length = (dx * dx + dy * dy + dz * dz).sqrt();
+                        dx /= length;
+                        dy /= length;
+                        dz /= length;
+
+                        let mut strength = size
+                            * (STRENGTH_SPREAD_LOW + rand.next_float() * STRENGTH_SPREAD_HIGH);
+                        let mut x = at.x;
+                        let mut y = at.y;
+                        let mut z = at.z;
+
+                        while strength > 0.0 {
+                            let cell = BlockPos::new(
+                                util::floor_double(x),
+                                util::floor_double(y),
+                                util::floor_double(z),
+                            );
+
+                            let id = world_map.get_block(cell);
+                            if id != Block::air {
+                                strength -= (id.explosion_resistance() + RAY_STEP) * RAY_STEP;
+                            }
+                            if strength > 0.0 && seen.insert(cell) {
+                                destroyed.push(cell);
+                            }
+
+                            x += dx * RAY_STEP as f64;
+                            y += dy * RAY_STEP as f64;
+                            z += dz * RAY_STEP as f64;
+
+                            strength -= RAY_STEP * RAY_FALLOFF;
+                        }
+                    }
+                }
+            }
+        }
+
+        fn on_shell(ix: usize, iy: usize, iz: usize) -> bool {
+            let last = SHELL_RESOLUTION - 1;
+            ix == 0 || ix == last || iy == 0 || iy == last || iz == 0 || iz == last
+        }
+
+        fn throw_entities(
+            entities: &mut Entities,
+            world_map: &World,
+            roster: &[*mut Player],
+            at: Vec3,
+            size: f32,
+            rand: &mut JavaRandom,
+        ) {
+            let reach: f64 = (size * DAMAGE_RADIUS_SCALE) as f64;
+
+            for entry in &mut entities.mobs {
+                let animal = entry.animal_mut();
+                let Some(impact) = impact_on(world_map, at, reach, &animal.base) else {
+                    continue;
+                };
+                animal.hurt(world_map, impact_damage(impact.strength, reach), None, rand);
+                push_back(&mut animal.base, impact);
+            }
+
+            for player in roster {
+                // SAFETY: roster entries stay alive for the duration of the call.
+                let player = unsafe { &mut **player };
+                let Some(impact) = impact_on(world_map, at, reach, &player.base) else {
+                    continue;
+                };
+                player.hurt(world_map, impact_damage(impact.strength, reach));
+                push_back(&mut player.base, impact);
+            }
+        }
+
+        struct Impact {
+            strength: f64,
+            along: Vec3,
+        }
+
+        fn impact_on(world_map: &World, at: Vec3, reach: f64, base: &Entity) -> Option<Impact> {
+            let mut dx = base.position.x - at.x;
+            let mut dy = base.position.y - at.y;
+            let mut dz = base.position.z - at.z;
+
+            let away: f64 = ((dx * dx + dy * dy + dz * dz).sqrt() as f32) as f64;
+            if away / reach > 1.0 {
+                return None;
+            }
+
+            dx /= away;
+            dy /= away;
+            dz /= away;
+
+            let exposure: f64 = block_density(world_map, at, base.bounding_box()) as f64;
+            Some(Impact {
+                strength: (1.0 - away / reach) * exposure,
+                along: Vec3::new(dx, dy, dz),
+            })
+        }
+
+        fn impact_damage(strength: f64, reach: f64) -> i32 {
+            ((strength * strength + strength) / 2.0 * DAMAGE_SCALE * reach + 1.0) as i32
+        }
+
+        fn push_back(base: &mut Entity, impact: Impact) {
+            base.motion = base.motion.add(impact.along.scale(impact.strength));
+        }
+
+        pub fn block_density(world_map: &World, at: Vec3, box_: Aabb) -> f32 {
+            let step_x = 1.0 / ((box_.max_x - box_.min_x) * 2.0 + 1.0);
+            let step_y = 1.0 / ((box_.max_y - box_.min_y) * 2.0 + 1.0);
+            let step_z = 1.0 / ((box_.max_z - box_.min_z) * 2.0 + 1.0);
+
+            let mut clear: u32 = 0;
+            let mut total: u32 = 0;
+
+            let mut fx: f32 = 0.0;
+            while fx <= 1.0 {
+                let mut fy: f32 = 0.0;
+                while fy <= 1.0 {
+                    let mut fz: f32 = 0.0;
+                    while fz <= 1.0 {
+                        let from = Vec3::new(
+                            box_.min_x + (box_.max_x - box_.min_x) * fx as f64,
+                            box_.min_y + (box_.max_y - box_.min_y) * fy as f64,
+                            box_.min_z + (box_.max_z - box_.min_z) * fz as f64,
+                        );
+                        if !is_obstructed_between(world_map, from, at) {
+                            clear += 1;
+                        }
+                        total += 1;
+                        fz = (fz as f64 + step_z) as f32;
+                    }
+                    fy = (fy as f64 + step_y) as f32;
+                }
+                fx = (fx as f64 + step_x) as f32;
+            }
+
+            clear as f32 / total as f32
+        }
+
+        fn is_obstructed_between(world_map: &World, from: Vec3, to: Vec3) -> bool {
+            let along = to.sub(from);
+            let reach = along.length_squared().sqrt();
+            if reach == 0.0 {
+                return false;
+            }
+
+            let unit = Vec3::new(along.x / reach, along.y / reach, along.z / reach);
+            raycast::cast_blocks(world_map, from, unit, reach).is_some()
+        }
+
+        fn light_fires(world_map: &mut World, destroyed: &[BlockPos], rand: &mut JavaRandom) {
+            let mut index = destroyed.len();
+            while index > 0 {
+                index -= 1;
+                let cell = destroyed[index];
+                if world_map.get_block(cell) != Block::air {
+                    continue;
+                }
+                if !world_map.get_block(cell.offset(0, -1, 0)).is_opaque_cube() {
+                    continue;
+                }
+                if rand.next_int_bound(FIRE_CHANCE) != 0 {
+                    continue;
+                }
+                world_map.set_block_with_notify(cell, Block::fire);
+            }
+        }
+
+        fn scatter_rubble(
+            entities: &mut Entities,
+            world_map: &mut World,
+            at: Vec3,
+            size: f32,
+            destroyed: &[BlockPos],
+            rand: &mut JavaRandom,
+        ) {
+            let mut index = destroyed.len();
+            while index > 0 {
+                index -= 1;
+                let cell = destroyed[index];
+                let id = world_map.get_block(cell);
+
+                let puff_x = (cell.x as f32 + rand.next_float()) as f64;
+                let puff_y = (cell.y as f32 + rand.next_float()) as f64;
+                let puff_z = (cell.z as f32 + rand.next_float()) as f64;
+
+                let mut dx = puff_x - at.x;
+                let mut dy = puff_y - at.y;
+                let mut dz = puff_z - at.z;
+                let away: f64 = ((dx * dx + dy * dy + dz * dz).sqrt() as f32) as f64;
+                dx /= away;
+                dy /= away;
+                dz /= away;
+
+                let mut speed = PARTICLE_SPREAD / (away / size as f64 + PARTICLE_FALLOFF);
+                speed *= (rand.next_float() * rand.next_float() + 0.3) as f64;
+                let drift = Vec3::new(dx * speed, dy * speed, dz * speed);
+
+                entities.particles.push(particle::spawn_explode(
+                    Vec3::new(
+                        (puff_x + at.x) / 2.0,
+                        (puff_y + at.y) / 2.0,
+                        (puff_z + at.z) / 2.0,
+                    ),
+                    drift,
+                    rand,
+                ));
+                entities
+                    .particles
+                    .push(particle::spawn_smoke(Vec3::new(puff_x, puff_y, puff_z), drift, rand));
+
+                if id == Block::air {
+                    continue;
+                }
+
+                if id == Block::tnt {
+                    world_map.set_block_with_notify(cell, Block::air);
+                    let fuse = rand.next_int_bound(TNT_FUSE_TICKS / 4) + TNT_FUSE_TICKS / 8;
+                    world_map
+                        .primed
+                        .push(rosebed_world::world::PrimedTnt { pos: cell, fuse });
+                    continue;
+                }
+
+                if let Some(stack) = id.drop(world_map.get_block_metadata(cell), rand) {
+                    let mut kept: u8 = 0;
+                    for _ in 0..stack.count {
+                        if rand.next_float() <= DROP_CHANCE {
+                            kept += 1;
+                        }
+                    }
+                    if kept > 0 {
+                        world_map.dropped.push(rosebed_world::world::DroppedBlock {
+                            pos: cell,
+                            stack: rosebed_world::stack_shim::Stack {
+                                id: rosebed_world::stack_shim::Id::from_numeric(stack.id.numeric()),
+                                count: kept,
+                                meta: stack.meta,
+                            },
+                        });
+                    }
+                }
+                if id.is_sign() {
+                    let _ = world_map.remove_sign(cell);
+                }
+                world_map.set_block_with_notify(cell, Block::air);
+            }
         }
     }
 
@@ -4102,7 +4382,14 @@ pub mod shim {
         use super::entity::{self, Entity};
         use super::item::Stack;
         use super::player::Player;
-        use super::world::{World, nbt};
+        use super::world::entity_nbt::{
+            Chicken as ChickenRecord, Cow as CowRecord, Creeper as CreeperRecord,
+            Ghast as GhastRecord, Giant as GiantRecord, Pig as PigRecord,
+            PigZombie as PigZombieRecord, Skeleton as SkeletonRecord, Slime as SlimeRecord,
+            Spider as SpiderRecord, Squid as SquidRecord, Wolf as WolfRecord,
+            Zombie as ZombieRecord,
+        };
+        use super::world::{entity_nbt, nbt, World};
 
         use super::super::{Entities, player_by_id};
 
@@ -4243,51 +4530,121 @@ pub mod shim {
         }
 
         fn store_default(_animal: *mut Animal) -> nbt::Tag {
-            nbt::Tag::default()
+            nbt::Tag::Compound(nbt::Compound::new())
         }
 
         fn load_default(_entity: &nbt::Compound) -> Option<*mut Animal> {
             None
         }
 
+        fn living_of(animal: &Animal) -> entity_nbt::Living {
+            entity_nbt::Living {
+                position: animal.base.position,
+                motion: animal.base.motion,
+                yaw: animal.yaw,
+                pitch: animal.pitch,
+                fall_distance: animal.fall_distance,
+                fire: animal.fire as i16,
+                air: animal.air as i16,
+                on_ground: animal.base.on_ground,
+                health: animal.health as i16,
+                hurt_time: animal.hurt_time as i16,
+                death_time: animal.death_time as i16,
+            }
+        }
+
+        fn animal_from_living(
+            living: &entity_nbt::Living,
+            width: f64,
+            height: f64,
+            max_health: i32,
+        ) -> *mut Animal {
+            let mut animal = Animal::spawn_simple(living.position, width, height, max_health);
+            animal.base.motion = living.motion;
+            animal.yaw = living.yaw;
+            animal.prev_yaw = living.yaw;
+            animal.pitch = living.pitch;
+            animal.prev_pitch = living.pitch;
+            animal.fall_distance = living.fall_distance;
+            animal.fire = living.fire as i32;
+            animal.air = living.air as i32;
+            animal.base.on_ground = living.on_ground;
+            animal.health = living.health as i32;
+            animal.hurt_time = living.hurt_time as i32;
+            animal.death_time = living.death_time as i32;
+            Box::into_raw(Box::new(animal))
+        }
+
         macro_rules! store_load {
-            ($store:ident, $load:ident, $id:expr) => {
-                fn $store(_animal: *mut Animal) -> nbt::Tag {
-                    nbt::Tag {
-                        compound: nbt::Compound {
-                            mob_type: Some($id),
-                        },
-                    }
+            ($store:ident, $load:ident, $record:ident, $is:path, $load_fn:path, $store_fn:path, $width:expr, $height:expr, $health:expr) => {
+                fn $store(animal: *mut Animal) -> nbt::Tag {
+                    // SAFETY: the registry only holds live animals.
+                    let animal = unsafe { &*animal };
+                    let record = $record {
+                        living: living_of(animal),
+                        ..Default::default()
+                    };
+                    $store_fn(&record)
                 }
 
                 fn $load(entity: &nbt::Compound) -> Option<*mut Animal> {
-                    if entity.mob_type != Some($id) {
+                    if !$is(entity) {
                         return None;
                     }
-                    Some(Box::into_raw(Box::new(Animal::spawn_simple(
-                        Vec3::ZERO,
-                        0.6,
-                        1.8,
-                        10,
-                    ))))
+                    let record = $load_fn(entity)?;
+                    Some(animal_from_living(
+                        &record.living,
+                        $width,
+                        $height,
+                        $health,
+                    ))
                 }
             };
         }
 
-        store_load!(store_pig, load_pig, PIG);
-        store_load!(store_sheep, load_sheep, SHEEP);
-        store_load!(store_cow, load_cow, COW);
-        store_load!(store_chicken, load_chicken, CHICKEN);
-        store_load!(store_slime, load_slime, SLIME);
-        store_load!(store_wolf, load_wolf, WOLF);
-        store_load!(store_ghast, load_ghast, GHAST);
-        store_load!(store_creeper, load_creeper, CREEPER);
-        store_load!(store_skeleton, load_skeleton, SKELETON);
-        store_load!(store_spider, load_spider, SPIDER);
-        store_load!(store_zombie, load_zombie, ZOMBIE);
-        store_load!(store_pig_zombie, load_pig_zombie, PIG_ZOMBIE);
-        store_load!(store_squid, load_squid, SQUID);
-        store_load!(store_giant, load_giant, GIANT);
+        fn store_sheep(animal: *mut Animal) -> nbt::Tag {
+            // SAFETY: the registry only holds live animals.
+            let animal = unsafe { &*animal };
+            let record = entity_nbt::Sheep {
+                living: living_of(animal),
+                sheared: animal.sheared,
+                color: animal.fleece_color,
+            };
+            entity_nbt::store_sheep(&record)
+        }
+
+        fn load_sheep(entity: &nbt::Compound) -> Option<*mut Animal> {
+            if !entity_nbt::is_sheep(entity) {
+                return None;
+            }
+            let record = entity_nbt::load_sheep(entity)?;
+            let animal = animal_from_living(
+                &record.living,
+                rosebed_animals::sheep::WIDTH,
+                rosebed_animals::sheep::HEIGHT,
+                rosebed_animals::sheep::MAX_HEALTH,
+            );
+            // SAFETY: `animal_from_living` returned a fresh allocation.
+            unsafe {
+                (*animal).sheared = record.sheared;
+                (*animal).fleece_color = record.color & 0xF;
+            }
+            Some(animal)
+        }
+
+        store_load!(store_pig, load_pig, PigRecord, entity_nbt::is_pig, entity_nbt::load_pig, entity_nbt::store_pig, rosebed_animals::pig::WIDTH, rosebed_animals::pig::HEIGHT, rosebed_animals::pig::MAX_HEALTH);
+        store_load!(store_cow, load_cow, CowRecord, entity_nbt::is_cow, entity_nbt::load_cow, entity_nbt::store_cow, rosebed_animals::cow::WIDTH, rosebed_animals::cow::HEIGHT, rosebed_animals::cow::MAX_HEALTH);
+        store_load!(store_chicken, load_chicken, ChickenRecord, entity_nbt::is_chicken, entity_nbt::load_chicken, entity_nbt::store_chicken, rosebed_animals::chicken::WIDTH, rosebed_animals::chicken::HEIGHT, rosebed_animals::chicken::MAX_HEALTH);
+        store_load!(store_slime, load_slime, SlimeRecord, entity_nbt::is_slime, entity_nbt::load_slime, entity_nbt::store_slime, rosebed_monsters_rare::slime::size_scale, rosebed_monsters_rare::slime::size_scale, 1);
+        store_load!(store_wolf, load_wolf, WolfRecord, entity_nbt::is_wolf, entity_nbt::load_wolf, entity_nbt::store_wolf, rosebed_monsters_rare::wolf::width, rosebed_monsters_rare::wolf::height, rosebed_monsters_rare::wolf::max_health);
+        store_load!(store_ghast, load_ghast, GhastRecord, entity_nbt::is_ghast, entity_nbt::load_ghast, entity_nbt::store_ghast, rosebed_monsters_rare::ghast::width, rosebed_monsters_rare::ghast::height, 10);
+        store_load!(store_creeper, load_creeper, CreeperRecord, entity_nbt::is_creeper, entity_nbt::load_creeper, entity_nbt::store_creeper, rosebed_monsters::creeper::WIDTH, rosebed_monsters::creeper::HEIGHT, rosebed_monsters::creeper::MAX_HEALTH);
+        store_load!(store_skeleton, load_skeleton, SkeletonRecord, entity_nbt::is_skeleton, entity_nbt::load_skeleton, entity_nbt::store_skeleton, rosebed_monsters::skeleton::WIDTH, rosebed_monsters::skeleton::HEIGHT, rosebed_monsters::skeleton::MAX_HEALTH);
+        store_load!(store_spider, load_spider, SpiderRecord, entity_nbt::is_spider, entity_nbt::load_spider, entity_nbt::store_spider, rosebed_monsters::spider::WIDTH, rosebed_monsters::spider::HEIGHT, rosebed_monsters::spider::MAX_HEALTH);
+        store_load!(store_zombie, load_zombie, ZombieRecord, entity_nbt::is_zombie, entity_nbt::load_zombie, entity_nbt::store_zombie, rosebed_monsters::zombie::WIDTH, rosebed_monsters::zombie::HEIGHT, rosebed_monsters::zombie::MAX_HEALTH);
+        store_load!(store_pig_zombie, load_pig_zombie, PigZombieRecord, entity_nbt::is_pig_zombie, entity_nbt::load_pig_zombie, entity_nbt::store_pig_zombie, rosebed_monsters_rare::pig_zombie::width, rosebed_monsters_rare::pig_zombie::height, rosebed_monsters_rare::pig_zombie::max_health);
+        store_load!(store_squid, load_squid, SquidRecord, entity_nbt::is_squid, entity_nbt::load_squid, entity_nbt::store_squid, rosebed_monsters_rare::squid::width, rosebed_monsters_rare::squid::height, 10);
+        store_load!(store_giant, load_giant, GiantRecord, entity_nbt::is_giant, entity_nbt::load_giant, entity_nbt::store_giant, rosebed_monsters_rare::giant::width, rosebed_monsters_rare::giant::height, rosebed_monsters_rare::giant::max_health);
 
         fn destroy_default(animal: *mut Animal) {
             // SAFETY: every registered body is a `Box<Animal>` handed out by spawn.
@@ -4479,7 +4836,8 @@ pub mod shim {
     }
 
     pub mod falling_block {
-        //! PORT-STUB: `src/game/entity/FallingBlock.zig`.
+        //! `src/game/entity/FallingBlock.zig`, over the real `rosebed-entity`
+        //! base and `rosebed-world` world.
 
         use rosebed_core::math::Vec3;
 
@@ -4487,38 +4845,67 @@ pub mod shim {
         use super::entity::{self, Entity};
         use super::world::World;
 
+        const GRAVITY: f64 = 0.04;
+        const DRAG: f64 = 0.98;
+        const GIVE_UP_AFTER_TICKS: u32 = 100;
+
         #[derive(Clone, Debug)]
         pub struct FallingBlock {
             pub base: Entity,
             pub block_id: Block,
+            pub fall_time: u32,
         }
 
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub enum Outcome {
             Falling,
             Landed,
+            GaveUp,
         }
 
         impl FallingBlock {
             pub fn spawn(position: Vec3, block_id: Block) -> FallingBlock {
+                let mut base = Entity::init(
+                    position,
+                    rosebed_entities_misc::falling_block::SIZE,
+                    rosebed_entities_misc::falling_block::SIZE,
+                );
+                base.triggers_walking = false;
                 FallingBlock {
-                    base: Entity::init(
-                        position,
-                        rosebed_entities_misc::falling_block::SIZE,
-                        rosebed_entities_misc::falling_block::SIZE,
-                    ),
+                    base,
                     block_id,
+                    fall_time: 0,
                 }
             }
 
-            pub fn tick(&mut self, _world_map: &World) -> Outcome {
-                Outcome::Landed
+            pub fn tick(&mut self, world_map: &World) -> Outcome {
+                self.base.begin_tick();
+                self.fall_time += 1;
+                self.base.motion.y -= GRAVITY;
+
+                let _ = self.base.r#move(world_map);
+
+                self.base.motion.x *= DRAG;
+                self.base.motion.y *= DRAG;
+                self.base.motion.z *= DRAG;
+
+                if self.base.on_ground {
+                    self.base.motion.x *= 0.7;
+                    self.base.motion.z *= 0.7;
+                    self.base.motion.y *= -0.5;
+                    return Outcome::Landed;
+                }
+                if self.fall_time > GIVE_UP_AFTER_TICKS {
+                    return Outcome::GaveUp;
+                }
+                Outcome::Falling
             }
         }
     }
 
     pub mod primed_tnt {
-        //! PORT-STUB: `src/game/entity/PrimedTnt.zig`.
+        //! `src/game/entity/PrimedTnt.zig`, over the real `rosebed-entity`
+        //! base and `rosebed-world` world.
 
         use rosebed_core::math::Vec3;
         use rosebed_core::world::block_pos::BlockPos;
@@ -4526,6 +4913,13 @@ pub mod shim {
 
         use super::entity::{self, Entity};
         use super::world::World;
+
+        const GRAVITY: f64 = 0.04;
+        const DRAG: f64 = 0.98;
+        const GROUND_FRICTION: f64 = 0.7;
+        const GROUND_BOUNCE: f64 = -0.5;
+        const SPAWN_LIFT: f64 = 0.2;
+        const SPAWN_DRIFT: f64 = 0.02;
 
         #[derive(Clone, Debug)]
         pub struct PrimedTnt {
@@ -4540,39 +4934,112 @@ pub mod shim {
         }
 
         impl PrimedTnt {
+            pub const SIZE: f64 = rosebed_entities_misc::primed_tnt::SIZE;
             pub const EXPLOSION_SIZE: f32 = rosebed_entities_misc::primed_tnt::EXPLOSION_SIZE;
-            pub const EXPLOSION_IS_FLAMING: bool = rosebed_entities_misc::primed_tnt::EXPLOSION_IS_FLAMING;
+            pub const EXPLOSION_IS_FLAMING: bool =
+                rosebed_entities_misc::primed_tnt::EXPLOSION_IS_FLAMING;
+            const FLASH_PERIOD: i32 = rosebed_entities_misc::primed_tnt::FLASH_PERIOD;
+            const SMOKE_LIFT: f64 = rosebed_entities_misc::primed_tnt::SMOKE_LIFT;
+            const SWELL_TICKS: f32 = rosebed_entities_misc::primed_tnt::SWELL_TICKS;
+            const SWELL_SCALE: f32 = rosebed_entities_misc::primed_tnt::SWELL_SCALE;
+            const FLASH_FADE_TICKS: f32 = rosebed_entities_misc::primed_tnt::FLASH_FADE_TICKS;
+            const FLASH_ALPHA: f32 = rosebed_entities_misc::primed_tnt::FLASH_ALPHA;
 
-            pub fn spawn_in_block(pos: BlockPos, fuse: i32, _rand: &mut JavaRandom) -> PrimedTnt {
-                PrimedTnt {
-                    base: Entity::init(
-                        Vec3::new(pos.x as f64 + 0.5, pos.y as f64, pos.z as f64 + 0.5),
-                        rosebed_entities_misc::primed_tnt::SIZE,
-                        rosebed_entities_misc::primed_tnt::SIZE,
+            pub fn spawn_in_block(pos: BlockPos, fuse: i32, rand: &mut JavaRandom) -> PrimedTnt {
+                PrimedTnt::spawn(
+                    Vec3::new(
+                        pos.x as f64 + 0.5,
+                        pos.y as f64 + 0.5 - Self::SIZE / 2.0,
+                        pos.z as f64 + 0.5,
                     ),
                     fuse,
+                    rand,
+                )
+            }
+
+            pub fn spawn(position: Vec3, fuse: i32, rand: &mut JavaRandom) -> PrimedTnt {
+                let mut base = Entity::init(position, Self::SIZE, Self::SIZE);
+                base.triggers_walking = false;
+                let angle = rand.next_float() as f64 * std::f64::consts::PI * 2.0;
+                base.motion = Vec3::new(
+                    -(angle * std::f64::consts::PI / 180.0).sin() * SPAWN_DRIFT,
+                    SPAWN_LIFT,
+                    -(angle * std::f64::consts::PI / 180.0).cos() * SPAWN_DRIFT,
+                );
+                PrimedTnt { base, fuse }
+            }
+
+            pub fn tick(&mut self, world_map: &World) -> Outcome {
+                self.base.begin_tick();
+                self.base.motion.y -= GRAVITY;
+                let _ = self.base.r#move(world_map);
+                self.base.motion.x *= DRAG;
+                self.base.motion.y *= DRAG;
+                self.base.motion.z *= DRAG;
+
+                if self.base.on_ground {
+                    self.base.motion.x *= GROUND_FRICTION;
+                    self.base.motion.z *= GROUND_FRICTION;
+                    self.base.motion.y *= GROUND_BOUNCE;
+                }
+
+                let spent = self.fuse <= 0;
+                self.fuse -= 1;
+                if spent {
+                    Outcome::Exploded
+                } else {
+                    Outcome::Burning
                 }
             }
 
-            pub fn tick(&mut self, _world_map: &World) -> Outcome {
-                if self.fuse > 0 {
-                    self.fuse -= 1;
-                    Outcome::Burning
-                } else {
-                    Outcome::Exploded
-                }
+            pub fn center(&self, partial_ticks: f32) -> Vec3 {
+                let pos = self.base.render_position(partial_ticks);
+                Vec3::new(pos.x, pos.y + Self::SIZE / 2.0, pos.z)
             }
 
             pub fn blast_position(&self) -> Vec3 {
-                self.base.position
+                Vec3::new(
+                    self.base.position.x,
+                    self.base.position.y + Self::SIZE / 2.0,
+                    self.base.position.z,
+                )
             }
 
             pub fn smoke_position(&self) -> Vec3 {
                 Vec3::new(
                     self.base.position.x,
-                    self.base.position.y + 0.5,
+                    self.base.position.y + Self::SIZE / 2.0 + Self::SMOKE_LIFT,
                     self.base.position.z,
                 )
+            }
+
+            pub fn flashing(&self) -> bool {
+                (self.fuse / Self::FLASH_PERIOD) & 1 == 0
+            }
+
+            fn fuse_left(&self, partial_ticks: f32) -> f32 {
+                self.fuse as f32 - partial_ticks + 1.0
+            }
+
+            pub fn swell_scale(&self, partial_ticks: f32) -> f32 {
+                let remaining = self.fuse_left(partial_ticks);
+                if remaining >= Self::SWELL_TICKS {
+                    return 1.0;
+                }
+
+                let mut swell = (1.0 - remaining / Self::SWELL_TICKS).clamp(0.0, 1.0);
+                swell *= swell;
+                swell *= swell;
+                1.0 + swell * Self::SWELL_SCALE
+            }
+
+            pub fn flash_whitening(&self, partial_ticks: f32) -> f32 {
+                if !self.flashing() {
+                    return 0.0;
+                }
+                ((1.0 - self.fuse_left(partial_ticks) / Self::FLASH_FADE_TICKS)
+                    * Self::FLASH_ALPHA)
+                    .clamp(0.0, 1.0)
             }
         }
     }
@@ -4598,15 +5065,33 @@ pub mod shim {
         }
     }
     pub mod item_entity {
-        //! PORT-STUB: `src/game/entity/ItemEntity.zig`; the item tick keeps
-        //! gravity and the pickup delay, not the full fire/lava handling.
+        //! `src/game/entity/ItemEntity.zig`, over the real `rosebed-entity`
+        //! base, `rosebed-world` world and `rosebed-game-physics` helpers.
+        //! The save record is the real `rosebed-entity-nbt` `Item`.
 
+        use rosebed_core::math::util::floor_double;
         use rosebed_core::math::Vec3;
         use rosebed_core::world::java_random::JavaRandom;
 
-        use super::entity::{self, Entity};
+        use super::entity::{self, step_fire_contact, Entity, FireContact};
         use super::item::Stack;
         use super::world::World;
+
+        const GRAVITY: f64 = 0.04;
+        const VERTICAL_DRAG: f64 = 0.98;
+        const AIR_FRICTION: f32 = 0.98;
+        const DESPAWN_AGE: u32 = 6000;
+        const CACTUS_DAMAGE: i32 = 1;
+        const BURN_DAMAGE: i32 = 1;
+        const LAVA_DAMAGE: i32 = 4;
+        const LAVA_FIRE_TICKS: i32 = 600;
+        const FIRE_RESISTANCE: i32 = 1;
+        const EXTINGUISH_VOLUME: f32 = 0.7;
+        const EXTINGUISH_PITCH_BASE: f32 = 1.6;
+        const LAVA_LIFT: f64 = 0.2;
+        const LAVA_SCATTER: f64 = 0.2;
+        const LAVA_FIZZ_VOLUME: f32 = 0.4;
+        const LAVA_FIZZ_PITCH_BASE: f32 = 2.0;
 
         #[derive(Clone, Debug)]
         pub struct ItemEntity {
@@ -4638,10 +5123,10 @@ pub mod shim {
             pub const HEIGHT: f64 = rosebed_entities_misc::item_entity::HEIGHT;
             pub const MAX_HEALTH: i32 = rosebed_entities_misc::item_entity::MAX_HEALTH;
             pub const PICKUP_VOLUME: f32 = rosebed_entities_misc::item_entity::PICKUP_VOLUME;
-            const DESPAWN_AGE: u32 = 6000;
 
             pub fn spawn(position: Vec3, stack: Stack, rand: &mut JavaRandom) -> ItemEntity {
                 let mut base = Entity::init(position, Self::WIDTH, Self::HEIGHT);
+                base.triggers_walking = false;
                 base.motion = Vec3::new(
                     rand.next_float() as f64 * 0.2 - 0.1,
                     0.2,
@@ -4658,17 +5143,56 @@ pub mod shim {
                 }
             }
 
-            pub fn tick(&mut self, world_map: &World, _rand: &mut JavaRandom) {
+            pub fn tick(&mut self, world_map: &World, rand: &mut JavaRandom) {
                 self.base.begin_tick();
+                self.update_fire(world_map);
                 if self.pickup_delay > 0 {
                     self.pickup_delay -= 1;
                 }
 
-                self.base.motion.y -= 0.04;
-                self.base.r#move(world_map);
-                self.base.motion.x *= 0.98;
-                self.base.motion.z *= 0.98;
-                self.base.motion.y *= 0.98;
+                self.base.motion.y -= GRAVITY;
+                let in_block = super::world::BlockPos::new(
+                    floor_double(self.base.position.x),
+                    floor_double(self.base.position.y + Self::HEIGHT / 2.0),
+                    floor_double(self.base.position.z),
+                );
+                if world_map.get_block(in_block).material() == super::block::Material::Lava {
+                    self.base.motion.y = LAVA_LIFT;
+                    self.base.motion.x =
+                        (rand.next_float() as f64 - rand.next_float() as f64) * LAVA_SCATTER;
+                    self.base.motion.z =
+                        (rand.next_float() as f64 - rand.next_float() as f64) * LAVA_SCATTER;
+                    world_map.play_sound_effect(
+                        self.base.position,
+                        super::assets::sounds::random::FIZZ,
+                        LAVA_FIZZ_VOLUME,
+                        LAVA_FIZZ_PITCH_BASE + rand.next_float() * 0.4,
+                    );
+                }
+                let _ = self.base.r#move(world_map);
+                if super::physics::touches_block(
+                    world_map,
+                    self.base.bounding_box(),
+                    super::block::Block::cactus,
+                ) {
+                    self.health -= CACTUS_DAMAGE;
+                }
+                self.hurt_in_fire(world_map, rand);
+
+                let friction: f32 = if self.base.on_ground {
+                    super::physics::ground_friction(
+                        world_map,
+                        self.base.bounding_box(),
+                        self.base.position.x,
+                        self.base.position.z,
+                        AIR_FRICTION,
+                    )
+                } else {
+                    AIR_FRICTION
+                };
+                self.base.motion.x *= friction as f64;
+                self.base.motion.z *= friction as f64;
+                self.base.motion.y *= VERTICAL_DRAG;
                 if self.base.on_ground {
                     self.base.motion.y *= -0.5;
                 }
@@ -4676,8 +5200,58 @@ pub mod shim {
                 self.age += 1;
             }
 
+            fn update_fire(&mut self, world_map: &World) {
+                if self.fire > 0 {
+                    if self.fire % 20 == 0 {
+                        self.health -= BURN_DAMAGE;
+                    }
+                    self.fire -= 1;
+                }
+
+                if super::physics::is_in_lava(world_map, self.base.bounding_box()) {
+                    self.health -= LAVA_DAMAGE;
+                    self.fire = LAVA_FIRE_TICKS;
+                }
+            }
+
+            fn is_wet(&self, world_map: &World) -> bool {
+                if self.base.in_water {
+                    return true;
+                }
+                world_map.can_block_be_rained_on(super::world::BlockPos::new(
+                    floor_double(self.base.position.x),
+                    floor_double(self.base.position.y),
+                    floor_double(self.base.position.z),
+                ))
+            }
+
+            fn hurt_in_fire(&mut self, world_map: &World, rand: &mut JavaRandom) {
+                let burning =
+                    super::physics::is_bounding_box_burning(world_map, self.base.bounding_box());
+                if burning {
+                    self.health -= BURN_DAMAGE;
+                }
+                let wet = self.is_wet(world_map);
+
+                if step_fire_contact(
+                    &mut self.fire,
+                    FIRE_RESISTANCE,
+                    burning,
+                    wet,
+                ) == FireContact::Sizzled
+                {
+                    world_map.play_sound_effect(
+                        self.base.position,
+                        super::assets::sounds::random::FIZZ,
+                        EXTINGUISH_VOLUME,
+                        EXTINGUISH_PITCH_BASE
+                            + (rand.next_float() - rand.next_float()) * 0.4,
+                    );
+                }
+            }
+
             pub fn is_expired(&self) -> bool {
-                self.age >= Self::DESPAWN_AGE
+                self.age >= DESPAWN_AGE
             }
 
             pub fn is_destroyed(&self) -> bool {
@@ -4692,12 +5266,55 @@ pub mod shim {
                 rosebed_entities_misc::item_entity::ItemEntity::pickup_pitch(rand)
             }
 
-            pub fn to_record(&self) -> super::world::entity_nbt::Record {
-                Default::default()
+            pub fn to_record(&self) -> super::world::entity_nbt::Item {
+                super::world::entity_nbt::Item {
+                    base: super::world::entity_nbt::Base {
+                        position: Vec3::new(
+                            self.base.position.x,
+                            self.base.position.y + self.base.y_size,
+                            self.base.position.z,
+                        ),
+                        motion: self.base.motion,
+                        fire: self.fire as i16,
+                        on_ground: self.base.on_ground,
+                        ..Default::default()
+                    },
+                    stack: stack_to_record(self.stack),
+                    health: self.health as i16,
+                    age: self.age as i16,
+                }
             }
 
-            pub fn from_record(_record: super::world::entity_nbt::Record) -> ItemEntity {
-                ItemEntity::default()
+            pub fn from_record(record: super::world::entity_nbt::Item) -> ItemEntity {
+                let mut item = ItemEntity {
+                    base: Entity::init(record.base.position, Self::WIDTH, Self::HEIGHT),
+                    stack: stack_from_record(record.stack),
+                    age: record.age.max(0) as u32,
+                    health: record.health as i32,
+                    fire: record.base.fire as i32,
+                    pickup_delay: 10,
+                    hover: 0.0,
+                };
+                item.base.triggers_walking = false;
+                item.base.motion = record.base.motion;
+                item.base.on_ground = record.base.on_ground;
+                item
+            }
+        }
+
+        fn stack_to_record(stack: Stack) -> super::world::entity_nbt::Stack {
+            super::world::entity_nbt::Stack {
+                id: super::world::entity_nbt::Id::from_numeric(stack.id.numeric()),
+                count: stack.count,
+                meta: stack.meta,
+            }
+        }
+
+        fn stack_from_record(stack: super::world::entity_nbt::Stack) -> Stack {
+            Stack {
+                id: super::item::Id::from_numeric(stack.id.numeric()),
+                count: stack.count,
+                meta: stack.meta,
             }
         }
     }
@@ -4843,17 +5460,12 @@ pub mod shim {
         //! roster is the reduced local player shim; the adapter reads the
         //! shim's eye position and look angles and hands the heading to the
         //! real `loosed_by`.
-        //!
-        //! The save record stays local too: per-kind entity NBT is not ported
-        //! (the save/load tests are ignored), so `to_record`/`from_record`
-        //! adapt the manager's reduced record.
 
         pub use rosebed_projectiles::arrow::{
             Arrow, BUBBLES_PER_TRAIL, DAMAGE, HIT_BORDER, IMPACT_VOLUME, OWNER_GRACE_TICKS,
             SHAKE_TICKS, SIZE, impact_pitch, loosed_by,
         };
 
-        use rosebed_core::math::Vec3;
         use rosebed_core::world::java_random::JavaRandom;
 
         use super::player::Player;
@@ -4862,12 +5474,12 @@ pub mod shim {
             rosebed_projectiles::arrow::shot_by(&player.as_real(), rand)
         }
 
-        pub fn to_record(_arrow: &Arrow) -> super::world::entity_nbt::Record {
-            Default::default()
+        pub fn to_record(arrow: &Arrow) -> super::world::entity_nbt::Arrow {
+            arrow.to_record()
         }
 
-        pub fn from_record(_record: super::world::entity_nbt::Record) -> Arrow {
-            Arrow::new(super::entity::Entity::init(Vec3::ZERO, SIZE, SIZE))
+        pub fn from_record(record: super::world::entity_nbt::Arrow) -> Arrow {
+            rosebed_projectiles::arrow::from_record(record)
         }
     }
     pub mod thrown {
@@ -4900,11 +5512,10 @@ pub mod shim {
     pub mod minecart {
         //! The real `rosebed-vehicles` port of `src/game/entity/Minecart.zig`.
         //!
-        //! PORT-STUB: the save record stays local (per-kind entity NBT is not
-        //! ported, so the save/load tests are ignored), and the chest contents
-        //! are converted at the boundary: the real cart stores
-        //! `rosebed-block`'s stack pair while the manager carries
-        //! `rosebed-inventory`'s. Both enumerate the same block/item ids.
+        //! PORT-STUB: the chest contents are converted at the boundary in
+        //! `break_up_minecart`: the real cart stores `rosebed-block`'s stack
+        //! pair while the manager carries `rosebed-inventory`'s. Both
+        //! enumerate the same block/item ids. The save record is the real one.
 
         pub use rosebed_vehicles::minecart::{
             CHEST_SLOTS, COLLISION_REACH, HEIGHT, Kind, Minecart, Step, BREAK_DAMAGE, SPEED_CAP,
@@ -4913,19 +5524,16 @@ pub mod shim {
 
         use super::world::entity_nbt;
 
-        pub fn to_record(_cart: &Minecart) -> entity_nbt::Record {
-            Default::default()
+        pub fn to_record(cart: &Minecart) -> entity_nbt::Minecart {
+            cart.to_record()
         }
 
-        pub fn from_record(_record: entity_nbt::Record) -> Minecart {
-            spawn(rosebed_core::math::Vec3::ZERO, Kind::Empty)
+        pub fn from_record(record: entity_nbt::Minecart) -> Minecart {
+            Minecart::from_record(record)
         }
     }
     pub mod boat {
         //! The real `rosebed-vehicles` port of `src/game/entity/Boat.zig`.
-        //!
-        //! PORT-STUB: the save record stays local (per-kind entity NBT is not
-        //! ported, so the save/load tests are ignored).
 
         pub use rosebed_vehicles::boat::{
             Boat, Step, Wake, BREAK_DAMAGE, COLLISION_REACH, HEIGHT, PLANK_DROPS, STICK_DROPS, WIDTH,
@@ -4934,12 +5542,12 @@ pub mod shim {
 
         use super::world::entity_nbt;
 
-        pub fn to_record(_boat: &Boat) -> entity_nbt::Record {
-            Default::default()
+        pub fn to_record(boat: &Boat) -> entity_nbt::Boat {
+            boat.to_record()
         }
 
-        pub fn from_record(_record: entity_nbt::Record) -> Boat {
-            spawn(rosebed_core::math::Vec3::ZERO)
+        pub fn from_record(record: entity_nbt::Boat) -> Boat {
+            Boat::from_record(record)
         }
     }
     pub mod fish_hook {
@@ -4964,21 +5572,36 @@ pub mod shim {
         }
     }
     pub mod lightning {
-        //! PORT-STUB: `src/game/entity/Lightning.zig`; the bolt's life is
-        //! modelled, its visual segments are not.
+        //! `src/game/entity/Lightning.zig`, over the real `rosebed-entity`
+        //! base and `rosebed-world` world. The bolt's flash schedule and the
+        //! fires it scatters are modelled; the renderer draws the segments
+        //! from the stored seed.
 
+        use rosebed_core::math::util::floor_double;
         use rosebed_core::math::{Aabb, Vec3};
+        use rosebed_core::world::block_pos::BlockPos;
         use rosebed_core::world::java_random::JavaRandom;
 
         use super::entity::{self, Entity};
-        use super::world::World;
+        use super::world::{Difficulty, World};
 
         pub use rosebed_entities_misc::lightning::Step;
+
+        const SIZE: f64 = rosebed_entities_misc::lightning::SIZE;
+        const FIRST_FLASH: i32 = rosebed_entities_misc::lightning::FIRST_FLASH;
+        const STRIKE_REACH: f64 = rosebed_entities_misc::lightning::STRIKE_REACH;
+        const STRIKE_LIFT: f64 = rosebed_entities_misc::lightning::STRIKE_LIFT;
+        const SCATTER_FIRES: usize = rosebed_entities_misc::lightning::SCATTER_FIRES;
+        const FLASH_SPAN: i32 = rosebed_entities_misc::lightning::FLASH_SPAN;
+        const MAX_EXTRA_FLASHES: i32 = rosebed_entities_misc::lightning::MAX_EXTRA_FLASHES;
 
         #[derive(Clone, Debug)]
         pub struct Lightning {
             pub base: Entity,
+            pub seed: i64,
             pub life: i32,
+            pub flashes_left: i32,
+            pub next_flash: i32,
             pub dead: bool,
         }
 
@@ -4986,7 +5609,10 @@ pub mod shim {
             fn default() -> Lightning {
                 Lightning {
                     base: entity::empty(),
-                    life: 0,
+                    seed: 0,
+                    life: FIRST_FLASH,
+                    flashes_left: 0,
+                    next_flash: 0,
                     dead: false,
                 }
             }
@@ -4998,83 +5624,174 @@ pub mod shim {
             pub const THUNDER_VOLUME: f32 = rosebed_entities_misc::lightning::THUNDER_VOLUME;
             pub const CRACK_VOLUME: f32 = rosebed_entities_misc::lightning::CRACK_VOLUME;
 
-            pub fn strike(at: Vec3, _rand: &mut JavaRandom) -> Lightning {
+            pub fn strike(at: Vec3, rand: &mut JavaRandom) -> Lightning {
                 Lightning {
-                    base: Entity::init(at, 0.0, 0.0),
-                    life: 2,
+                    base: Entity::init(at, SIZE, SIZE),
+                    seed: rand.next_long(),
+                    life: FIRST_FLASH,
+                    flashes_left: rand.next_int_bound(MAX_EXTRA_FLASHES) + 1,
+                    next_flash: 0,
                     dead: false,
                 }
             }
 
-            pub fn tick(&mut self, _rand: &mut JavaRandom) -> Step {
-                let struck = self.life == 2;
-                let reflash = self.life == 1;
-                self.life -= 1;
-                if self.life <= 0 {
-                    self.dead = true;
+            pub fn scorch(&self, world_map: &mut World, rand: &mut JavaRandom) {
+                if !world_map.difficulty.at_least(Difficulty::Normal) {
+                    return;
                 }
-                Step { struck, reflash }
+
+                let x = floor_double(self.base.position.x);
+                let y = floor_double(self.base.position.y);
+                let z = floor_double(self.base.position.z);
+                light_fire(world_map, BlockPos::new(x, y, z));
+
+                for _ in 0..SCATTER_FIRES {
+                    light_fire(
+                        world_map,
+                        BlockPos::new(
+                            x + rand.next_int_bound(3) - 1,
+                            y + rand.next_int_bound(3) - 1,
+                            z + rand.next_int_bound(3) - 1,
+                        ),
+                    );
+                }
             }
 
-            pub fn scorch(&self, _world_map: &mut World, _rand: &mut JavaRandom) {}
+            pub fn tick(&mut self, rand: &mut JavaRandom) -> Step {
+                let mut step = Step::default();
+
+                if self.life == FIRST_FLASH {
+                    step.struck = true;
+                }
+
+                self.life -= 1;
+                if self.life < 0 {
+                    if self.flashes_left == 0 {
+                        self.dead = true;
+                    } else if self.life < -self.next_flash {
+                        self.flashes_left -= 1;
+                        self.life = 1;
+                        self.seed = rand.next_long();
+                        self.next_flash = rand.next_int_bound(FLASH_SPAN);
+                        step.reflash = true;
+                    }
+                }
+                step
+            }
 
             pub fn is_visible(&self) -> bool {
-                self.life > 0
+                self.life >= 0
             }
 
             pub fn bounding_box(&self) -> Aabb {
                 Aabb::new(
-                    self.base.position.x,
-                    self.base.position.y,
-                    self.base.position.z,
-                    self.base.position.x + 1.0,
-                    self.base.position.y + 6.0,
-                    self.base.position.z + 1.0,
+                    self.base.position.x - STRIKE_REACH,
+                    self.base.position.y - STRIKE_REACH,
+                    self.base.position.z - STRIKE_REACH,
+                    self.base.position.x + STRIKE_REACH,
+                    self.base.position.y + STRIKE_LIFT + STRIKE_REACH,
+                    self.base.position.z + STRIKE_REACH,
                 )
             }
+        }
+
+        fn light_fire(world_map: &mut World, pos: BlockPos) {
+            if pos.y < 0 || pos.y >= rosebed_chunk::chunk::HEIGHT as i32 {
+                return;
+            }
+            if world_map.get_block(pos) != super::block::Block::air {
+                return;
+            }
+            world_map.set_block_with_notify(pos, super::block::Block::fire);
         }
     }
 
     pub mod painting {
         //! The real `rosebed-entities-misc` port of
-        //! `src/game/entity/Painting.zig` for the art table, placement and the
-        //! recheck clock.
-        //!
-        //! PORT-STUB: `fits` is kept here because the real obstruction test
-        //! takes `rosebed-entities-misc`'s own world shim, while the manager
-        //! owns a `rosebed-world` `World`; it stays reduced to the wall block
-        //! the painting hangs on. The save record is local too (per-kind
-        //! entity NBT is not ported; the save/load tests are ignored).
+        //! `src/game/entity/Painting.zig` for the art table, placement, the
+        //! recheck clock and the save record; [`fits`] re-runs the real
+        //! obstruction and overlap test over this crate's `rosebed-world`
+        //! `World`.
 
+        use rosebed_core::math::util::floor_double;
         use rosebed_core::world::block_pos::BlockPos;
 
-        pub use rosebed_entities_misc::painting::{Art, Direction, Info, Painting, RECHECK_TICKS};
+        pub use rosebed_entities_misc::painting::{
+            Art, Direction, Info, Painting, RECHECK_TICKS,
+        };
 
-        use super::block::Block;
         use super::world::World;
 
         pub fn fits(
             painting: &Painting,
             world_map: &World,
-            _others: &[Painting],
-            _skip: Option<usize>,
+            others: &[Painting],
+            skip: Option<usize>,
         ) -> bool {
-            // PORT-STUB: `game_physics.isBoxObstructed` and the
-            // painting-overlap scan are not modelled; a painting stays while
-            // the block it hangs on is still there.
-            world_map.get_block(BlockPos::new(
-                painting.tile[0],
-                painting.tile[1],
-                painting.tile[2],
-            )) != Block::air
+            if rosebed_game_physics::physics::is_box_obstructed(world_map, painting.box_) {
+                return false;
+            }
+
+            let size = painting.art.info();
+            let across = size.size_x / 16;
+            let down = size.size_y / 16;
+
+            let mut origin_x = painting.tile[0];
+            let mut origin_z = painting.tile[2];
+            let half_across: f64 = size.size_x as f64 / 32.0;
+            match painting.direction {
+                0 | 2 => origin_x = floor_double(painting.position.x - half_across),
+                1 | 3 => origin_z = floor_double(painting.position.z - half_across),
+                _ => unreachable!("a painting direction is a u2"),
+            }
+            let origin_y = floor_double(painting.position.y - size.size_y as f64 / 32.0);
+
+            for column in 0..across {
+                for row in 0..down {
+                    let step = column as i32;
+                    let lift = row as i32;
+                    let material = match painting.direction {
+                        0 | 2 => world_map
+                            .get_block(BlockPos::new(
+                                origin_x + step,
+                                origin_y + lift,
+                                painting.tile[2],
+                            ))
+                            .material(),
+                        1 | 3 => world_map
+                            .get_block(BlockPos::new(
+                                painting.tile[0],
+                                origin_y + lift,
+                                origin_z + step,
+                            ))
+                            .material(),
+                        _ => unreachable!("a painting direction is a u2"),
+                    };
+                    if !material.is_solid() {
+                        return false;
+                    }
+                }
+            }
+
+            for (index, other) in others.iter().enumerate() {
+                if skip == Some(index) {
+                    continue;
+                }
+                if painting.box_.intersects(other.box_) {
+                    return false;
+                }
+            }
+            true
         }
 
-        pub fn to_record(_painting: &Painting) -> super::world::entity_nbt::Record {
-            Default::default()
+        pub fn to_record(painting: &Painting) -> super::world::entity_nbt::Painting<'static> {
+            painting.to_record()
         }
 
-        pub fn from_record(_record: super::world::entity_nbt::Record) -> Option<Painting> {
-            None
+        pub fn from_record(
+            record: super::world::entity_nbt::Painting<'_>,
+        ) -> Option<Painting> {
+            Painting::from_record(record)
         }
     }
 }
@@ -5807,6 +6524,80 @@ mod tests_entities {
             1.0e-9,
         );
     }
+
+    #[test]
+    fn a_dropped_stack_survives_a_round_trip_through_its_entity_record() {
+        let mut entities = Entities::new();
+        let mut rand = JavaRandom::new(0);
+
+        entities.drop_stack(
+            BlockPos::new(8, 1, 8),
+            Stack::new(item::Id::Block(block::Block::wool), 3),
+            &mut rand,
+        );
+        let saved = entities.items[0].to_record();
+        let restored = shim::item_entity::ItemEntity::from_record(saved);
+
+        assert_eq!(entities.items[0].stack.id, restored.stack.id);
+        assert_eq!(3, restored.stack.count);
+        assert_eq!(entities.items[0].stack.meta, restored.stack.meta);
+    }
+
+    #[test]
+    fn a_primed_stick_of_tnt_hops_upward_and_burns_its_fuse() {
+        let w = shim::world::testing::flat_world(0);
+        let mut rand = JavaRandom::new(0);
+
+        let mut lit =
+            shim::primed_tnt::PrimedTnt::spawn_in_block(BlockPos::new(8, 50, 8), 2, &mut rand);
+        approx(8.5, lit.base.position.x, 1.0e-9);
+        approx(50.01, lit.base.position.y, 1.0e-9);
+        approx(0.2, lit.base.motion.y, 1.0e-9);
+
+        assert_eq!(shim::primed_tnt::Outcome::Burning, lit.tick(&w));
+        assert_eq!(shim::primed_tnt::Outcome::Burning, lit.tick(&w));
+        assert_eq!(shim::primed_tnt::Outcome::Exploded, lit.tick(&w));
+    }
+
+    #[test]
+    fn a_painting_needs_a_solid_wall_and_no_other_painting_in_its_space() {
+        let mut w = shim::world::testing::flat_world(1);
+        let painting = shim::painting::Painting::place([8, 2, 8], 0, shim::painting::Art::Kebab);
+
+        assert!(!shim::painting::fits(&painting, &w, &[], None));
+        w.set_block(BlockPos::new(8, 2, 8), block::Block::stone);
+        assert!(shim::painting::fits(&painting, &w, &[], None));
+
+        let other = painting.clone();
+        assert!(!shim::painting::fits(&painting, &w, &[other], None));
+        assert!(shim::painting::fits(
+            &painting,
+            &w,
+            &[painting.clone()],
+            Some(0)
+        ));
+    }
+
+    #[test]
+    fn a_blast_carves_the_world_and_records_the_blocks_it_broke() {
+        let mut w = shim::world::testing::flat_world(1);
+        let mut entities = Entities::new();
+        let mut rand = JavaRandom::new(0);
+
+        shim::explosion::detonate(
+            &mut entities,
+            &mut w,
+            &[],
+            Vec3::new(8.5, 1.0, 8.5),
+            4.0,
+            false,
+            &mut rand,
+        );
+
+        assert_eq!(1, entities.blasts.len());
+        assert!(!entities.blast_blocks.is_empty());
+        assert!(!entities.particles.is_empty());
+    }
 }
 
 #[cfg(test)]
@@ -6315,9 +7106,13 @@ mod tests_pick {
         entities.spawn_cow(Vec3::new(8.5, 1.0, 8.5));
         let saved = entities.mobs[0].animal().base.id;
 
+        let mut cow = entities.first(shim::mob::COW).unwrap();
         let stored =
-            shim::world::entity_nbt::store_cow(entities.first(shim::mob::COW).unwrap().animal());
-        entities.restore_chunk_entity(stored.compound);
+            shim::mob::get(shim::mob::COW).store(cow.animal_mut() as *mut shim::animal::Animal);
+        let shim::world::nbt::Tag::Compound(compound) = stored else {
+            panic!("a stored cow is a compound tag");
+        };
+        entities.restore_chunk_entity(compound);
 
         assert_eq!(2, entities.mobs.len());
         let restored = entities.mobs[1].animal().base.id;
