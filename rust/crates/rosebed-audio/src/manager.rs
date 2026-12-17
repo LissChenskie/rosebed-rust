@@ -15,8 +15,9 @@
 //!   identical.
 //! * `sdl3` and the generated `assets` module have no Rust ports yet; the
 //!   `PORT-STUB` shims below cover exactly what this file uses. The SDL audio
-//!   objects sit behind traits so a real SDL3_mixer backend can implement them
-//!   later.
+//!   objects sit behind traits so a real SDL3_mixer backend can implement
+//!   them: [`crate::sdl_mixer`] does that over `rosebed_sdl3::mixer` behind
+//!   the `sdl-mixer` feature.
 
 #![allow(non_upper_case_globals)]
 
@@ -69,10 +70,10 @@ impl std::error::Error for Error {}
 /// PORT-STUB: minimal `sdl3` shim, extracted from the zig-sdl3 bindings
 /// (`src/audio.zig`, `src/io_stream.zig` and `src/mixer.zig`).
 ///
-/// The SDL3_mixer binding has no Rust port yet, so the audio objects are
-/// described by traits. A future backend implements [`mixer::Mixer`] (and its
-/// associated track, audio and stream types) on top of SDL3_mixer; everything
-/// here is exactly the surface `Manager.zig` calls.
+/// The audio objects are described by traits. The real backend
+/// ([`crate::sdl_mixer`], behind the `sdl-mixer` feature) implements
+/// [`mixer::Mixer`] (and its associated track, audio and stream types) on top
+/// of SDL3_mixer; everything here is exactly the surface `Manager.zig` calls.
 pub mod sdl3 {
     pub mod audio {
         /// PORT-STUB: `audio.Format`. Only the format the offline tests ask
@@ -897,7 +898,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs the real SDL3_mixer backend and the embedded OGG assets; the sdl3 bindings are not ported yet"]
+    #[ignore = "needs real SDL3_mixer output and the embedded OGG assets; the asset pipeline is not ported, the shim assets are empty, and the default build has no SDL backend"]
     fn an_embedded_sound_decodes_and_reaches_the_mix() {
         let mut manager: Manager<FakeMixer> = match Manager::init_offline(0, spec) {
             Ok(manager) => manager,
@@ -926,7 +927,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs the real SDL3_mixer backend: it relies on the cave ambient outlasting the notes while the short notes finish"]
+    #[ignore = "needs real SDL3_mixer track durations: it relies on the cave ambient outlasting the notes while the short notes finish, which the fake backend (tracks never end) cannot model"]
     fn a_sound_still_playing_is_left_alone_while_another_voice_is_free() {
         let mut manager: Manager<FakeMixer> = match Manager::init_offline(0, spec) {
             Ok(manager) => manager,

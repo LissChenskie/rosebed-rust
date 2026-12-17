@@ -6,9 +6,17 @@ edition = "2024"
 license = "GPL-3.0-only"
 repository = "https://github.com/LissChenskie/rosebed-rust"
 
+[features]
+default = []
+# Compiles the real SDL3_mixer backend in `src/sdl_mixer.rs`. Linking needs
+# native SDL3 and SDL3_mixer (a downstream crate can enable one of
+# rosebed-sdl3's `link-*` features); `cargo check` works without either.
+sdl-mixer = ["dep:rosebed-sdl3", "rosebed-sdl3/runtime", "rosebed-sdl3/mixer"]
+
 [dependencies]
 rosebed-core = { path = "../rosebed-core" }
 # Reuses the already-ported `Pool` from `src/audio/Pool.zig`.
 rosebed-runtime = { path = "../rosebed-runtime" }
 
-# Standalone crate: not a member of the repository workspace yet.
+# The real SDL3_mixer backend (optional, see the `sdl-mixer` feature).
+rosebed-sdl3 = { path = "../rosebed-sdl3", optional = true, default-features = false }
