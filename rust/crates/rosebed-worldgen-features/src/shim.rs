@@ -1,5 +1,5 @@
-//! Minimal local shims for the `World`, `light`, `mob_spawner` and item APIs
-//! the ported modules use.
+//! Minimal local shims for the `World`, `light` and `mob_spawner` APIs the
+//! ported modules use.
 //!
 //! `Chunk`, `Chest` and the fluid simulation come from their real workspace
 //! ports (`rosebed-chunk`, `rosebed-tiles`, `rosebed-fluid`). The `World`,
@@ -19,8 +19,9 @@ pub use rosebed_tiles::chest::Chest;
 
 pub const SLOT_COUNT: usize = rosebed_tiles::chest::slot_count;
 
-// PORT-STUB kept: `rosebed-world` now ports `World.ScheduledTick`, but this
-// crate cannot depend on it: rosebed-world -> rosebed-light ->
+// PORT-STUB (kept): the real record is `rosebed_world::world::ScheduledTick`
+// (same `pos`/`id`/`time` fields). It stays local because this crate cannot
+// depend on `rosebed-world`: rosebed-world -> rosebed-light ->
 // rosebed-terrain -> rosebed-worldgen-features is a dependency cycle. The
 // payload mirrors the real record so callers can observe the queue.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,11 +31,12 @@ pub struct ScheduledTick {
     pub time: i64,
 }
 
-// PORT-STUB kept: `rosebed-world` now ports `World`, but the same cycle
-// (through rosebed-light and rosebed-terrain) makes it unreachable from here.
-// This keeps only what the ported modules touch: real `rosebed-chunk` columns,
-// real `rosebed-tiles` chests, the fluid hooks `rosebed-fluid` needs, and the
-// scheduled-tick queue.
+// PORT-STUB (kept): `rosebed_world::world::World` is the real port, but the
+// same cycle (rosebed-world -> rosebed-light -> rosebed-terrain ->
+// rosebed-worldgen-features) makes it unreachable from here. This keeps only
+// what the ported modules touch: real `rosebed-chunk` columns, real
+// `rosebed-tiles` chests, the `rosebed-fluid` `BlockView`/`FluidWorld` hooks,
+// and the scheduled-tick queue.
 pub struct World {
     chunks: HashMap<(i32, i32), Chunk>,
     chests: HashMap<BlockPos, Chest>,
@@ -411,10 +413,11 @@ impl rosebed_fluid::fluid::FluidWorld for World {
     fn play_fizz_at(&mut self, _pos: BlockPos) {}
 }
 
-// PORT-STUB kept: `rosebed-light` now ports `opacity` and `column_sky_light`,
-// but this crate cannot depend on it: rosebed-light -> rosebed-terrain ->
-// rosebed-worldgen-features is a dependency cycle. The two functions below
-// mirror the real implementations.
+// PORT-STUB (kept): `rosebed_light::light::{opacity, column_sky_light}` are
+// the real ports (`column_sky_light` is generic over `LightWorld`). They stay
+// local because this crate cannot depend on `rosebed-light`: rosebed-light ->
+// rosebed-terrain -> rosebed-worldgen-features is a dependency cycle. Both
+// functions below mirror the real implementations.
 pub mod light {
     use super::*;
 
@@ -448,11 +451,11 @@ pub mod light {
     }
 }
 
-// PORT-STUB kept: `rosebed-world` ports `mob_spawner.MobSpawner` (and
-// `rosebed-mobs` re-exports it), but the same cycle through rosebed-light and
-// rosebed-terrain makes it unreachable here. This models only the mob name,
-// the field dungeon generation touches, using the real `rosebed-entity-nbt`
-// monster ids.
+// PORT-STUB (kept): the real state type is
+// `rosebed_world::tile_shims::mob_spawner::MobSpawner`, re-exported by
+// `rosebed-mobs`, but the same cycle through rosebed-light and rosebed-terrain
+// makes it unreachable here. This models only the mob name, the field dungeon
+// generation touches, using the real `rosebed-entity-nbt` monster ids.
 pub const MAX_MOB_NAME: usize = 32;
 pub const DEFAULT_MOB: &[u8] = b"Pig";
 
