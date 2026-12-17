@@ -602,6 +602,7 @@ dependencies = [
  "rosebed-core",
  "rosebed-fluid",
  "rosebed-item",
+ "rosebed-light",
 ]
 
 [[package]]

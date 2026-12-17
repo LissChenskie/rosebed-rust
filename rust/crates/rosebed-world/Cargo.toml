@@ -13,6 +13,7 @@ rosebed-fluid = { path = "../rosebed-fluid" }
 rosebed-item = { path = "../rosebed-item" }
 rosebed-light = { path = "../rosebed-light" }
 rosebed-map = { path = "../rosebed-map" }
+rosebed-piston-rail = { path = "../rosebed-piston-rail" }
 rosebed-save = { path = "../rosebed-save" }
 rosebed-tiles = { path = "../rosebed-tiles" }
 rosebed-worldgen = { path = "../rosebed-worldgen" }

@@ -7,7 +7,8 @@
 //! modules are re-used here: [`sign`] in full, the state/NBT half of
 //! [`jukebox`] and [`note`] (the rest of those modules is typed to
 //! `rosebed-tiles`' own `World` shim), and `tile`'s header/kind/position
-//! helpers.
+//! helpers. [`piston`]'s tile state is re-used from the real
+//! `rosebed-piston-rail` port.
 //!
 //! What stays local, and why:
 //!
@@ -20,8 +21,6 @@
 //! - [`mob_spawner`] is the canonical state type re-exported by
 //!   `rosebed-mobs`, which depends on this crate; its real ticker therefore
 //!   cannot be pulled back in here without a cycle.
-//! - [`piston`]'s real port (`rosebed-piston-rail`) is typed to that crate's
-//!   own block and world shims rather than `rosebed_block::block::Block`.
 //!
 //! `furnace::Furnace::tick` is the real cooking loop, since
 //! `World.tickFurnaces` is tested directly.
@@ -612,152 +611,23 @@ pub mod mob_spawner {
 // ---------------------------------------------------------------------------
 
 pub mod piston {
+    //! The moving-piston tile state, re-used from the real
+    //! `rosebed-piston-rail` port. Its `store` takes the state by value and its
+    //! constants are uppercase, so the names `World.zig` uses stay as thin
+    //! aliases.
+
     use super::*;
-    use rosebed_block::block::Side;
 
-    pub const id_key: &[u8] = b"Piston";
-    pub const push_limit: u32 = 12;
-    pub const progress_per_tick: f32 = 0.5;
-    pub const shove_lead: f32 = 1.0 / 16.0;
-    pub const final_shove: f32 = 0.25;
+    pub use rosebed_piston_rail::piston::{is_piston, load, Moving, Placed};
 
-    #[derive(Clone, Copy, Debug, PartialEq)]
-    pub struct Moving {
-        pub stored: Block,
-        pub stored_metadata: u8,
-        pub facing: Side,
-        pub extending: bool,
-        pub source: bool,
-        pub progress: f32,
-        pub prev_progress: f32,
-    }
-
-    impl Default for Moving {
-        fn default() -> Self {
-            Moving {
-                stored: Block::air,
-                stored_metadata: 0,
-                // `piston.zig` defaults the facing to `.up`.
-                facing: Side::Up,
-                extending: false,
-                source: false,
-                progress: 0.0,
-                prev_progress: 0.0,
-            }
-        }
-    }
-
-    impl Moving {
-        pub fn offset_at(&self, progress: f32) -> f32 {
-            if self.extending {
-                progress - 1.0
-            } else {
-                1.0 - progress
-            }
-        }
-
-        pub fn offset(&self, partial_ticks: f32) -> f32 {
-            self.offset_at(self.render_progress(partial_ticks))
-        }
-
-        pub fn shove_along(&self, amount: f32) -> rosebed_core::math::Vec3 {
-            let delta = self.facing.step();
-            rosebed_core::math::Vec3::new(
-                amount as f64 * delta[0] as f64,
-                amount as f64 * delta[1] as f64,
-                amount as f64 * delta[2] as f64,
-            )
-        }
-
-        pub fn displacement(&self, partial_ticks: f32) -> [f32; 3] {
-            let along = self.offset(partial_ticks);
-            let delta = self.facing.step();
-            [
-                along * delta[0] as f32,
-                along * delta[1] as f32,
-                along * delta[2] as f32,
-            ]
-        }
-
-        pub fn render_progress(&self, partial_ticks: f32) -> f32 {
-            let t = partial_ticks.min(1.0);
-            self.prev_progress + (self.progress - self.prev_progress) * t
-        }
-
-        pub fn is_finished(&self) -> bool {
-            self.prev_progress >= 1.0
-        }
-    }
-
-    pub fn facing_value(side: Side) -> u8 {
-        rosebed_block::block::piston_facing_value(side)
-    }
+    pub const id_key: &[u8] = rosebed_piston_rail::piston::ID_KEY;
+    pub const push_limit: u32 = rosebed_piston_rail::piston::PUSH_LIMIT;
+    pub const progress_per_tick: f32 = rosebed_piston_rail::piston::PROGRESS_PER_TICK;
+    pub const shove_lead: f32 = rosebed_piston_rail::piston::SHOVE_LEAD;
+    pub const final_shove: f32 = rosebed_piston_rail::piston::FINAL_SHOVE;
 
     pub fn store(pos: BlockPos, state: &Moving) -> Tag {
-        let mut compound = Compound::new();
-        tile::header(&mut compound, id_key, pos);
-        nbt::put_duped(&mut compound, b"blockId", Tag::Int(state.stored.id() as i32));
-        nbt::put_duped(&mut compound, b"blockData", Tag::Int(state.stored_metadata as i32));
-        nbt::put_duped(&mut compound, b"facing", Tag::Int(facing_value(state.facing) as i32));
-        nbt::put_duped(&mut compound, b"progress", Tag::Float(state.prev_progress));
-        nbt::put_duped(
-            &mut compound,
-            b"extending",
-            Tag::Byte(if state.extending { 1 } else { 0 }),
-        );
-        Tag::Compound(compound)
-    }
-
-    #[derive(Clone, Copy, Debug)]
-    pub struct Placed {
-        pub pos: BlockPos,
-        pub state: Moving,
-    }
-
-    pub fn is_piston(compound: &Compound) -> bool {
-        tile::is_kind(compound, id_key)
-    }
-
-    fn float_field(compound: &Compound, key: &[u8]) -> f32 {
-        match compound.get(key) {
-            Some(Tag::Float(value)) => *value,
-            _ => 0.0,
-        }
-    }
-
-    fn bool_field(compound: &Compound, key: &[u8]) -> bool {
-        match compound.get(key) {
-            Some(Tag::Byte(value)) => *value != 0,
-            _ => false,
-        }
-    }
-
-    pub fn load(compound: &Compound) -> Option<Placed> {
-        if !is_piston(compound) {
-            return None;
-        }
-        let raw_id = nbt::int_field(compound, b"blockId").unwrap_or(0);
-        let stored = if (0..=255).contains(&raw_id) {
-            Block::from_id(raw_id as u8)
-        } else {
-            Block::air
-        };
-        let progress = float_field(compound, b"progress");
-        let state = Moving {
-            stored,
-            stored_metadata: (nbt::int_field(compound, b"blockData").unwrap_or(0) as u32 & 15) as u8,
-            facing: rosebed_block::block::piston_facing(
-                (nbt::int_field(compound, b"facing").unwrap_or(0) as u32 & 15) as u8,
-            ),
-            extending: bool_field(compound, b"extending"),
-            source: stored.is_piston_base(),
-            progress,
-            prev_progress: progress,
-        };
-        Some(Placed {
-            pos: tile::position(compound)?,
-            state,
-        })
+        rosebed_piston_rail::piston::store(pos, *state)
     }
 }
 
