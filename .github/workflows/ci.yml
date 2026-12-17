@@ -76,12 +76,22 @@ jobs:
       - name: fetch game assets
         run: cargo run --release -p rosebed-assets --bin rosebed-fetch-assets
       - name: test
-        # rosebed-client-app enables the SDL3 `runtime` feature, which cargo
-        # unifies across the workspace build. The sdl3 and chunk-renderer test
-        # binaries then reference SDL3 symbols and cannot link without a native
-        # SDL3 library; test them separately (cargo test -p ...) or once SDL3
-        # is available on the runner.
-        run: cargo test --all-targets --workspace --exclude rosebed-sdl3 --exclude rosebed-chunk-renderer
+        # Running the whole workspace at once unifies features: client-app
+        # enables the SDL3 `runtime` feature, and every test binary that then
+        # references SDL3 symbols fails to link without a native SDL3 library.
+        # Testing one package at a time avoids that unification, so only the
+        # client itself (which always links SDL3) is skipped here.
+        run: |
+          total=0
+          for pkg in $(cargo metadata --no-deps --format-version 1 | jq -r '.packages[].name' | sort); do
+            if [ "$pkg" = "rosebed-client" ]; then
+              echo "skipping $pkg (links SDL3; built by the android workflow)"
+              continue
+            fi
+            echo "::group::$pkg"
+            cargo test -p "$pkg"
+            echo "::endgroup::"
+          done
   web:
     name: build (ubuntu-latest, wasm32-emscripten)
     runs-on: ubuntu-latest
