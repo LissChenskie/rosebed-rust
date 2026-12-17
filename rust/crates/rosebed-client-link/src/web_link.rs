@@ -14,9 +14,10 @@ use std::ffi::{c_char, c_void};
 use std::fmt;
 
 use rosebed_core::net::websocket;
+use rosebed_level::level::Level;
 use rosebed_net::packet::{self, Packet};
 
-use crate::link::shims::{game, remote};
+use crate::link::shims::remote;
 
 pub const MAX_URL_LEN: usize = 256;
 
@@ -380,7 +381,7 @@ impl WebLink {
 
     /// `WebLink.pump`: decode complete packets from the inbound bytes, keep
     /// the partial tail and hand each packet to the connection.
-    pub fn pump(&mut self, level: &mut game::Level) -> Result<()> {
+    pub fn pump(&mut self, level: &mut Level) -> Result<()> {
         let mut messages: Vec<Packet> = Vec::new();
 
         // The Zig switch also re-raises `error.OutOfMemory`; the shim codec
@@ -469,6 +470,11 @@ extern "C" fn on_close(_event_type: i32, _event: *const CloseEvent, user_data: *
 mod tests {
     use super::*;
 
+    fn test_level() -> Level {
+        use rosebed_level::level::world::{Dimension, Generator};
+        Level::init(Generator::init(Dimension::Overworld, 1))
+    }
+
     #[test]
     fn name_buffer_truncates_to_the_protocol_limit() {
         let mut name = NameBuffer::default();
@@ -529,7 +535,7 @@ mod tests {
         // The id of a kick whose body has not arrived yet.
         link.inbound.push(255);
 
-        let mut level = game::Level;
+        let mut level = test_level();
         link.pump(&mut level).unwrap();
 
         assert_eq!(link.inbound, vec![255]);

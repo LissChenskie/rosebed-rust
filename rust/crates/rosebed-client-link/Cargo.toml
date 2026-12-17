@@ -8,6 +8,7 @@ repository = "https://github.com/LissChenskie/rosebed-rust"
 
 [dependencies]
 rosebed-core = { path = "../rosebed-core" }
+rosebed-level = { path = "../rosebed-level" }
 rosebed-net = { path = "../rosebed-net" }
 rosebed-remote = { path = "../rosebed-remote" }
 

@@ -19,9 +19,10 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use rosebed_level::level::Level;
 use rosebed_net::packet;
 
-use self::shims::{game, remote};
+use self::shims::remote;
 
 pub const READ_BUFFER_LEN: usize = 64 * 1024;
 pub const WRITE_BUFFER_LEN: usize = 32 * 1024;
@@ -148,7 +149,7 @@ impl Link {
     }
 
     /// `Link.pump`: hand every received packet to the connection.
-    pub fn pump(&mut self, level: &mut game::Level) -> Result<()> {
+    pub fn pump(&mut self, level: &mut Level) -> Result<()> {
         let messages = {
             let mut state = self.shared.lock();
             std::mem::take(&mut state.inbox)
@@ -278,17 +279,18 @@ pub mod shims {
     /// real port, but its `Connection::handle` takes `&mut game::Level` from
     /// its own `shims::game` module, which is `pub(crate)`: outside the crate
     /// that type can be neither named nor constructed, and the crate
-    /// re-exports neither it nor the module. This adapter therefore drives the
-    /// real connection for everything that does not need a level (`begin`,
-    /// the outbox, `state`, `disconnect`) and keeps only the kick handling the
+    /// re-exports neither it nor the module. `pump` therefore hands in the
+    /// real `rosebed_level::level::Level`, which this adapter cannot forward;
+    /// it drives the real connection for everything else (`begin`, the
+    /// outbox, `state`, `disconnect`) and keeps only the kick handling the
     /// link layer observes.
     pub mod remote {
+        use rosebed_level::level::Level;
         use rosebed_net::packet::Packet;
         use rosebed_remote::connection::Connection as Inner;
 
         pub use rosebed_remote::connection::{Disconnect, State};
 
-        use super::game::Level;
         use crate::link::Result;
 
         #[derive(Default)]
@@ -337,16 +339,6 @@ pub mod shims {
             }
         }
     }
-
-    /// PORT-STUB: `game` from `src/game/root.zig`. The real port
-    /// (`rosebed-level`) is shaped around `Rc<RefCell<Player>>` with its own
-    /// entity and inventory types, and `rosebed-remote`'s `Connection` drives a
-    /// different private `Level` of its own; the link only needs the `Level`
-    /// type its `pump` passes through.
-    pub mod game {
-        #[derive(Default)]
-        pub struct Level;
-    }
 }
 
 #[cfg(test)]
@@ -355,6 +347,11 @@ mod tests {
 
     use std::net::TcpListener;
     use std::time::Instant;
+
+    fn test_level() -> Level {
+        use rosebed_level::level::world::{Dimension, Generator};
+        Level::init(Generator::init(Dimension::Overworld, 1))
+    }
 
     #[test]
     fn name_buffer_truncates_to_the_protocol_limit() {
@@ -387,7 +384,7 @@ mod tests {
             thread::sleep(Duration::from_millis(2));
         }
 
-        let mut level = game::Level;
+        let mut level = test_level();
         link.pump(&mut level).unwrap();
         assert_eq!(link.disconnect_reason(), Some("bye"));
         assert!(!link.is_open());
