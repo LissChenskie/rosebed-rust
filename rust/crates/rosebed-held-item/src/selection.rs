@@ -1,12 +1,13 @@
-//! Port of `src/render/selection.zig`.
+﻿//! Port of `src/render/selection.zig`.
 
 use rosebed_core::world::block_pos::BlockPos;
 use rosebed_render_core::mesh_builder::MeshBuilder;
 
-use crate::shims::block::Block;
+use rosebed_block::block::Block;
+use rosebed_render_gl::colorizer::Colorizer;
+use rosebed_world::world::World;
+
 use crate::shims::chunk_mesher::{self, Options};
-use crate::shims::colorizer::Colorizer;
-use crate::shims::world::{ChunkView, World};
 
 pub const EXPAND: f32 = 0.002;
 pub const OUTLINE_COLOR: [u8; 4] = [0, 0, 0, 102];
@@ -69,7 +70,7 @@ pub const CRACK_COLOR: [u8; 4] = [255, 255, 255, 255];
 pub fn append_crack(
     mesh: &mut MeshBuilder,
     world_map: &World,
-    colorizer: Colorizer,
+    colorizer: Colorizer<'_>,
     id: Block,
     meta: u8,
     pos: BlockPos,
@@ -77,17 +78,15 @@ pub fn append_crack(
 ) {
     let first_vertex = mesh.vertices.len();
     let origin = mesh.local(f64::from(pos.x), f64::from(pos.y), f64::from(pos.z));
-    let view = ChunkView::at(world_map, pos.x, pos.z);
 
     chunk_mesher::build_block_at(
         mesh,
-        &view,
+        world_map,
         id,
         meta,
         pos,
         origin,
-        colorizer,
-        chunk_mesher::climate_at(&view, pos.x, pos.z),
+        &colorizer,
         Options {
             override_tile: Some(crack_tile(progress)),
             ..Options::default()
@@ -100,8 +99,9 @@ pub fn append_crack(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shims::atlas;
-    use crate::shims::block::{Side, piston_facing_value};
+    use rosebed_atlas::atlas;
+    use rosebed_block::block::{Side, piston_facing_value};
+    use rosebed_render_gl::colorizer::UNTINTED;
 
     fn crack_mesh(mesh: &mut MeshBuilder, id: Block, meta: u8) {
         let mut world_map = World::init();
@@ -110,7 +110,7 @@ mod tests {
         append_crack(
             mesh,
             &world_map,
-            Colorizer::UNTINTED,
+            UNTINTED,
             id,
             meta,
             BlockPos::new(0, 0, 0),
@@ -123,11 +123,11 @@ mod tests {
     fn a_sign_takes_no_crack_overlay_having_no_block_model_to_lay_one_over() {
         let mut mesh = MeshBuilder::default();
 
-        crack_mesh(&mut mesh, Block::SignPost, 8);
-        crack_mesh(&mut mesh, Block::WallSign, 2);
+        crack_mesh(&mut mesh, Block::sign_post, 8);
+        crack_mesh(&mut mesh, Block::wall_sign, 2);
         assert_eq!(0, mesh.vertices.len());
 
-        crack_mesh(&mut mesh, Block::Planks, 0);
+        crack_mesh(&mut mesh, Block::planks, 0);
         assert!(mesh.vertices.len() > 0);
     }
 
@@ -135,7 +135,7 @@ mod tests {
     fn the_crack_is_cropped_to_a_slabs_bounds_rather_than_squashed_onto_them() {
         let mut mesh = MeshBuilder::default();
 
-        crack_mesh(&mut mesh, Block::Slab, 0);
+        crack_mesh(&mut mesh, Block::slab, 0);
 
         let uv = atlas::tile_uv(crack_tile(0.5));
         let north = &mesh.vertices[2 * 4..][0..4];
@@ -151,11 +151,10 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs the full chunk_mesher piston-head builder; the local shim only ports the plain-box path"]
     fn cracking_a_piston_head_marks_its_shaft_as_well_as_its_plate() {
         let mut mesh = MeshBuilder::default();
 
-        crack_mesh(&mut mesh, Block::PistonHead, piston_facing_value(Side::Up));
+        crack_mesh(&mut mesh, Block::piston_head, piston_facing_value(Side::Up));
 
         let mut lowest_y: f32 = f32::MAX;
         for vertex in &mesh.vertices {
@@ -165,13 +164,12 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs the full chunk_mesher lever builder; the local shim only ports the plain-box path"]
     fn a_lever_cracks_over_its_own_stick_not_over_the_box_it_is_picked_by() {
         let mut mesh = MeshBuilder::default();
 
-        crack_mesh(&mut mesh, Block::Lever, 5);
+        crack_mesh(&mut mesh, Block::lever, 5);
 
-        let bounds = Block::Lever.selection_bounds(5);
+        let bounds = Block::lever.selection_bounds(5);
         let mut leans_out = false;
         for vertex in &mesh.vertices {
             if vertex.z > bounds.max[2] + 1.0e-4 {
@@ -191,7 +189,7 @@ mod tests {
     fn a_sign_still_takes_a_selection_outline_cut_to_its_own_thin_bounds() {
         let mut mesh = MeshBuilder::default();
 
-        append_outline(&mut mesh, Block::WallSign, 2, BlockPos::new(0, 0, 0));
+        append_outline(&mut mesh, Block::wall_sign, 2, BlockPos::new(0, 0, 0));
         assert_eq!(12 * 2, mesh.vertices.len());
 
         let mut lowest_z: f32 = f32::MAX;
@@ -205,7 +203,7 @@ mod tests {
     fn an_outline_is_twelve_edges_expanded_past_the_blocks_own_bounds() {
         let mut mesh = MeshBuilder::default();
 
-        append_outline(&mut mesh, Block::Stone, 0, BlockPos::new(3, 4, 5));
+        append_outline(&mut mesh, Block::stone, 0, BlockPos::new(3, 4, 5));
 
         assert_eq!(12 * 2, mesh.vertices.len());
         assert_eq!(12 * 2, mesh.indices.len());
@@ -224,7 +222,7 @@ mod tests {
     fn a_snow_layers_outline_is_only_as_tall_as_the_layer() {
         let mut mesh = MeshBuilder::default();
 
-        append_outline(&mut mesh, Block::SnowLayer, 0, BlockPos::new(0, 0, 0));
+        append_outline(&mut mesh, Block::snow_layer, 0, BlockPos::new(0, 0, 0));
 
         let mut highest: f32 = -f32::MAX;
         for v in &mesh.vertices {
@@ -237,7 +235,7 @@ mod tests {
     fn a_cactus_outline_hugs_the_inset_sides_but_stands_a_full_block_tall() {
         let mut mesh = MeshBuilder::default();
 
-        append_outline(&mut mesh, Block::Cactus, 0, BlockPos::new(0, 0, 0));
+        append_outline(&mut mesh, Block::cactus, 0, BlockPos::new(0, 0, 0));
 
         let mut lowest_x: f32 = f32::MAX;
         let mut highest_y: f32 = -f32::MAX;
@@ -253,7 +251,7 @@ mod tests {
     fn a_flowers_outline_is_the_narrow_plant_box_not_a_full_cube() {
         let mut mesh = MeshBuilder::default();
 
-        append_outline(&mut mesh, Block::Rose, 0, BlockPos::new(0, 0, 0));
+        append_outline(&mut mesh, Block::rose, 0, BlockPos::new(0, 0, 0));
 
         let mut lowest_x: f32 = f32::MAX;
         let mut highest_y: f32 = -f32::MAX;

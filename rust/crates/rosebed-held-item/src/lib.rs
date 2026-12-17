@@ -2,11 +2,13 @@
 //!
 //! [`held_item`], [`selection`] and [`sign_render`] mirror
 //! `src/render/held_item.zig`, `src/render/selection.zig` and
-//! `src/render/sign_render.zig` operation for operation. The [`shims`] module
-//! holds local `PORT-STUB` extractions of the not-yet-ported pieces those
-//! files depend on (the world/block id space, the chunk mesher, the atlas,
-//! the font, the mob model and the colour tables), so this crate stays
-//! standalone while those ports are done in parallel elsewhere.
+//! `src/render/sign_render.zig` operation for operation, on the real workspace
+//! ports of their dependencies (`rosebed-block`, `rosebed-item`,
+//! `rosebed-inventory`, `rosebed-atlas`, `rosebed-font`, `rosebed-mob-model`,
+//! `rosebed-tiles`, `rosebed-render-gl`, `rosebed-world`, `rosebed-chunk`,
+//! `rosebed-light` and `rosebed-chunk-mesher`). The [`shims`] module keeps only
+//! the thin `PORT-STUB` adapters where a dependency's public API is still
+//! typed against its own local shims; each one documents the exact reason.
 
 pub mod held_item;
 pub mod selection;

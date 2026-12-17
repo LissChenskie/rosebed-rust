@@ -7,10 +7,12 @@ use rosebed_core::math::util;
 use rosebed_render_core::item_lighting::{Lit, face_color, material};
 use rosebed_render_core::mesh_builder::MeshBuilder;
 
-use crate::shims::block::{Block, Id, Item};
+use rosebed_block::block::Block;
+use rosebed_inventory::inventory::{Id, ItemStack};
+use rosebed_item::item::Item;
+use rosebed_mob_model::mob_model;
+
 use crate::shims::chunk_mesher;
-use crate::shims::game::inventory::ItemStack;
-use crate::shims::mob_model;
 
 const DEGREES: f32 = PI / 180.0;
 
@@ -49,6 +51,13 @@ impl Equip {
     pub fn interpolated(&self, partial_ticks: f32) -> f32 {
         self.prev_progress + (self.progress - self.prev_progress) * partial_ticks
     }
+}
+
+/// `Stack.blockMeta` from `block.zig`: the low nibble of the damage field.
+/// `rosebed-inventory`'s `Stack` mirrors only the fields `Inventory.zig` uses,
+/// so the accessor lives here.
+fn block_meta(stack: ItemStack) -> u8 {
+    (stack.meta & 0xF) as u8
 }
 
 fn same_stack(a: Option<ItemStack>, b: Option<ItemStack>) -> bool {
@@ -306,7 +315,7 @@ pub fn turns_around_in_hand(stack: Option<ItemStack>) -> bool {
         return false;
     };
     match held.id {
-        Id::Item(id) => id == Item::FishingRod,
+        Id::Item(id) => id == Item::fishing_rod,
         Id::Block(_) => false,
     }
 }
@@ -323,10 +332,10 @@ pub fn held_shape(stack: Option<ItemStack>) -> Option<Held> {
             });
         }
     };
-    if id == Block::Air {
+    if id == Block::air {
         return None;
     }
-    if let Some(tile) = id.flat_item_tile(held.block_meta()) {
+    if let Some(tile) = id.flat_item_tile(block_meta(held)) {
         return Some(Held::Sprite {
             tile,
             atlas: Atlas::Terrain,
@@ -350,20 +359,20 @@ mod tests {
     #[test]
     fn the_equip_animation_dips_to_zero_when_the_held_stack_changes_then_climbs_back() {
         let mut equip = Equip {
-            shown: Some(stack(Id::Block(Block::Stone))),
+            shown: Some(stack(Id::Block(Block::stone))),
             ..Equip::default()
         };
 
-        equip.tick(Some(stack(Id::Block(Block::Dirt))));
+        equip.tick(Some(stack(Id::Block(Block::dirt))));
         assert!((equip.progress - 0.6).abs() < 1.0e-5);
 
-        equip.tick(Some(stack(Id::Block(Block::Dirt))));
+        equip.tick(Some(stack(Id::Block(Block::dirt))));
         assert!((equip.progress - 0.2).abs() < 1.0e-5);
 
-        equip.tick(Some(stack(Id::Block(Block::Dirt))));
-        assert_eq!(Id::Block(Block::Dirt), equip.shown.unwrap().id);
+        equip.tick(Some(stack(Id::Block(Block::dirt))));
+        assert_eq!(Id::Block(Block::dirt), equip.shown.unwrap().id);
 
-        equip.tick(Some(stack(Id::Block(Block::Dirt))));
+        equip.tick(Some(stack(Id::Block(Block::dirt))));
         assert!(equip.progress > 0.0);
     }
 
@@ -431,11 +440,11 @@ mod tests {
     fn a_held_fence_samples_only_its_own_tile_overhanging_rails_included() {
         let mut mesh = MeshBuilder::default();
 
-        append_block(&mut mesh, Block::Fence, Lit::default());
+        append_block(&mut mesh, Block::fence, Lit::default());
 
-        let tile = Block::Fence
+        let tile = Block::fence
             .face_textures()
-            .get(crate::shims::block::Side::Down);
+            .get(rosebed_block::block::Side::Down);
         let column: f32 = (u32::from(tile % 16) * 16) as f32;
         let row: f32 = (u32::from(tile / 16) * 16) as f32;
         for v in &mesh.vertices {
@@ -448,25 +457,25 @@ mod tests {
 
     #[test]
     fn each_held_stack_picks_the_shape_and_atlas_the_original_gives_it() {
-        let stone = held_shape(Some(stack(Id::Block(Block::Stone)))).unwrap();
+        let stone = held_shape(Some(stack(Id::Block(Block::stone)))).unwrap();
         match stone {
-            Held::Cube(id) => assert_eq!(Block::Stone, id),
+            Held::Cube(id) => assert_eq!(Block::stone, id),
             other => panic!("expected a cube, got {other:?}"),
         }
 
-        let rose = held_shape(Some(stack(Id::Block(Block::Rose)))).unwrap();
+        let rose = held_shape(Some(stack(Id::Block(Block::rose)))).unwrap();
         match rose {
             Held::Sprite { tile, atlas } => {
-                assert_eq!(Block::Rose.cross_tile(0), tile);
+                assert_eq!(Block::rose.cross_tile(0), tile);
                 assert_eq!(Atlas::Terrain, atlas);
             }
             other => panic!("expected a sprite, got {other:?}"),
         }
 
-        let coal = held_shape(Some(stack(Id::Item(Item::Coal)))).unwrap();
+        let coal = held_shape(Some(stack(Id::Item(Item::coal)))).unwrap();
         match coal {
             Held::Sprite { tile, atlas } => {
-                assert_eq!(Item::Coal.icon_tile(0).unwrap(), tile);
+                assert_eq!(Item::coal.icon_tile(0).unwrap(), tile);
                 assert_eq!(Atlas::Items, atlas);
             }
             other => panic!("expected a sprite, got {other:?}"),

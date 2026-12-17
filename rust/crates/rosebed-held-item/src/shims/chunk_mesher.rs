@@ -1,280 +1,36 @@
-//! PORT-STUB: stands in for `src/render/chunk_mesher.zig`.
+//! PORT-STUB: thin adapter onto the real `rosebed-chunk-mesher` port.
 //!
-//! Two entry points are extracted:
+//! `rosebed-chunk-mesher` is the real port of `chunk_mesher.zig`, but its
+//! entry points are still typed against that crate's own local shims for the
+//! world and render dependencies: `shims::world::{Block, Bounds, FaceTextures,
+//! ChunkView, World}` and `shims::render::colorizer::Colorizer`. Those shims
+//! have not been consolidated onto `rosebed-block` / `rosebed-world` /
+//! `rosebed-render-gl` yet, so this module converts at the boundary and
+//! forwards to the real functions; no meshing logic is duplicated here.
 //!
-//! * [`build_box_cube`] is ported faithfully; it only needs the face table,
-//!   the atlas tile UVs and item lighting.
-//! * [`build_block_at`] is only partial: the air/sign early-outs and the plain
-//!   cuboid path with an optional overriding tile. The shape-specific builders
-//!   (crosses, torches, wire, pistons, fluids, doors, ...) are not ported, so
-//!   tests that need them are ignored with that reason.
+//! Exact limits of the conversion:
 //!
-//! The rest of the mesher (face culling against neighbours, smooth lighting,
-//! per-shape geometry) stays in the real file.
+//! - The mesher's `Block` is a closed enum; its variants cover every vanilla
+//!   id 0..=96, and ids the enum does not name fall back to `air` (the real
+//!   registry can represent any `u8`).
+//! - `build_block_at` needs a `ChunkView` over the mesher's own world shim, so
+//!   only the chunk containing the position is copied from the real
+//!   `rosebed-world` chunk. The previous local shim never culled against
+//!   neighbour chunks either, and copying the 3x3 neighbourhood per crack
+//!   overlay would be far too expensive for a per-frame render call.
 
+use rosebed_block::block::{Block, Bounds, FaceTextures, Side};
+use rosebed_chunk::chunk::{Chunk as RealChunk, HEIGHT, WIDTH};
+use rosebed_chunk_mesher::chunk_mesher;
+use rosebed_chunk_mesher::shims::render::colorizer::Colorizer as MesherColorizer;
+use rosebed_chunk_mesher::shims::world as mesher_world;
 use rosebed_core::world::block_pos::BlockPos;
-use rosebed_render_core::item_lighting::{Lit, face_color};
+use rosebed_render_core::item_lighting::Lit;
 use rosebed_render_core::mesh_builder::MeshBuilder;
+use rosebed_render_gl::colorizer::Colorizer;
+use rosebed_world::world::World;
 
-use crate::shims::atlas;
-use crate::shims::block::{Block, Bounds, FaceTextures, Side};
-use crate::shims::colorizer::Colorizer;
-use crate::shims::light;
-use crate::shims::world::{CHUNK_WIDTH, ChunkView};
-
-pub struct FaceDir {
-    pub side: Side,
-    pub shade: f32,
-    pub normal: [i32; 3],
-    pub corners: [[f32; 3]; 4],
-    pub axis_u: usize,
-    pub axis_v: usize,
-    pub flip_v: bool,
-}
-
-pub const FACES: [FaceDir; 6] = [
-    FaceDir {
-        side: Side::Down,
-        shade: 0.5,
-        normal: [0, -1, 0],
-        corners: [
-            [1.0, 0.0, 0.0],
-            [1.0, 0.0, 1.0],
-            [0.0, 0.0, 1.0],
-            [0.0, 0.0, 0.0],
-        ],
-        axis_u: 0,
-        axis_v: 2,
-        flip_v: true,
-    },
-    FaceDir {
-        side: Side::Up,
-        shade: 1.0,
-        normal: [0, 1, 0],
-        corners: [
-            [1.0, 1.0, 1.0],
-            [1.0, 1.0, 0.0],
-            [0.0, 1.0, 0.0],
-            [0.0, 1.0, 1.0],
-        ],
-        axis_u: 0,
-        axis_v: 2,
-        flip_v: false,
-    },
-    FaceDir {
-        side: Side::North,
-        shade: 0.8,
-        normal: [0, 0, -1],
-        corners: [
-            [0.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
-            [1.0, 1.0, 0.0],
-            [1.0, 0.0, 0.0],
-        ],
-        axis_u: 0,
-        axis_v: 1,
-        flip_v: false,
-    },
-    FaceDir {
-        side: Side::South,
-        shade: 0.8,
-        normal: [0, 0, 1],
-        corners: [
-            [1.0, 0.0, 1.0],
-            [1.0, 1.0, 1.0],
-            [0.0, 1.0, 1.0],
-            [0.0, 0.0, 1.0],
-        ],
-        axis_u: 0,
-        axis_v: 1,
-        flip_v: false,
-    },
-    FaceDir {
-        side: Side::West,
-        shade: 0.6,
-        normal: [-1, 0, 0],
-        corners: [
-            [0.0, 0.0, 1.0],
-            [0.0, 1.0, 1.0],
-            [0.0, 1.0, 0.0],
-            [0.0, 0.0, 0.0],
-        ],
-        axis_u: 2,
-        axis_v: 1,
-        flip_v: false,
-    },
-    FaceDir {
-        side: Side::East,
-        shade: 0.6,
-        normal: [1, 0, 0],
-        corners: [
-            [1.0, 0.0, 0.0],
-            [1.0, 1.0, 0.0],
-            [1.0, 1.0, 1.0],
-            [1.0, 0.0, 1.0],
-        ],
-        axis_u: 2,
-        axis_v: 1,
-        flip_v: false,
-    },
-];
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Options {
-    pub smooth: bool,
-    pub fancy: bool,
-    pub anaglyph: bool,
-    pub override_tile: Option<u8>,
-    pub all_faces: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Climate {
-    pub temperature: f64,
-    pub humidity: f64,
-}
-
-impl Default for Climate {
-    fn default() -> Self {
-        Climate {
-            temperature: 0.5,
-            humidity: 0.5,
-        }
-    }
-}
-
-pub fn climate_at(world_map: &ChunkView, x: i32, z: i32) -> Climate {
-    let width = CHUNK_WIDTH;
-    let Some(chunk) = world_map.get_chunk(x.div_euclid(width), z.div_euclid(width)) else {
-        return Climate::default();
-    };
-    let lx = x.rem_euclid(width) as u32;
-    let lz = z.rem_euclid(width) as u32;
-    Climate {
-        temperature: f64::from(chunk.get_temperature(lx, lz)),
-        humidity: f64::from(chunk.get_humidity(lx, lz)),
-    }
-}
-
-fn shade_color(shade: f32, tint: [u8; 3]) -> [u8; 4] {
-    let mut color: [u8; 4] = [0, 0, 0, 255];
-    for i in 0..3 {
-        let multiplier = f32::from(tint[i]) / 255.0;
-        color[i] = (shade * multiplier * 255.0) as u8;
-    }
-    color
-}
-
-fn block_tint(
-    _colorizer: Colorizer,
-    _id: Block,
-    _metadata: u8,
-    _side: Side,
-    _temperature: f64,
-    _humidity: f64,
-) -> [u8; 3] {
-    // PORT-STUB: the tinted blocks (grass, leaves, tall grass, redstone) are
-    // not in the shimmed id set, so every shimmed block is untinted.
-    [255, 255, 255]
-}
-
-fn face_uvs(tile: u8, side: Side, height_scale: f32) -> [[f32; 2]; 4] {
-    let uv = atlas::tile_uv(tile);
-    let top_v = if side == Side::Up || side == Side::Down {
-        uv.v0
-    } else {
-        uv.v1 - (uv.v1 - uv.v0) * height_scale
-    };
-    [
-        [uv.u1, uv.v1],
-        [uv.u1, top_v],
-        [uv.u0, top_v],
-        [uv.u0, uv.v1],
-    ]
-}
-
-fn pulled_inward(coordinate: f32, normal: i32, inset: f32) -> f32 {
-    coordinate - normal as f32 * inset
-}
-
-fn box_corner(origin: [f32; 3], bounds: Bounds, corner: [f32; 3]) -> [f32; 3] {
-    let mut out = [0.0f32; 3];
-    for axis in 0..3 {
-        out[axis] = origin[axis]
-            + if corner[axis] == 0.0 {
-                bounds.min[axis]
-            } else {
-                bounds.max[axis]
-            };
-    }
-    out
-}
-
-fn tile_fraction(bounds: Bounds, axis: usize, corner: f32, far: bool) -> f32 {
-    if bounds.min[axis] < 0.0 || bounds.max[axis] > 1.0 {
-        return if far { 1.0 } else { 0.0 };
-    }
-    let inset = if corner == 0.0 {
-        bounds.min[axis]
-    } else {
-        1.0 - bounds.max[axis]
-    };
-    if far { 1.0 - inset } else { inset }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct TileTurn {
-    pub turns: u8,
-    pub mirrored: bool,
-}
-
-fn turned_tile_uv(u: f32, v: f32, turn: TileTurn) -> [f32; 2] {
-    let across = if turn.mirrored { 1.0 - u } else { u };
-    match turn.turns {
-        0 => [across, v],
-        1 => [v, 1.0 - across],
-        2 => [1.0 - across, 1.0 - v],
-        _ => [1.0 - v, across],
-    }
-}
-
-struct BoxQuad {
-    positions: [[f32; 3]; 4],
-    uvs: [[f32; 2]; 4],
-}
-
-fn box_face_quad(
-    bounds: Bounds,
-    origin: [f32; 3],
-    face: &FaceDir,
-    tile: u8,
-    turn: TileTurn,
-) -> BoxQuad {
-    let uv = atlas::tile_uv(tile);
-
-    let mut quad = BoxQuad {
-        positions: [[0.0; 3]; 4],
-        uvs: [[0.0; 2]; 4],
-    };
-    for (i, corner) in face.corners.iter().enumerate() {
-        quad.positions[i] = box_corner(origin, bounds, *corner);
-
-        let across = tile_fraction(bounds, face.axis_u, corner[face.axis_u], i < 2);
-        let down = tile_fraction(
-            bounds,
-            face.axis_v,
-            corner[face.axis_v],
-            (i == 0 || i == 3) != face.flip_v,
-        );
-        let turned = turned_tile_uv(across, down, turn);
-
-        quad.uvs[i] = [
-            uv.u0 + turned[0] * (uv.u1 - uv.u0),
-            uv.v0 + turned[1] * (uv.v1 - uv.v0),
-        ];
-    }
-    quad
-}
+pub use rosebed_chunk_mesher::chunk_mesher::Options;
 
 pub fn build_box_cube(
     mesh: &mut MeshBuilder,
@@ -285,88 +41,199 @@ pub fn build_box_cube(
     inset: f32,
     lit: Lit,
 ) {
-    for face in &FACES {
-        let quad = box_face_quad(
-            bounds,
-            [0.0, 0.0, 0.0],
-            face,
-            face_textures.get(face.side),
-            TileTurn::default(),
-        );
-        let mut positions = quad.positions;
-        for position in &mut positions {
-            for axis in 0..3 {
-                position[axis] = center[axis] + (position[axis] - 0.5) * size;
-            }
-            position[0] = pulled_inward(position[0], face.normal[0], inset);
-            position[2] = pulled_inward(position[2], face.normal[2], inset);
-        }
-        let normal: [f32; 3] = [
-            face.normal[0] as f32,
-            face.normal[1] as f32,
-            face.normal[2] as f32,
-        ];
-        mesh.quad(positions, quad.uvs, face_color(lit, normal));
-    }
+    chunk_mesher::build_box_cube(
+        mesh,
+        center,
+        size,
+        mesher_world::Bounds {
+            min: bounds.min,
+            max: bounds.max,
+        },
+        mesher_textures(face_textures),
+        inset,
+        lit,
+    );
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn build_block_at(
-    target: &mut MeshBuilder,
-    world_map: &ChunkView,
+    mesh: &mut MeshBuilder,
+    world_map: &World,
     id: Block,
     metadata: u8,
     pos: BlockPos,
     origin: [f32; 3],
-    colorizer: Colorizer,
-    climate: Climate,
+    colorizer: &Colorizer<'_>,
     options: Options,
 ) {
-    if id == Block::Air {
-        return;
-    }
-    if id.is_sign() {
-        return;
-    }
-
-    let bx = origin[0];
-    let by = origin[1];
-    let bz = origin[2];
-
-    // PORT-STUB: the shape-specific builders are omitted; everything falls
-    // through to the plain box path below.
-
-    let mut textures = id.face_textures();
-    if let Some(tile) = options.override_tile {
-        textures = FaceTextures::init_fill(tile);
+    let mut shim_world = mesher_world::World::init();
+    let chunk_x = pos.x.div_euclid(WIDTH as i32);
+    let chunk_z = pos.z.div_euclid(WIDTH as i32);
+    if let Some(chunk) = world_map.get_chunk(chunk_x, chunk_z) {
+        copy_chunk(chunk, shim_world.create_chunk(chunk_x, chunk_z));
     }
 
-    let height_scale = id.height_scale();
-    let inset = id.side_inset();
+    let view = mesher_world::ChunkView::at(&shim_world, pos.x, pos.z);
+    let climate = chunk_mesher::climate_at(&view, pos.x, pos.z);
+    let shim_colorizer = mesher_colorizer(colorizer);
 
-    for face in &FACES {
-        // PORT-STUB: face culling against neighbours is omitted; the shimmed
-        // worlds are empty, where every face is visible.
-        let tile = textures.get(face.side);
-        let mut positions = [[0.0f32; 3]; 4];
-        for (i, corner) in face.corners.iter().enumerate() {
-            positions[i] = [
-                pulled_inward(bx + corner[0], face.normal[0], inset),
-                by + corner[1] * height_scale,
-                pulled_inward(bz + corner[2], face.normal[2], inset),
-            ];
+    chunk_mesher::build_block_at(
+        mesh,
+        &view,
+        mesher_block(id),
+        metadata,
+        pos,
+        origin,
+        &shim_colorizer,
+        climate,
+        options,
+    );
+}
+
+/// Copies the cells the mesher reads out of one real chunk into the mesher's
+/// shim chunk (same layout, different types).
+fn copy_chunk(source: &RealChunk, target: &mut mesher_world::Chunk) {
+    for x in 0..WIDTH as u32 {
+        for z in 0..WIDTH as u32 {
+            target.set_climate(x, z, source.get_temperature(x, z), source.get_humidity(x, z));
+            for y in 0..HEIGHT as u32 {
+                target.set_block(x, y, z, mesher_block(source.get_block(x, y, z)));
+                target.set_block_metadata(x, y, z, source.get_block_metadata(x, y, z));
+                target.set_sky_light(x, y, z, source.get_sky_light(x, y, z));
+                target.set_block_light(x, y, z, source.get_block_light(x, y, z));
+            }
         }
-        let uvs = face_uvs(tile, face.side, height_scale);
+    }
+}
 
-        let tint = block_tint(
-            colorizer,
-            id,
-            metadata,
-            face.side,
-            climate.temperature,
-            climate.humidity,
-        );
-        let brightness = light::brightness_at(world_map, pos, 0);
+fn mesher_side(side: Side) -> mesher_world::Side {
+    match side {
+        Side::Down => mesher_world::Side::down,
+        Side::Up => mesher_world::Side::up,
+        Side::North => mesher_world::Side::north,
+        Side::South => mesher_world::Side::south,
+        Side::West => mesher_world::Side::west,
+        Side::East => mesher_world::Side::east,
+    }
+}
 
-        target.quad(positions, uvs, shade_color(face.shade * brightness, tint));
+fn mesher_textures(textures: FaceTextures) -> mesher_world::FaceTextures {
+    let mut out = mesher_world::FaceTextures::init_fill(0);
+    for side in Side::ALL {
+        out.set(mesher_side(side), textures.get(side));
+    }
+    out
+}
+
+fn mesher_colorizer<'a>(colorizer: &'a Colorizer<'_>) -> MesherColorizer<'a> {
+    MesherColorizer {
+        grass: colorizer.grass.as_ref(),
+        foliage: colorizer.foliage.as_ref(),
+    }
+}
+
+/// The real block id space (`u8`, any value) narrowed into the mesher's closed
+/// enum. Every vanilla id 0..=96 has a variant; anything else becomes `air`.
+fn mesher_block(id: Block) -> mesher_world::Block {
+    use mesher_world::Block::*;
+    match id.id() {
+        0 => air,
+        1 => stone,
+        2 => grass,
+        3 => dirt,
+        4 => cobblestone,
+        5 => planks,
+        6 => sapling,
+        7 => bedrock,
+        8 => flowing_water,
+        9 => stationary_water,
+        10 => flowing_lava,
+        11 => stationary_lava,
+        12 => sand,
+        13 => gravel,
+        14 => ore_gold,
+        15 => ore_iron,
+        16 => ore_coal,
+        17 => log,
+        18 => leaves,
+        19 => sponge,
+        20 => glass,
+        21 => ore_lapis,
+        22 => block_lapis,
+        23 => dispenser,
+        24 => sandstone,
+        25 => note_block,
+        26 => bed,
+        27 => rail_powered,
+        28 => rail_detector,
+        29 => piston_sticky,
+        30 => web,
+        31 => tall_grass,
+        32 => dead_bush,
+        33 => piston,
+        34 => piston_head,
+        35 => wool,
+        36 => piston_moving,
+        37 => dandelion,
+        38 => rose,
+        39 => mushroom_brown,
+        40 => mushroom_red,
+        41 => block_gold,
+        42 => block_iron,
+        43 => slab_double,
+        44 => slab,
+        45 => brick,
+        46 => tnt,
+        47 => bookshelf,
+        48 => cobblestone_mossy,
+        49 => obsidian,
+        50 => torch,
+        51 => fire,
+        52 => mob_spawner,
+        53 => stairs_wood,
+        54 => chest,
+        55 => redstone_wire,
+        56 => ore_diamond,
+        57 => block_diamond,
+        58 => workbench,
+        59 => crops,
+        60 => farmland,
+        61 => furnace,
+        62 => burning_furnace,
+        63 => sign_post,
+        64 => door_wood,
+        65 => ladder,
+        66 => rail,
+        67 => stairs_cobblestone,
+        68 => wall_sign,
+        69 => lever,
+        70 => pressure_plate_stone,
+        71 => door_iron,
+        72 => pressure_plate_planks,
+        73 => ore_redstone,
+        74 => ore_redstone_glowing,
+        75 => torch_redstone_off,
+        76 => torch_redstone_on,
+        77 => button,
+        78 => snow_layer,
+        79 => ice,
+        80 => snow_block,
+        81 => cactus,
+        82 => clay,
+        83 => reed,
+        84 => jukebox,
+        85 => fence,
+        86 => pumpkin,
+        87 => netherrack,
+        88 => soul_sand,
+        89 => glowstone,
+        90 => portal,
+        91 => jack_o_lantern,
+        92 => cake,
+        93 => repeater_off,
+        94 => repeater_on,
+        95 => locked_chest,
+        96 => trapdoor,
+        _ => air,
     }
 }

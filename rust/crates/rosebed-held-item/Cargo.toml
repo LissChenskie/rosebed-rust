@@ -8,4 +8,15 @@ license = "GPL-3.0-only"
 [dependencies]
 rosebed-core = { path = "../rosebed-core" }
 rosebed-render-core = { path = "../rosebed-render-core" }
-
+rosebed-tiles = { path = "../rosebed-tiles" }
+rosebed-font = { path = "../rosebed-font" }
+rosebed-atlas = { path = "../rosebed-atlas" }
+rosebed-mob-model = { path = "../rosebed-mob-model" }
+rosebed-block = { path = "../rosebed-block" }
+rosebed-item = { path = "../rosebed-item" }
+rosebed-inventory = { path = "../rosebed-inventory" }
+rosebed-render-gl = { path = "../rosebed-render-gl" }
+rosebed-world = { path = "../rosebed-world" }
+rosebed-chunk = { path = "../rosebed-chunk" }
+rosebed-light = { path = "../rosebed-light" }
+rosebed-chunk-mesher = { path = "../rosebed-chunk-mesher" }

@@ -6,12 +6,13 @@ use rosebed_core::world::block_pos::BlockPos;
 use rosebed_render_core::item_lighting::{Lit, material};
 use rosebed_render_core::mesh_builder::MeshBuilder;
 
-use crate::shims::block::Block;
-use crate::shims::font::{self, Font};
+use rosebed_block::block::Block;
+use rosebed_font::font::Font;
+use rosebed_mob_model::mob_model;
+use rosebed_tiles::sign as world_sign;
+use rosebed_world::world::World;
+
 use crate::shims::light;
-use crate::shims::mob_model;
-use crate::shims::sign as world_sign;
-use crate::shims::world::World;
 
 pub const TEXTURE_WIDTH: f32 = 64.0;
 pub const TEXTURE_HEIGHT: f32 = 32.0;
@@ -65,7 +66,7 @@ impl Pose {
 }
 
 pub fn block_angle(id: Block, metadata: u8) -> f32 {
-    if id == Block::SignPost {
+    if id == Block::sign_post {
         return ((u32::from(metadata) * 360) as f32) / 16.0;
     }
     match metadata {
@@ -79,7 +80,7 @@ pub fn block_angle(id: Block, metadata: u8) -> f32 {
 pub fn pose_at(id: Block, metadata: u8, x: f32, y: f32, z: f32) -> Pose {
     let origin: [f32; 3] = [x + 0.5, y + BOARD_HEIGHT, z + 0.5];
     let turn = -block_angle(id, metadata) * PI / 180.0;
-    if id == Block::SignPost {
+    if id == Block::sign_post {
         return Pose {
             origin,
             turn,
@@ -145,7 +146,7 @@ pub fn append_board_at(
         TEXTURE_HEIGHT,
         lit,
     );
-    if id == Block::SignPost {
+    if id == Block::sign_post {
         mob_model::append_box(
             mesh,
             STICK,
@@ -181,13 +182,13 @@ pub fn append_board(
 }
 
 pub fn line_offset_y(index: usize) -> f32 {
-    index as f32 * LINE_SPACING - world_sign::LINE_COUNT as f32 * LINE_SPACING / 2.0
+    index as f32 * LINE_SPACING - world_sign::line_count as f32 * LINE_SPACING / 2.0
 }
 
 /// `std.mem.print(&buffer, "> {s} <", .{line})` followed by the `catch` that
 /// falls back to the unadorned line when it does not fit.
 fn write_highlight(
-    buffer: &mut [u8; world_sign::MAX_LINE_LENGTH + 4],
+    buffer: &mut [u8; world_sign::max_line_length + 4],
     line: &[u8],
 ) -> Option<usize> {
     let mut at = 0;
@@ -237,8 +238,8 @@ pub fn append_text_at(
 ) {
     let pose = pose_at(id, metadata, x, y, z);
 
-    for index in 0..world_sign::LINE_COUNT {
-        let mut buffer = [0u8; world_sign::MAX_LINE_LENGTH + 4];
+    for index in 0..world_sign::line_count {
+        let mut buffer = [0u8; world_sign::max_line_length + 4];
         let text: &[u8] = if highlighted_line == Some(index) {
             match write_highlight(&mut buffer, state.line(index)) {
                 Some(len) => &buffer[..len],
@@ -257,7 +258,7 @@ pub fn append_text_at(
 
         for &c in text {
             let uv = Font::glyph_uv(c);
-            let g = font::GLYPH_DRAW_SIZE;
+            let g = Font::GLYPH_DRAW_SIZE;
             let corners = [
                 [cursor, top],
                 [cursor + g, top],
@@ -300,7 +301,7 @@ mod tests {
     fn the_boards_faces_are_shaded_by_the_way_they_point_once_the_sign_is_placed() {
         let mut mesh = MeshBuilder::default();
 
-        append_board_at(&mut mesh, 1.0, Block::SignPost, 0, 0.0, 0.0, 0.0);
+        append_board_at(&mut mesh, 1.0, Block::sign_post, 0, 0.0, 0.0, 0.0);
 
         let shading = mesh_testing::horizontal_face_shading(&mesh);
 
@@ -310,17 +311,17 @@ mod tests {
 
     #[test]
     fn a_sign_post_turns_with_its_metadata_a_wall_sign_with_the_face_it_hangs_on() {
-        let post = pose_for(Block::SignPost, 4, BlockPos::new(8, 64, 8));
+        let post = pose_for(Block::sign_post, 4, BlockPos::new(8, 64, 8));
         assert!((post.turn - -PI / 2.0).abs() < 1.0e-6);
         assert_eq!([0.0, 0.0, 0.0], post.offset);
 
-        let facing_south = pose_for(Block::WallSign, 3, BlockPos::new(8, 64, 8));
+        let facing_south = pose_for(Block::wall_sign, 3, BlockPos::new(8, 64, 8));
         assert!(facing_south.turn.abs() < 1.0e-6);
 
-        let facing_north = pose_for(Block::WallSign, 2, BlockPos::new(8, 64, 8));
+        let facing_north = pose_for(Block::wall_sign, 2, BlockPos::new(8, 64, 8));
         assert!((facing_north.turn - -PI).abs() < 1.0e-6);
 
-        let facing_west = pose_for(Block::WallSign, 5, BlockPos::new(8, 64, 8));
+        let facing_west = pose_for(Block::wall_sign, 5, BlockPos::new(8, 64, 8));
         assert!((facing_west.turn - PI / 2.0).abs() < 1.0e-6);
     }
 
@@ -333,7 +334,7 @@ mod tests {
         append_board(
             &mut post,
             &world_map,
-            Block::SignPost,
+            Block::sign_post,
             0,
             BlockPos::new(8, 5, 8),
         );
@@ -342,7 +343,7 @@ mod tests {
         append_board(
             &mut wall,
             &world_map,
-            Block::WallSign,
+            Block::wall_sign,
             3,
             BlockPos::new(8, 5, 8),
         );

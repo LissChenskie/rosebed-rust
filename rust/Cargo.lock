@@ -611,6 +611,7 @@ dependencies = [
  "rosebed-atlas",
  "rosebed-block",
  "rosebed-chunk",
+ "rosebed-chunk-mesher",
  "rosebed-core",
  "rosebed-font",
  "rosebed-inventory",

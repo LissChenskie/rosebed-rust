@@ -1,19 +1,13 @@
-//! Local `PORT-STUB` extractions of the not-yet-ported modules the three
-//! ported render files depend on.
+//! Thin `PORT-STUB` adapters onto real workspace crates.
 //!
-//! Each module is documented with the real Zig file it stands in for and the
-//! exact surface extracted. They are deliberately minimal: when the real
-//! ports land these modules get deleted and the imports point at the real
-//! crates.
+//! Everything the three render files need now comes from a real port except
+//! two boundary adapters, each documented with the exact reason it could not
+//! be replaced outright:
+//!
+//! - [`chunk_mesher`]: `rosebed-chunk-mesher`'s entry points are typed
+//!   against that crate's own local world/render shims.
+//! - [`light`]: `rosebed-light`'s `brightness_at` takes its own `World`
+//!   container, which cannot hold `rosebed_world::world::World`.
 
-pub mod atlas;
-pub mod block;
 pub mod chunk_mesher;
-pub mod colorizer;
-pub mod font;
-pub mod game;
-pub mod item;
 pub mod light;
-pub mod mob_model;
-pub mod sign;
-pub mod world;
