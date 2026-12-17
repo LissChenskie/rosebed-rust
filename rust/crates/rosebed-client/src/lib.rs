@@ -1,4 +1,4 @@
-//! Runnable rosebed client.
+﻿//! Runnable rosebed client.
 //!
 //! This crate is the Rust replacement for `src/client/main.zig`: it adapts the
 //! ported client app ([`rosebed_client_app::app`]) to SDL3's main-callback API
@@ -42,24 +42,54 @@ fn log_callback(label: &str, result: &SdlResult<AppResult>) {
     match result {
         Ok(AppResult::Run) => {
             if call < 6 {
-                eprintln!("rosebed: {label} #{call} -> Run");
+                log_line(&format!("rosebed: {label} #{call} -> Run"));
             }
         }
-        Ok(other) => eprintln!("rosebed: {label} #{call} -> {other:?} (ending the loop)"),
-        Err(error) => eprintln!("rosebed: {label} #{call} -> error {error:?}"),
+        Ok(other) => log_line(&format!("rosebed: {label} #{call} -> {other:?} (ending the loop)")),
+        Err(error) => log_line(&format!("rosebed: {label} #{call} -> error {error:?}")),
+    }
+}
+
+/// Writes a line to logcat on Android and to stderr elsewhere.
+///
+/// `SDLActivity` does not redirect the native stderr, so `eprintln!` alone is
+/// invisible on a device; logcat is the reliable channel there.
+pub fn log_line(message: &str) {
+    #[cfg(target_os = "android")]
+    {
+        android_log(message);
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        eprintln!("{message}");
+    }
+}
+
+#[cfg(target_os = "android")]
+fn android_log(message: &str) {
+    use std::ffi::{CString, c_char, c_int};
+    // liblog is linked by sdl3-sys on Android.
+    unsafe extern "C" {
+        fn __android_log_print(prio: c_int, tag: *const c_char, fmt: *const c_char, ...) -> c_int;
+    }
+    const ANDROID_LOG_INFO: c_int = 4;
+    let tag = c"rosebed";
+    let fmt = c"%s";
+    let msg = CString::new(message).unwrap_or_default();
+    unsafe {
+        __android_log_print(ANDROID_LOG_INFO, tag.as_ptr(), fmt.as_ptr(), msg.as_ptr());
     }
 }
 
 /// Installs the crash diagnostics used by the Android build.
 ///
-/// SDL's `SDLActivity` redirects the process stdout/stderr to logcat, so the
-/// panic message and forced backtrace below show up in `adb logcat`. Without
-/// this a Rust panic in a release build is nearly invisible.
+/// The panic message and forced backtrace go to logcat (or stderr on desktop),
+/// so a Rust panic in a release build is not invisible.
 fn install_diagnostics() {
     std::panic::set_hook(Box::new(|info| {
-        eprintln!("ROSEBED PANIC: {info}");
+        log_line(&format!("ROSEBED PANIC: {info}"));
         let backtrace = std::backtrace::Backtrace::force_capture();
-        eprintln!("ROSEBED BACKTRACE:\n{backtrace}");
+        log_line(&format!("ROSEBED BACKTRACE:\n{backtrace}"));
     }));
 }
 
@@ -76,14 +106,14 @@ impl AppMainCallbacks for RosebedApp {
     fn init(&mut self, init: Init) -> SdlResult<(AppState, AppResult)> {
         // The `?` inside the app already converted SDL errors into the app's
         // own error set; turn them back for SDL's callback contract.
-        eprintln!("rosebed: app init starting");
+        log_line(&format!("rosebed: app init starting"));
         match app::init(init) {
             Ok((state, result)) => {
-                eprintln!("rosebed: app init ok ({result:?})");
+                log_line(&format!("rosebed: app init ok ({result:?})"));
                 Ok((state, result))
             }
             Err(error) => {
-                eprintln!("rosebed: app init failed: {error:?}");
+                log_line(&format!("rosebed: app init failed: {error:?}"));
                 Err(convert_error(error))
             }
         }
@@ -126,9 +156,9 @@ pub fn convert_error(error: app::shim::Error) -> SdlError {
 /// Returns the process exit code SDL reports.
 pub fn run() -> i32 {
     install_diagnostics();
-    eprintln!("rosebed: run() entered");
+    log_line(&format!("rosebed: run() entered"));
     let code = run_main_callbacks(RosebedApp);
-    eprintln!("rosebed: run() exited with {code}");
+    log_line(&format!("rosebed: run() exited with {code}"));
     code
 }
 
@@ -147,7 +177,7 @@ pub extern "C" fn SDL_main(
     _argc: std::ffi::c_int,
     _argv: *mut *mut std::ffi::c_char,
 ) -> std::ffi::c_int {
-    eprintln!("rosebed: SDL_main entered (argc={_argc})");
+    log_line(&format!("rosebed: SDL_main entered (argc={_argc})"));
     run()
 }
 
