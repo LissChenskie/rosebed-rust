@@ -76,9 +76,10 @@ jobs:
             echo "::warning title=rosebed-client may not produce a .so::expected crate-type = [\"cdylib\"] in rust/crates/rosebed-client/Cargo.toml; packaging will fail without a shared library."
           fi
       - name: build rust client for android
+        working-directory: rust
         run: |
-          cargo ndk -t arm64-v8a -o android/lib \
-            build --release -p rosebed-client --manifest-path rust/Cargo.toml
+          cargo ndk -t arm64-v8a -o ../android/lib \
+            build --release -p rosebed-client
       - name: package APK
         run: bash rust/scripts/package-android.sh
         env:
