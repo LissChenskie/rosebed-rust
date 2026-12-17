@@ -32,7 +32,7 @@ use rosebed_server::shims::game;
 use rosebed_server::shims::world;
 use rosebed_server::shims::world::BlockPos;
 use rosebed_terrain::generator;
-use rosebed_world::world::{Access, AuxSfx, Difficulty};
+use rosebed_world::world::{Access, AuxSfx, ChunkCoord, Difficulty};
 
 use crate::shims::WorldSaveExt;
 
@@ -387,7 +387,10 @@ pub struct Dim {
     pub dimension: world::Dimension,
     pub level: game::Level,
     pub handle: save::Save,
-    pub pending: HashMap<world::ChunkCoord, ChunkUpdates>,
+    /// `world.World.ChunkCoord`: `rosebed-world`'s real coordinate. The
+    /// session still speaks `rosebed-server`'s copy, converted when a batch is
+    /// sent to the watchers.
+    pub pending: HashMap<ChunkCoord, ChunkUpdates>,
 
     // PORT-STUB: fields of the unported `world.World` that have no home in the
     // `rosebed-server` shim. They are kept beside the level so the setup code
@@ -514,10 +517,7 @@ pub fn mark_block_needs_update(dim: &mut Dim, pos: BlockPos) {
     }
 
     let width = rosebed_chunk::chunk::WIDTH as i32;
-    let coord = world::ChunkCoord {
-        x: pos.x.div_euclid(width),
-        z: pos.z.div_euclid(width),
-    };
+    let coord = ChunkCoord::new(pos.x.div_euclid(width), pos.z.div_euclid(width));
     let entry = dim.pending.entry(coord).or_default();
     entry.note(
         pos.x.rem_euclid(width) as u32,
@@ -606,7 +606,7 @@ fn send_chunk_box(
     dims: &mut [Dim; 2],
     connections: &mut [Connection],
     index: usize,
-    coord: world::ChunkCoord,
+    coord: ChunkCoord,
     updates: ChunkUpdates,
 ) -> Result<()> {
     let width = rosebed_chunk::chunk::WIDTH as i32;
@@ -651,14 +651,17 @@ fn send_chunk_box(
 fn send_to_watchers(
     connections: &mut [Connection],
     dimension: world::Dimension,
-    coord: world::ChunkCoord,
+    coord: ChunkCoord,
     message: Packet,
 ) {
+    // Thin adapter: the session still tracks its watched chunks by
+    // `rosebed-server`'s coordinate copy.
+    let watched = world::ChunkCoord { x: coord.x, z: coord.z };
     for connection in connections {
         if connection.session.dimension != dimension {
             continue;
         }
-        if !connection.session.watches_chunk(coord) {
+        if !connection.session.watches_chunk(watched) {
             continue;
         }
         let _ = connection.session.send(message.clone());
@@ -1008,7 +1011,7 @@ fn save_world(server: &mut Server, name: &str) -> Result<()> {
 
     for dim in &mut server.dims {
         dim.level.world_map.save_dirty_maps()?;
-        dim.level.world_map.begin_save_round()?;
+        dim.level.world_map.begin_save_round();
         while dim
             .level
             .world_map

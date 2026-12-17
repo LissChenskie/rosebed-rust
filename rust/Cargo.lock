@@ -382,16 +382,22 @@ dependencies = [
 name = "rosebed-client-app"
 version = "0.1.0"
 dependencies = [
+ "rosebed-animal",
  "rosebed-assets",
  "rosebed-block",
  "rosebed-chunk",
  "rosebed-core",
+ "rosebed-entities",
+ "rosebed-entity",
  "rosebed-gl",
  "rosebed-inventory",
  "rosebed-item",
+ "rosebed-level",
  "rosebed-light",
  "rosebed-map",
+ "rosebed-mobs",
  "rosebed-net",
+ "rosebed-player",
  "rosebed-runtime",
  "rosebed-save",
  "rosebed-sdl3",
