@@ -6,4 +6,6 @@ edition = "2024"
 license = "GPL-3.0-only"
 
 [dependencies]
-rosebed-core = { path = "../rosebed-core" }
+rosebed-block = { path = "../rosebed-block" }
+rosebed-item = { path = "../rosebed-item" }
+rosebed-world = { path = "../rosebed-world" }

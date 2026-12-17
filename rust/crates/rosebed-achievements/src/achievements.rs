@@ -1,47 +1,16 @@
 //! Port of `src/game/achievements.zig`: the Beta 1.7.3 achievement tree,
 //! their stat ids and the text helpers the HUD and inventory screen use.
 
-// PORT-STUB: `world` re-exports `Id`, `Block` and `Item` from
-// `src/world/block.zig` and `src/world/item.zig` (via `src/world/root.zig`),
-// which are being ported in parallel. This module extracts exactly the pieces
-// achievements.zig touches, keeping the real Zig discriminants.
+/// The `world` namespace `achievements.zig` imports: the real block and item
+/// registries and the `Id` union `src/world/block.zig` defines over them.
+///
+/// `rosebed-block`'s own `Id` is bound to its local `item` stub, so the union
+/// comes from `rosebed-world`'s `stack_shim`, which pairs the real
+/// `rosebed-block` `Block` with the real `rosebed-item` `Item`.
 pub mod world {
-    /// `block.Id`: a block or item id.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub enum Id {
-        Block(Block),
-        Item(Item),
-    }
-
-    /// The `Block` variants achievements.zig names.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    #[repr(u8)]
-    pub enum Block {
-        Log = 17,
-        Workbench = 58,
-        Furnace = 61,
-        BurningFurnace = 62,
-        Rail = 66,
-    }
-
-    /// The `Item` variants achievements.zig names.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    #[repr(u16)]
-    pub enum Item {
-        PickaxeIron = 257,
-        IngotIron = 265,
-        SwordWood = 268,
-        PickaxeWood = 270,
-        PickaxeStone = 274,
-        HoeWood = 290,
-        Bread = 297,
-        Saddle = 329,
-        Leather = 334,
-        Book = 340,
-        FishCooked = 350,
-        Bone = 352,
-        Cake = 354,
-    }
+    pub use rosebed_block::block::Block;
+    pub use rosebed_item::item::Item;
+    pub use rosebed_world::stack_shim::Id;
 }
 
 /// `achievements.Id`: every achievement, in `AchievementList` order.
@@ -137,7 +106,7 @@ const TABLE: [Def; 16] = [
         description: "Press '%1$s' to open your inventory.",
         column: 0,
         row: 0,
-        icon: item(world::Item::Book),
+        icon: item(world::Item::book),
         parent: None,
         special: false,
     },
@@ -147,7 +116,7 @@ const TABLE: [Def; 16] = [
         description: "Attack a tree until a block of wood pops out",
         column: 2,
         row: 1,
-        icon: block(world::Block::Log),
+        icon: block(world::Block::log),
         parent: Some(Id::OpenInventory),
         special: false,
     },
@@ -157,7 +126,7 @@ const TABLE: [Def; 16] = [
         description: "Craft a workbench with four blocks of planks",
         column: 4,
         row: -1,
-        icon: block(world::Block::Workbench),
+        icon: block(world::Block::workbench),
         parent: Some(Id::MineWood),
         special: false,
     },
@@ -167,7 +136,7 @@ const TABLE: [Def; 16] = [
         description: "Use planks and sticks to make a pickaxe",
         column: 4,
         row: 2,
-        icon: item(world::Item::PickaxeWood),
+        icon: item(world::Item::pickaxe_wood),
         parent: Some(Id::BuildWorkBench),
         special: false,
     },
@@ -177,7 +146,7 @@ const TABLE: [Def; 16] = [
         description: "Construct a furnace out of eight stone blocks",
         column: 3,
         row: 4,
-        icon: block(world::Block::BurningFurnace),
+        icon: block(world::Block::burning_furnace),
         parent: Some(Id::BuildPickaxe),
         special: false,
     },
@@ -187,7 +156,7 @@ const TABLE: [Def; 16] = [
         description: "Smelt an iron ingot",
         column: 1,
         row: 4,
-        icon: item(world::Item::IngotIron),
+        icon: item(world::Item::ingot_iron),
         parent: Some(Id::BuildFurnace),
         special: false,
     },
@@ -197,7 +166,7 @@ const TABLE: [Def; 16] = [
         description: "Use planks and sticks to make a hoe",
         column: 2,
         row: -3,
-        icon: item(world::Item::HoeWood),
+        icon: item(world::Item::hoe_wood),
         parent: Some(Id::BuildWorkBench),
         special: false,
     },
@@ -207,7 +176,7 @@ const TABLE: [Def; 16] = [
         description: "Turn wheat into bread",
         column: -1,
         row: -3,
-        icon: item(world::Item::Bread),
+        icon: item(world::Item::bread),
         parent: Some(Id::BuildHoe),
         special: false,
     },
@@ -217,7 +186,7 @@ const TABLE: [Def; 16] = [
         description: "Wheat, sugar, milk and eggs!",
         column: 0,
         row: -5,
-        icon: item(world::Item::Cake),
+        icon: item(world::Item::cake),
         parent: Some(Id::BuildHoe),
         special: false,
     },
@@ -227,7 +196,7 @@ const TABLE: [Def; 16] = [
         description: "Construct a better pickaxe",
         column: 6,
         row: 2,
-        icon: item(world::Item::PickaxeStone),
+        icon: item(world::Item::pickaxe_stone),
         parent: Some(Id::BuildPickaxe),
         special: false,
     },
@@ -237,7 +206,7 @@ const TABLE: [Def; 16] = [
         description: "Catch and cook fish!",
         column: 2,
         row: 6,
-        icon: item(world::Item::FishCooked),
+        icon: item(world::Item::fish_cooked),
         parent: Some(Id::BuildFurnace),
         special: false,
     },
@@ -247,7 +216,7 @@ const TABLE: [Def; 16] = [
         description: "Travel by minecart at least 1 km from where you started ",
         column: 2,
         row: 3,
-        icon: block(world::Block::Rail),
+        icon: block(world::Block::rail),
         parent: Some(Id::AcquireIron),
         special: true,
     },
@@ -257,7 +226,7 @@ const TABLE: [Def; 16] = [
         description: "Use planks and sticks to make a sword",
         column: 6,
         row: -1,
-        icon: item(world::Item::SwordWood),
+        icon: item(world::Item::sword_wood),
         parent: Some(Id::BuildWorkBench),
         special: false,
     },
@@ -267,7 +236,7 @@ const TABLE: [Def; 16] = [
         description: "Attack and destroy a monster",
         column: 8,
         row: -1,
-        icon: item(world::Item::Bone),
+        icon: item(world::Item::bone),
         parent: Some(Id::BuildSword),
         special: false,
     },
@@ -277,7 +246,7 @@ const TABLE: [Def; 16] = [
         description: "Harvest some leather",
         column: 7,
         row: -3,
-        icon: item(world::Item::Leather),
+        icon: item(world::Item::leather),
         parent: Some(Id::BuildSword),
         special: false,
     },
@@ -287,7 +256,7 @@ const TABLE: [Def; 16] = [
         description: "Fly a pig off a cliff",
         column: 8,
         row: -4,
-        icon: item(world::Item::Saddle),
+        icon: item(world::Item::saddle),
         parent: Some(Id::KillCow),
         special: true,
     },
@@ -296,17 +265,17 @@ const TABLE: [Def; 16] = [
 pub fn for_crafted(id: world::Id) -> Option<Id> {
     match id {
         world::Id::Block(value) => match value {
-            world::Block::Workbench => Some(Id::BuildWorkBench),
-            world::Block::Furnace => Some(Id::BuildFurnace),
+            world::Block::workbench => Some(Id::BuildWorkBench),
+            world::Block::furnace => Some(Id::BuildFurnace),
             _ => None,
         },
         world::Id::Item(value) => match value {
-            world::Item::PickaxeWood => Some(Id::BuildPickaxe),
-            world::Item::HoeWood => Some(Id::BuildHoe),
-            world::Item::Bread => Some(Id::MakeBread),
-            world::Item::Cake => Some(Id::BakeCake),
-            world::Item::PickaxeStone => Some(Id::BuildBetterPickaxe),
-            world::Item::SwordWood => Some(Id::BuildSword),
+            world::Item::pickaxe_wood => Some(Id::BuildPickaxe),
+            world::Item::hoe_wood => Some(Id::BuildHoe),
+            world::Item::bread => Some(Id::MakeBread),
+            world::Item::cake => Some(Id::BakeCake),
+            world::Item::pickaxe_stone => Some(Id::BuildBetterPickaxe),
+            world::Item::sword_wood => Some(Id::BuildSword),
             _ => None,
         },
     }
@@ -318,8 +287,8 @@ pub fn for_smelted(id: world::Id) -> Option<Id> {
         world::Id::Item(value) => value,
     };
     match smelted {
-        world::Item::IngotIron => Some(Id::AcquireIron),
-        world::Item::FishCooked => Some(Id::CookFish),
+        world::Item::ingot_iron => Some(Id::AcquireIron),
+        world::Item::fish_cooked => Some(Id::CookFish),
         _ => None,
     }
 }
@@ -504,36 +473,36 @@ mod tests {
     fn the_crafting_bench_hands_out_the_achievements_slot_crafting_checks_for() {
         assert_eq!(
             Some(Id::BuildWorkBench),
-            for_crafted(block(world::Block::Workbench))
+            for_crafted(block(world::Block::workbench))
         );
         assert_eq!(
             Some(Id::BuildFurnace),
-            for_crafted(block(world::Block::Furnace))
+            for_crafted(block(world::Block::furnace))
         );
         assert_eq!(
             Some(Id::BuildPickaxe),
-            for_crafted(item(world::Item::PickaxeWood))
+            for_crafted(item(world::Item::pickaxe_wood))
         );
         assert_eq!(
             Some(Id::BuildHoe),
-            for_crafted(item(world::Item::HoeWood))
+            for_crafted(item(world::Item::hoe_wood))
         );
-        assert_eq!(Some(Id::MakeBread), for_crafted(item(world::Item::Bread)));
-        assert_eq!(Some(Id::BakeCake), for_crafted(item(world::Item::Cake)));
+        assert_eq!(Some(Id::MakeBread), for_crafted(item(world::Item::bread)));
+        assert_eq!(Some(Id::BakeCake), for_crafted(item(world::Item::cake)));
         assert_eq!(
             Some(Id::BuildBetterPickaxe),
-            for_crafted(item(world::Item::PickaxeStone))
+            for_crafted(item(world::Item::pickaxe_stone))
         );
         assert_eq!(
             Some(Id::BuildSword),
-            for_crafted(item(world::Item::SwordWood))
+            for_crafted(item(world::Item::sword_wood))
         );
 
         assert_eq!(
             None,
-            for_crafted(block(world::Block::BurningFurnace))
+            for_crafted(block(world::Block::burning_furnace))
         );
-        assert_eq!(None, for_crafted(item(world::Item::PickaxeIron)));
-        assert_eq!(None, for_crafted(item(world::Item::IngotIron)));
+        assert_eq!(None, for_crafted(item(world::Item::pickaxe_iron)));
+        assert_eq!(None, for_crafted(item(world::Item::ingot_iron)));
     }
 }
