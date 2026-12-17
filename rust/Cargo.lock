@@ -382,6 +382,7 @@ dependencies = [
  "rosebed-map",
  "rosebed-net",
  "rosebed-runtime",
+ "rosebed-save",
  "rosebed-sdl3",
  "rosebed-terrain",
  "rosebed-world",
@@ -440,16 +441,23 @@ name = "rosebed-entities"
 version = "0.1.0"
 dependencies = [
  "rosebed-achievements",
+ "rosebed-animal",
+ "rosebed-animals",
  "rosebed-block",
  "rosebed-chunk",
  "rosebed-core",
+ "rosebed-entities-misc",
  "rosebed-entity",
  "rosebed-entity-fx",
  "rosebed-game-physics",
  "rosebed-inventory",
  "rosebed-item",
+ "rosebed-mobs",
+ "rosebed-monsters",
+ "rosebed-monsters-rare",
  "rosebed-player",
  "rosebed-projectiles",
+ "rosebed-vehicles",
  "rosebed-world",
 ]
 

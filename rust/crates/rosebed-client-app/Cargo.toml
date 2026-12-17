@@ -10,9 +10,14 @@ rosebed-chunk = { path = "../rosebed-chunk" }
 rosebed-gl = { path = "../rosebed-gl" }
 rosebed-inventory = { path = "../rosebed-inventory" }
 rosebed-item = { path = "../rosebed-item" }
+rosebed-light = { path = "../rosebed-light" }
+rosebed-map = { path = "../rosebed-map" }
 rosebed-net = { path = "../rosebed-net" }
 rosebed-runtime = { path = "../rosebed-runtime" }
+rosebed-save = { path = "../rosebed-save" }
+rosebed-terrain = { path = "../rosebed-terrain" }
 rosebed-world = { path = "../rosebed-world" }
+rosebed-worldgen = { path = "../rosebed-worldgen" }
 # `runtime` compiles the SDL3-calling wrappers the app uses. `no-link` (the
 # default) is kept because this machine has no SDL3 library to link against;
 # a final game binary must add one of the link-* features.

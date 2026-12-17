@@ -17,13 +17,15 @@
 //! whole UI state machine. It sits on top of every other module of the game:
 //! SDL3, OpenGL, network packets and process/runtime pieces come from the real
 //! ports (`rosebed-sdl3`, `rosebed-gl`, `rosebed-net`, `rosebed-runtime`), and
-//! `rosebed-core` provides math, the Java RNG, `Timer`, `BlockPos` and
-//! `Weather`. The world container's leaves are real ports too: `Block` and
-//! `Side` (`rosebed-block`), `Chunk` (`rosebed-chunk`), `Item`
-//! (`rosebed-item`), `Stack`/`StackId` (`rosebed-inventory`); `rosebed-world`
-//! supplies `Difficulty`. The modules that have no usable real port yet are
-//! represented by local shims (marked `PORT-STUB`) that mirror the Zig API
-//! surface used by this file.
+//! `rosebed-core` provides math, the Java RNG, `Timer`, `BlockPos`, `Weather`
+//! and the canonical `Dimension`. The world container and its saved data are
+//! real ports too: `World` and its tile entities (`rosebed-world`), `Block`
+//! and `Side` (`rosebed-block`), `Chunk` (`rosebed-chunk`), `Item`
+//! (`rosebed-item`), `Stack`/`StackId` (`rosebed-inventory`), maps
+//! (`rosebed-map`), saves (`rosebed-save`), lighting (`rosebed-light`) and
+//! terrain generation (`rosebed-terrain`). The modules that have no usable
+//! real port yet are represented by local shims (marked `PORT-STUB`) that
+//! mirror the Zig API surface used by this file.
 
 use std::sync::OnceLock;
 
@@ -56,7 +58,7 @@ pub mod shim {
     pub use rosebed_core::world::weather::Weather;
     // Frequently used world leaves, hoisted so nested shim modules can reach
     // them through `use crate::app::shim::*;`.
-    pub use world::{ArmorSlotExt, Block, BlockExt, BlockIds, Chunk, ChunkExt, Dimension, Generator, Item, ItemExt, ItemIds, MaterialExt, Side, SideExt, Stack, StackExt, StackId, World};
+    pub use world::{ArmorSlotExt, Block, BlockExt, BlockIds, Chunk, ChunkExt, Dimension, DimensionExt, Generator, Item, ItemExt, ItemIds, MapDataExt, MaterialExt, Side, SideExt, Stack, StackExt, StackId, World, WorldExt};
 
     /// Error set used in place of the Zig error sets the original propagates.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,6 +80,18 @@ pub mod shim {
     impl From<rosebed_sdl3::Error> for Error {
         fn from(_: rosebed_sdl3::Error) -> Error {
             Error::Other
+        }
+    }
+
+    impl From<std::io::Error> for Error {
+        fn from(_: std::io::Error) -> Error {
+            Error::Io
+        }
+    }
+
+    impl From<rosebed_save::save::SaveError> for Error {
+        fn from(_: rosebed_save::save::SaveError) -> Error {
+            Error::Io
         }
     }
 
@@ -575,27 +589,25 @@ pub mod shim {
 
     /// World facade.
     ///
-    /// Real ports: `Block`/`Side` (`rosebed-block`), `Chunk`
-    /// (`rosebed-chunk`), `Item` (`rosebed-item`) and `Stack`/`StackId`
-    /// (`rosebed-inventory`). The Zig-era names those modules used are kept by
-    /// small extension traits (`BlockIds`, `BlockExt`, `SideExt`, `ChunkExt`,
-    /// `ItemIds`, `ItemExt`, `StackExt`), so the ported app code reads the same
-    /// as the Zig original.
+    /// Real ports: `World`/`ChunkCoord`/`DecorateStep`/`AuxSfx` and the tile
+    /// entities (`rosebed-world`), `Block`/`Side` (`rosebed-block`),
+    /// `Chunk` (`rosebed-chunk`), `Item` (`rosebed-item`),
+    /// `Stack`/`StackId` (`rosebed-inventory`), `MapData` (`rosebed-map`),
+    /// `Save`/`LevelInfo`/`PlayerState` (`rosebed-save`), the light table
+    /// (`rosebed-light`), `Dimension` (`rosebed-core`) and the terrain
+    /// generator (`rosebed-terrain`). The Zig-era names those modules used are
+    /// kept by small extension traits (`BlockIds`, `BlockExt`, `SideExt`,
+    /// `ChunkExt`, `ItemIds`, `ItemExt`, `StackExt`, `WorldExt`,
+    /// `MapDataExt`, `DimensionExt`), so the ported app code reads the same as
+    /// the Zig original.
     ///
-    /// PORT-STUB: the `World` container itself. `rosebed-world`'s `World` is
-    /// chunk-storage based and owns raw-pointer sink/persistence fields
-    /// (`Access`, `SoundSink`, `NoteSink`, `AuxSfxSink`, `Persistence`) whose
-    /// callbacks cannot capture `&mut AppState` in safe Rust; this app world is
-    /// an in-memory block overlay with inert sinks. Replacing it would also
-    /// force migrating the map/save/tile/behavior shims below in the same
-    /// step, so it stays an adapter for now.
-    ///
-    /// PORT-STUB: `save`, `map`, `furnace`, `chest`, `dispenser`, `sign`,
-    /// `note`, `tnt`, `block_update`, `redstone`, `portal`, `light`,
-    /// `Generator` and `Dimension` - each still a local mirror of the Zig
-    /// module, kept because they are written against this app world (and the
-    /// workspace has no single shared `Dimension` type: every crate has its
-    /// own).
+    /// PORT-STUB: `block_update`, `redstone`, `portal`, `tnt` and the note
+    /// hooks - the real ports (`rosebed-block-update`, `rosebed-redstone`,
+    /// `rosebed-nether`, `rosebed-bed-tnt`) each drive their own concrete
+    /// `World`/`Block` shim, not a shared trait this `World` could implement,
+    /// so wiring them in would mean copying the whole world state in and out
+    /// of each crate per call. They stay local no-op adapters over the real
+    /// `World` until those crates accept the shared types.
     pub mod world {
         use super::*;
         use crate::app::shim::*;
@@ -1103,96 +1115,160 @@ pub mod shim {
 
         pub use chunk::{Chunk, ChunkExt};
 
-        #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-        pub enum Dimension {
-            #[default]
-            overworld,
-            nether,
+        // The canonical dimension enum lives in `rosebed-core`; the
+        // client-specific numbers (coordinate scale, ambient light, fog) stay
+        // here as extension helpers, as the shared type documents.
+        pub use rosebed_core::world::dimension::Dimension;
+
+        pub trait DimensionExt {
+            fn coordinateScale(self) -> f64;
+            fn hasSky(self) -> bool;
+            fn ambientLight(self) -> f32;
+            fn fogColor(self) -> [f32; 3];
+            fn regionPath(self) -> &'static str;
         }
 
-        impl Dimension {
-            pub const nether_handle: Dimension = Dimension::nether;
-
-            pub fn coordinateScale(self) -> f64 {
+        impl DimensionExt for Dimension {
+            fn coordinateScale(self) -> f64 {
                 match self {
-                    Dimension::overworld => 1.0,
-                    Dimension::nether => 8.0,
+                    Dimension::Overworld => 1.0,
+                    Dimension::Nether => 8.0,
                 }
             }
 
-            pub fn hasSky(self) -> bool {
-                self == Dimension::overworld
+            fn hasSky(self) -> bool {
+                self.has_sky()
             }
 
-            pub fn ambientLight(self) -> f32 {
+            fn ambientLight(self) -> f32 {
                 match self {
-                    Dimension::overworld => 0.05,
-                    Dimension::nether => 0.1,
+                    Dimension::Overworld => 0.05,
+                    Dimension::Nether => 0.1,
                 }
             }
 
-            pub fn fogColor(self) -> [f32; 3] {
+            fn fogColor(self) -> [f32; 3] {
                 match self {
-                    Dimension::overworld => [0.7529412, 0.84705883, 1.0],
-                    Dimension::nether => [0.2, 0.03, 0.03],
+                    Dimension::Overworld => [0.7529412, 0.84705883, 1.0],
+                    Dimension::Nether => [0.2, 0.03, 0.03],
                 }
             }
 
-            pub fn other(self) -> Dimension {
-                match self {
-                    Dimension::overworld => Dimension::nether,
-                    Dimension::nether => Dimension::overworld,
-                }
-            }
-
-            pub fn regionPath(self) -> &'static str {
-                match self {
-                    Dimension::overworld => "region",
-                    Dimension::nether => "DIM-1/region",
-                }
+            fn regionPath(self) -> &'static str {
+                self.region_path()
             }
         }
+
+        pub const nether_handle: Dimension = Dimension::Nether;
+
+        /// The world container is the real `rosebed-world` port.
+        pub use rosebed_world::world::World;
 
         /// Mirror of `world.Dimension.nether.coordinateScale()`.
         pub struct NetherHandle;
 
         impl NetherHandle {
             pub fn coordinateScale(self) -> f64 {
-                Dimension::nether.coordinateScale()
+                Dimension::Nether.coordinateScale()
             }
         }
 
+        fn toTerrainDimension(dimension: Dimension) -> rosebed_terrain::generator::Dimension {
+            match dimension {
+                Dimension::Overworld => rosebed_terrain::generator::Dimension::Overworld,
+                Dimension::Nether => rosebed_terrain::generator::Dimension::Nether,
+            }
+        }
+
+        fn fromTerrainDimension(dimension: rosebed_terrain::generator::Dimension) -> Dimension {
+            match dimension {
+                rosebed_terrain::generator::Dimension::Overworld => Dimension::Overworld,
+                rosebed_terrain::generator::Dimension::Nether => Dimension::Nether,
+            }
+        }
+
+        /// Adapter over the real `rosebed-terrain` generator. `rosebed-world`
+        /// asks generators for a shape, a decoration pass and a climate
+        /// sample through its own `Generator` trait; the real terrain
+        /// generator is written against `rosebed-terrain`'s minimal
+        /// `World`/`Chunk` shims (it sits below `rosebed-world`), so this
+        /// wrapper copies the chunk state across the seam. No generation or
+        /// decoration logic is duplicated.
         pub struct Generator {
-            seed: i64,
-            dimension: Dimension,
+            inner: rosebed_terrain::generator::Generator,
         }
 
         impl Default for Generator {
             fn default() -> Generator {
-                Generator { seed: 0, dimension: Dimension::overworld }
+                Generator {
+                    inner: rosebed_terrain::generator::Generator::new(
+                        rosebed_terrain::generator::Dimension::Overworld,
+                        0,
+                    ),
+                }
             }
         }
 
         impl Generator {
             pub fn init(_gpa: Gpa, which: Dimension, seed: i64) -> Result<Generator> {
                 Ok(Generator {
-                    seed,
-                    dimension: which,
+                    inner: rosebed_terrain::generator::Generator::new(
+                        toTerrainDimension(which),
+                        seed,
+                    ),
                 })
             }
 
             pub fn deinit(self: Generator, _gpa: Gpa) {}
 
             pub fn dimension(&self) -> Dimension {
-                self.dimension
+                fromTerrainDimension(self.inner.dimension())
             }
 
             pub fn worldSeed(self: &Generator) -> i64 {
-                self.seed
+                self.inner.world_seed()
             }
 
-            pub fn temperatureAt(self: &Generator, _x: i32, _z: i32) -> f64 {
-                0.5
+            pub fn temperatureAt(self: &Generator, x: i32, z: i32) -> f64 {
+                self.inner.temperature_at(x, z)
+            }
+        }
+
+        impl rosebed_world::generator_shim::Generator for Generator {
+            fn generate_shape(&mut self, chunk: &mut Chunk) {
+                let mut shim = rosebed_terrain::shim::chunk::Chunk::new(chunk.x, chunk.z);
+                self.inner.generate_shape(&mut shim);
+                *chunk = (*shim).clone();
+            }
+
+            fn decorate_chunk(&mut self, world: &mut World, chunk_x: i32, chunk_z: i32) {
+                // `step_decoration` guarantees the 3x3 neighbourhood exists;
+                // only that slice travels across the seam.
+                let mut mirror = rosebed_terrain::shim::world::World::new();
+                for dx in -1..=1 {
+                    for dz in -1..=1 {
+                        let Some(chunk) = world.get_chunk(chunk_x + dx, chunk_z + dz) else {
+                            continue;
+                        };
+                        let target = mirror.create_chunk(chunk_x + dx, chunk_z + dz);
+                        **target = chunk.clone();
+                    }
+                }
+                self.inner.decorate_chunk(&mut mirror, chunk_x, chunk_z);
+                for dx in -1..=1 {
+                    for dz in -1..=1 {
+                        let Some(source) = mirror.get_chunk(chunk_x + dx, chunk_z + dz) else {
+                            continue;
+                        };
+                        if let Some(target) = world.get_chunk_mut(chunk_x + dx, chunk_z + dz) {
+                            *target = (**source).clone();
+                        }
+                    }
+                }
+            }
+
+            fn sample_climate(&mut self, x: i32, z: i32) -> rosebed_worldgen::climate::Sample {
+                self.inner.sample_climate(x, z)
             }
         }
 
@@ -1200,12 +1276,23 @@ pub mod shim {
             use super::*;
             use crate::app::shim::*;
 
-            pub fn brightnessAt(_world: &World, _pos: BlockPos, _layer: u8) -> f32 {
-                1.0
+            /// The real brightness table (`[f32; 16]`, matching the real
+            /// world's `brightness` field).
+            pub fn brightnessTable(ambient: f32) -> [f32; 16] {
+                rosebed_light::light::brightness_table(ambient)
             }
 
-            pub fn brightnessTable(_ambient: f32) -> Vec<f32> {
-                vec![1.0; 16]
+            /// Adapter over the real light engine. `rosebed_light::brightness_at`
+            /// takes the light crate's own `World` container (it cannot name
+            /// `rosebed_world::World`: `rosebed-world` depends on it), so this
+            /// reads the same stored levels from the real world and indexes the
+            /// real table exactly as `light.zig`'s `brightnessAt` does.
+            pub fn brightnessAt(world_map: &World, pos: BlockPos, minimum: u8) -> f32 {
+                let sky = world_map
+                    .get_sky_light(pos)
+                    .saturating_sub(world_map.skylight_subtracted);
+                let level = sky.max(world_map.get_block_light(pos)).max(minimum).min(15);
+                world_map.brightness[level as usize]
             }
         }
 
@@ -1220,122 +1307,65 @@ pub mod shim {
         }
 
         pub mod save {
+            //! Adapter over the real `rosebed-save` port. The app keeps the
+            //! Zig-era camelCase entry points, but the world folder, level
+            //! payload and player state are the real types.
             use super::*;
             use crate::app::shim::*;
 
-            pub const max_name_len: usize = 32;
+            pub use rosebed_save::save::{
+                InventoryEntry, LevelInfo, PlayerState, Save, Summary,
+                MAX_NAME_LEN as max_name_len,
+            };
 
-            #[derive(Clone, Default)]
-            pub struct InventoryEntry {
-                pub slot: u8,
-                pub stack: Option<Stack>,
+            pub fn openSavesDir(base: &std::path::Path) -> Result<std::path::PathBuf> {
+                Ok(rosebed_save::save::open_saves_dir(base)?)
             }
 
-            #[derive(Clone)]
-            pub struct PlayerState {
-                pub pos: Vec3,
-                pub motion: Vec3,
-                pub yaw: f32,
-                pub pitch: f32,
-                pub dimension: Dimension,
-                pub fall_distance: f32,
-                pub fire: i32,
-                pub air: i32,
-                pub on_ground: bool,
-                pub health: i32,
-                pub hurt_time: i32,
-                pub death_time: i32,
-                pub spawn: Option<[i32; 3]>,
-                pub sleeping: bool,
-                pub sleep_timer: i32,
-                pub inventory: Vec<InventoryEntry>,
+            pub fn open(saves_dir: &std::path::Path, folder: &str) -> Result<Save> {
+                Ok(rosebed_save::save::open(saves_dir, folder)?)
             }
 
-            #[derive(Clone)]
-            pub struct LevelInfo {
-                pub seed: i64,
-                pub spawn: [i32; 3],
-                pub time: i64,
-                pub raining: bool,
-                pub rain_time: i32,
-                pub thundering: bool,
-                pub thunder_time: i32,
-                pub last_played: i64,
-                pub size_on_disk: u64,
-                pub name: String,
-                pub player: Option<PlayerState>,
+            pub fn list(saves_dir: &std::path::Path) -> Result<Vec<Summary>> {
+                Ok(rosebed_save::save::list(saves_dir)?)
             }
 
-            impl LevelInfo {
-                pub fn deinit(&mut self, _gpa: Gpa) {}
-            }
-
-            #[derive(Clone)]
-            pub struct Summary {
-                pub folder: String,
-                pub name: String,
-            }
-
-            pub struct Save {
-                folder: String,
-            }
-
-            impl Save {
-                pub fn diskSize(&self, _io: Io) -> u64 {
-                    0
-                }
-
-                pub fn writeLevel(&mut self, _gpa: Gpa, _io: Io, _info: &LevelInfo) -> Result<()> {
-                    Ok(())
-                }
-
-                pub fn readLevel(&mut self, _gpa: Gpa, _io: Io) -> Result<LevelInfo> {
-                    Err(Error::NotFound)
-                }
-
-                pub fn useDimension(&mut self, _gpa: Gpa, _io: Io, _dimension: Dimension) -> Result<()> {
-                    Ok(())
-                }
-
-                pub fn close(self: &mut Save, _gpa: Gpa, _io: Io) {}
-            }
-
-            pub fn openSavesDir(_io: Io, _base: Dir) -> Result<Dir> {
-                Ok(Dir)
-            }
-
-            pub fn open(_io: Io, _saves_dir: Dir, folder: &str) -> Result<Save> {
-                Ok(Save {
-                    folder: folder.to_owned(),
-                })
-            }
-
-            pub fn list(_gpa: Gpa, _io: Io, _saves_dir: Dir) -> Result<Vec<Summary>> {
-                Ok(Vec::new())
-            }
-
-            pub fn freeList(_gpa: Gpa, _summaries: Vec<Summary>) {}
-
-            pub fn deleteWorld(_io: Io, _saves_dir: Dir, _folder: &str) -> Result<()> {
+            pub fn deleteWorld(saves_dir: &std::path::Path, folder: &str) -> Result<()> {
+                rosebed_save::save::delete_world(saves_dir, folder)?;
                 Ok(())
             }
 
-            pub fn sanitizeFolderName<'a>(buffer: &'a mut [u8], name: &[u8]) -> &'a [u8] {
-                let mut len = 0;
-                for &c in name {
-                    if len == buffer.len() {
-                        break;
-                    }
-                    let keep = c.is_ascii_alphanumeric() || matches!(c, b' ' | b'-' | b'_');
-                    buffer[len] = if keep { c } else { b'_' };
-                    len += 1;
-                }
-                &buffer[..len]
+            pub fn sanitizeFolderName<'a>(
+                buffer: &'a mut [u8; max_name_len],
+                name: &[u8],
+            ) -> &'a [u8] {
+                rosebed_save::save::sanitize_folder_name(buffer, name)
             }
 
-            pub fn unusedFolderName(_gpa: Gpa, _io: Io, _saves_dir: Dir, name: &[u8]) -> Result<Vec<u8>> {
-                let mut buffer = [0u8; max_name_len];
-                Ok(sanitizeFolderName(&mut buffer, name).to_vec())
+            pub fn unusedFolderName(
+                saves_dir: &std::path::Path,
+                name: &[u8],
+            ) -> Result<Vec<u8>> {
+                let name = String::from_utf8_lossy(name);
+                Ok(rosebed_save::save::unused_folder_name(saves_dir, &name)?.into_bytes())
+            }
+
+            /// `rosebed-save` stores the dimension in the terrain generator's
+            /// enum; convert the canonical one at the seam.
+            pub fn toGeneratorDimension(dimension: Dimension) -> rosebed_terrain::generator::Dimension {
+                match dimension {
+                    Dimension::Overworld => rosebed_terrain::generator::Dimension::Overworld,
+                    Dimension::Nether => rosebed_terrain::generator::Dimension::Nether,
+                }
+            }
+
+            pub fn fromGeneratorDimension(
+                dimension: rosebed_terrain::generator::Dimension,
+            ) -> Dimension {
+                match dimension {
+                    rosebed_terrain::generator::Dimension::Overworld => Dimension::Overworld,
+                    rosebed_terrain::generator::Dimension::Nether => Dimension::Nether,
+                }
             }
         }
 
@@ -1343,7 +1373,7 @@ pub mod shim {
             use super::*;
             use crate::app::shim::*;
 
-            pub const default_scale: u8 = 3;
+            pub use rosebed_map::map::{MapData, Marker, default_scale};
 
             pub struct ViewerState {
                 pub id: game::EntityId,
@@ -1354,164 +1384,123 @@ pub mod shim {
                 pub holding: bool,
             }
 
-            #[derive(Clone, Copy)]
-            pub struct Marker;
-
-            pub struct MapData {
-                pub id: i16,
-                pub center_x: i32,
-                pub center_z: i32,
-                pub scale: u8,
-                pub dimension: Dimension,
-                pub colors: [u8; 16384],
-                pub markers: Vec<Marker>,
-                dirty: bool,
+            /// The map crate keeps its own `Dimension` copy (it cannot depend
+            /// on anything above it); convert the canonical one at the seam.
+            pub fn mapDimension(dimension: Dimension) -> rosebed_map::map::Dimension {
+                rosebed_map::map::Dimension::from_i8(dimension.as_i8()).unwrap_or_default()
             }
 
-            impl MapData {
-                pub fn new(id: i16) -> MapData {
-                    MapData {
-                        id,
-                        center_x: 0,
-                        center_z: 0,
-                        scale: default_scale,
-                        dimension: Dimension::overworld,
-                        colors: [0; 16384],
-                        markers: Vec::new(),
-                        dirty: false,
+            /// Build the map crate's minimal world view out of the real
+            /// world's chunk storage so `MapData::update_colors` can sample it.
+            fn mapWorld(world_map: &World) -> rosebed_map::map::World {
+                let mut mirror = rosebed_map::map::World::new();
+                for (&coord, chunk) in &world_map.chunks {
+                    let target = mirror.create_chunk(coord.x, coord.z);
+                    for x in 0..rosebed_map::map::chunk_width {
+                        for z in 0..rosebed_map::map::chunk_width {
+                            let mut top = 0u8;
+                            for y in 0..rosebed_map::map::chunk_height {
+                                let id = chunk.get_block(x, y, z);
+                                if id == Block::AIR {
+                                    continue;
+                                }
+                                top = y as u8;
+                                target.set_block(x, y, z, rosebed_map::map::Block(id.id()));
+                            }
+                            target.set_height_value(x, z, top);
+                        }
                     }
                 }
+                mirror
+            }
 
-                pub fn markDirty(&mut self) {
-                    self.dirty = true;
+            pub trait MapDataExt {
+                fn markDirty(&mut self);
+                fn updateMarkers(
+                    &mut self,
+                    gpa: Gpa,
+                    yaw: f32,
+                    viewers: &[ViewerState],
+                ) -> Result<()>;
+                fn updateColors(&mut self, world_map: &World, dimension: Dimension, x: f64, z: f64);
+            }
+
+            impl MapDataExt for MapData {
+                fn markDirty(&mut self) {
+                    self.mark_dirty();
                 }
 
-                pub fn updateMarkers(
+                fn updateMarkers(
                     &mut self,
                     _gpa: Gpa,
-                    _yaw: f32,
-                    _viewers: &[ViewerState],
+                    yaw: f32,
+                    viewers: &[ViewerState],
                 ) -> Result<()> {
+                    let states: Vec<rosebed_map::map::ViewerState> = viewers
+                        .iter()
+                        .map(|viewer| rosebed_map::map::ViewerState {
+                            id: viewer.id as u32,
+                            x: viewer.x,
+                            z: viewer.z,
+                            dimension: mapDimension(viewer.dimension),
+                            alive: viewer.alive,
+                            holding: viewer.holding,
+                        })
+                        .collect();
+                    self.update_markers(yaw, &states);
                     Ok(())
                 }
 
-                pub fn updateColors(&mut self, _dim: Dimension, _x: f64, _z: f64) {}
+                fn updateColors(&mut self, world_map: &World, dimension: Dimension, x: f64, z: f64) {
+                    let mirror = mapWorld(world_map);
+                    self.update_colors(&mirror, mapDimension(dimension), x, z);
+                }
             }
         }
 
+        pub use map::MapDataExt;
+
         pub mod furnace {
-            use super::*;
-            use crate::app::shim::*;
-
-            pub const slot_count: usize = 3;
-
-            #[derive(Default, Clone)]
-            pub struct Furnace {
-                pub input: Option<Stack>,
-                pub fuel: Option<Stack>,
-                pub output: Option<Stack>,
-            }
-
-            impl Furnace {
-                pub fn slot(&mut self, index: usize) -> &mut Option<Stack> {
-                    match index {
-                        0 => &mut self.input,
-                        1 => &mut self.fuel,
-                        _ => &mut self.output,
-                    }
-                }
-            }
+            // The world owns the real tile entity; this module re-exports it
+            // so the app's container screens keep their `world::furnace` name.
+            pub use rosebed_world::tile_shims::furnace::{
+                Furnace, cook_ticks, id_key, slot_count, stack_limit,
+            };
         }
 
         pub mod dispenser {
-            use super::*;
-            use crate::app::shim::*;
-
-            pub const slot_count: usize = 9;
-
-            #[derive(Clone)]
-            pub struct Dispenser {
-                pub items: Vec<Option<Stack>>,
-            }
-
-            impl Default for Dispenser {
-                fn default() -> Dispenser {
-                    Dispenser {
-                        items: vec![None; slot_count],
-                    }
-                }
-            }
-
-            impl Dispenser {
-                pub fn slot(&mut self, index: usize) -> &mut Option<Stack> {
-                    &mut self.items[index]
-                }
-            }
+            pub use rosebed_world::tile_shims::dispenser::{
+                Dispenser, id_key, slot_count, stack_limit,
+            };
         }
 
         pub mod chest {
-            use super::*;
-            use crate::app::shim::*;
+            pub use rosebed_world::tile_shims::chest::{Chest, id_key, slot_count, stack_limit};
 
+            /// The container screen counts rows as a byte.
             pub const rows: u8 = 3;
-
-            #[derive(Default, Clone)]
-            pub struct Chest {
-                pub items: Vec<Option<Stack>>,
-            }
-
-            impl Chest {
-                pub fn new() -> Chest {
-                    Chest {
-                        items: vec![None; 27],
-                    }
-                }
-            }
         }
 
         pub mod sign {
-            use super::*;
-            use crate::app::shim::*;
+            pub use rosebed_world::tile_shims::sign::{Sign, line_count, max_line_length};
+        }
 
-            pub const line_count: usize = 4;
+        pub mod jukebox {
+            pub use rosebed_world::tile_shims::jukebox::Jukebox;
+        }
 
-            #[derive(Clone, Default)]
-            pub struct Sign {
-                pub lines: [[u8; 15]; line_count],
-                pub lengths: [usize; line_count],
-            }
-
-            impl Sign {
-                pub fn text(&self, line: usize) -> &[u8] {
-                    &self.lines[line][..self.lengths[line]]
-                }
-
-                pub fn append(&mut self, line: usize, c: u8) {
-                    let len = self.lengths[line];
-                    if len < self.lines[line].len() {
-                        self.lines[line][len] = c;
-                        self.lengths[line] += 1;
-                    }
-                }
-
-                pub fn backspace(&mut self, line: usize) {
-                    if self.lengths[line] > 0 {
-                        self.lengths[line] -= 1;
-                    }
-                }
-            }
+        pub mod piston {
+            pub use rosebed_world::tile_shims::piston::Moving;
         }
 
         pub mod note {
             use super::*;
 
-            #[derive(Clone, Copy)]
-            pub enum Instrument {
-                harp,
-                bass,
-                snare,
-            }
+            pub use rosebed_world::tile_shims::note::{Instrument, Note, pitch_of};
 
+            // PORT-STUB: the note-block behavior lives in `rosebed-world`'s
+            // `on_block_added`/`play_note_at` path now; these two hooks keep
+            // the Zig call shape for the app's interaction code.
             pub fn onPunched(_world: &mut World, _pos: BlockPos) -> Result<()> {
                 Ok(())
             }
@@ -1522,6 +1511,8 @@ pub mod shim {
         }
 
         pub mod tnt {
+            // PORT-STUB: the real `tnt.zig` port lives in `rosebed-bed-tnt`,
+            // which is typed to its own `World` shim.
             use super::*;
             use crate::app::shim::*;
 
@@ -1537,6 +1528,10 @@ pub mod shim {
         }
 
         pub mod block_update {
+            // PORT-STUB: `rosebed-block-update` is typed to its own
+            // `shims::world::World`/`shims::block::Block`, not the shared
+            // `rosebed-world` types, so these stay inert adapters until that
+            // crate accepts the real ones.
             use super::*;
             use crate::app::shim::*;
 
@@ -1608,6 +1603,8 @@ pub mod shim {
         }
 
         pub mod redstone {
+            // PORT-STUB: `rosebed-redstone` is typed to its own `World` shim;
+            // bridging it would copy the whole world state per call.
             use super::*;
             use crate::app::shim::*;
 
@@ -1627,6 +1624,8 @@ pub mod shim {
         }
 
         pub mod portal {
+            // PORT-STUB: `rosebed-nether::portal` is typed to its own `World`
+            // shim; bridging it would copy the whole world state per call.
             use super::*;
             use crate::app::shim::*;
 
@@ -1639,329 +1638,277 @@ pub mod shim {
             }
         }
 
-        /// A block pushed by a piston.
-        pub struct Piston;
+        // The chunk coordinate and the decoration step are the real
+        // `rosebed-world` types now.
+        pub use rosebed_world::world::{AuxSfx, ChestPair, ChunkCoord, DecorateStep};
 
-        #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-        pub struct ChunkCoord {
-            pub x: i32,
-            pub z: i32,
-        }
+        pub use jukebox::Jukebox;
 
-        /// PORT-STUB: the block access hooks. The context pointer of the Zig
-        /// version cannot be stored inside `AppState` in safe Rust, so the
-        /// hooks are inert markers and the ported callback functions are plain
-        /// functions over `&mut AppState`.
-        #[derive(Clone, Copy, Default)]
-        pub struct Access;
-
-        #[derive(Clone, Copy)]
-        pub enum AuxSfx {
-            dispenser_dispense = 1000,
-            dispenser_fail = 1001,
-            dispenser_launch = 1002,
-            door_toggle = 1003,
-            fizz = 1004,
-            record_play = 1005,
-            dispenser_smoke = 2000,
-            block_break = 2001,
-        }
-
-        #[derive(Clone, Copy, Default)]
-        pub struct AuxSfxSink;
-
-        #[derive(Clone, Copy, Default)]
-        pub struct NoteSink;
-
-        #[derive(Clone, Copy, Default)]
-        pub struct SoundSink;
-
-        #[derive(Default)]
-        pub struct Persistence {
-            pub io: Io,
-        }
-
-        pub struct World {
-            pub rand: JavaRandom,
-            pub time: i64,
-            pub weather: Weather,
-            pub difficulty: game::Difficulty,
-            pub has_sky: bool,
-            pub brightness: Vec<f32>,
-            pub persistence: Option<Persistence>,
-            pub access: Option<Access>,
-            pub sound_sink: Option<SoundSink>,
-            pub note_sink: Option<NoteSink>,
-            pub aux_sfx_sink: Option<AuxSfxSink>,
-            pub remote: bool,
-            pub pistons: std::collections::HashMap<BlockPos, Piston>,
-            pub signs: std::collections::HashMap<BlockPos, sign::Sign>,
-            pub chunks: std::collections::HashMap<ChunkCoord, Chunk>,
-            blocks: std::collections::HashMap<BlockPos, (Block, u8)>,
-            furnaces: std::collections::HashMap<BlockPos, furnace::Furnace>,
-            dispensers: std::collections::HashMap<BlockPos, dispenser::Dispenser>,
-            chests: std::collections::HashMap<BlockPos, chest::Chest>,
-            maps: std::collections::HashMap<i16, map::MapData>,
-            next_map_id: i16,
-            time_ticks: i64,
-            decorate_calls: usize,
-        }
-
-        impl Default for World {
-            fn default() -> World {
-                World {
-                    rand: JavaRandom::new(0),
-                    time: 0,
-                    weather: Weather::default(),
-                    difficulty: game::Difficulty::Normal,
-                    has_sky: true,
-                    brightness: Vec::new(),
-                    persistence: None,
-                    access: None,
-                    sound_sink: None,
-                    note_sink: None,
-                    aux_sfx_sink: None,
-                    remote: false,
-                    pistons: std::collections::HashMap::new(),
-                    signs: std::collections::HashMap::new(),
-                    chunks: std::collections::HashMap::new(),
-                    blocks: std::collections::HashMap::new(),
-                    furnaces: std::collections::HashMap::new(),
-                    dispensers: std::collections::HashMap::new(),
-                    chests: std::collections::HashMap::new(),
-                    maps: std::collections::HashMap::new(),
-                    next_map_id: 0,
-                    time_ticks: 0,
-                    decorate_calls: 0,
-                }
+        /// Convert a real world stack into the app's carried-stack type.
+        pub fn toAppStack(stack: rosebed_world::stack_shim::Stack) -> Stack {
+            Stack {
+                id: match stack.id {
+                    rosebed_world::stack_shim::Id::Block(id) => StackId::Block(id),
+                    rosebed_world::stack_shim::Id::Item(id) => StackId::Item(id),
+                },
+                count: stack.count,
+                meta: stack.meta,
             }
         }
 
-        #[derive(Clone, Copy, PartialEq, Eq)]
-        pub enum DecorateStep {
-            generated,
-            decorated,
+        /// Convert an app stack into the real world stack type.
+        pub fn fromAppStack(stack: Stack) -> rosebed_world::stack_shim::Stack {
+            rosebed_world::stack_shim::Stack {
+                id: match stack.id {
+                    StackId::Block(id) => rosebed_world::stack_shim::Id::Block(id),
+                    StackId::Item(id) => rosebed_world::stack_shim::Id::Item(id),
+                },
+                count: stack.count,
+                meta: stack.meta,
+            }
         }
 
-        impl World {
-            pub fn init(_gpa: Gpa) -> World {
-                World::default()
-            }
+        /// Convert a real world tile stack into the app's carried-stack type.
+        pub fn toAppStacks<const N: usize>(
+            items: &[Option<rosebed_world::stack_shim::Stack>; N],
+        ) -> Vec<Option<Stack>> {
+            items.iter().map(|stack| stack.map(toAppStack)).collect()
+        }
 
-            pub fn isDecorated(&self, _chunk_x: i32, _chunk_z: i32) -> bool {
-                true
-            }
-
-            pub fn stepDecorate(
+        /// Zig-era method names over the real `World` API.
+        pub trait WorldExt {
+            fn getBlock(&self, pos: BlockPos) -> Block;
+            fn getBlockMetadata(&self, pos: BlockPos) -> u8;
+            fn setBlockWithNotify(&mut self, pos: BlockPos, id: Block) -> Result<()>;
+            fn setBlockAndMetadataWithNotify(
                 &mut self,
-                _generator: &mut Generator,
-                _chunk_x: i32,
-                _chunk_z: i32,
-            ) -> Result<DecorateStep> {
-                self.decorate_calls += 1;
-                Ok(DecorateStep::decorated)
+                pos: BlockPos,
+                id: Block,
+                meta: u8,
+            ) -> Result<()>;
+            fn setBlockMetadataWithNotify(&mut self, pos: BlockPos, meta: u8) -> Result<()>;
+            fn getChunk(&self, chunk_x: i32, chunk_z: i32) -> Option<&Chunk>;
+            fn playSoundEffect(&mut self, at: Vec3, sound: assets::Sound, volume: f32, pitch: f32);
+            fn playFizzAt(&mut self, pos: BlockPos);
+            fn playAuxSfx(&mut self, effect: AuxSfx, pos: BlockPos, data: i32);
+            fn onBlockHit(&mut self, pos: BlockPos, face: Side);
+            fn removeSign(&mut self, pos: BlockPos) -> Option<sign::Sign>;
+            fn removeNote(&mut self, pos: BlockPos) -> Option<note::Note>;
+            fn removeFurnace(&mut self, pos: BlockPos) -> Option<furnace::Furnace>;
+            fn removeDispenser(&mut self, pos: BlockPos) -> Option<dispenser::Dispenser>;
+            fn removeJukebox(&mut self, pos: BlockPos) -> Option<Jukebox>;
+            fn addFurnace(&mut self, pos: BlockPos) -> Result<&mut furnace::Furnace>;
+            fn addDispenser(&mut self, pos: BlockPos) -> Result<&mut dispenser::Dispenser>;
+            fn addChest(&mut self, pos: BlockPos) -> Result<&mut chest::Chest>;
+            fn addSign(&mut self, pos: BlockPos) -> Result<&mut sign::Sign>;
+            fn chestIsBlocked(&mut self, pos: BlockPos) -> bool;
+            fn chestPairAt(&mut self, pos: BlockPos) -> ChestPair;
+            fn chestAt(&mut self, pos: BlockPos) -> Option<&mut chest::Chest>;
+            fn dispenserAt(&mut self, pos: BlockPos) -> Option<&mut dispenser::Dispenser>;
+            fn furnaceAt(&mut self, pos: BlockPos) -> Option<&mut furnace::Furnace>;
+            fn signAt(&mut self, pos: BlockPos) -> Option<&mut sign::Sign>;
+            fn canPlaceChestAt(&mut self, pos: BlockPos) -> bool;
+            fn saveDirtyMaps(&mut self) -> Result<()>;
+            fn saveLoadedChunks(&mut self) -> Result<()>;
+            fn beginSaveRound(&mut self);
+            fn saveQueuedChunks(&mut self, limit: usize) -> Result<usize>;
+            fn mapData(&mut self, id: i16) -> Result<&mut map::MapData>;
+            fn nextMapId(&mut self) -> Result<i16>;
+            fn setTime(&mut self, time: i64);
+            fn celestialAngle(&self, partial: f32) -> f64;
+            fn findTopSolidBlock(&self, x: i32, z: i32) -> i32;
+            fn biomeAt(&self, x: i32, z: i32) -> rosebed_worldgen::biome::Biome;
+            fn isDecorated(&self, chunk_x: i32, chunk_z: i32) -> bool;
+            fn stepDecorate(
+                &mut self,
+                generator: &mut Generator,
+                chunk_x: i32,
+                chunk_z: i32,
+            ) -> DecorateStep;
+            fn ensureDecorated(&mut self, generator: &mut Generator, chunk_x: i32, chunk_z: i32);
+            fn tick(&mut self);
+        }
+
+        impl WorldExt for World {
+            fn getBlock(&self, pos: BlockPos) -> Block {
+                self.get_block(pos)
             }
 
-            pub fn ensureDecorated(
-                &mut self,
-                _generator: &mut Generator,
-                _chunk_x: i32,
-                _chunk_z: i32,
-            ) -> Result<()> {
+            fn getBlockMetadata(&self, pos: BlockPos) -> u8 {
+                self.get_block_metadata(pos)
+            }
+
+            fn setBlockWithNotify(&mut self, pos: BlockPos, id: Block) -> Result<()> {
+                self.set_block_with_notify(pos, id);
                 Ok(())
             }
 
-            pub fn getBlock(&self, pos: BlockPos) -> Block {
-                // PORT-STUB: unset terrain is a flat sand world so the ported
-                // spawn search terminates; generated worlds come from the real
-                // generator once it is ported.
-                self.blocks
-                    .get(&pos)
-                    .map(|(id, _)| *id)
-                    .unwrap_or(if pos.y < 64 { Block::SAND } else { Block::AIR })
-            }
-
-            pub fn getBlockMetadata(&self, pos: BlockPos) -> u8 {
-                self.blocks.get(&pos).map(|(_, meta)| *meta).unwrap_or(0)
-            }
-
-            pub fn setBlockWithNotify(&mut self, pos: BlockPos, id: Block) -> Result<()> {
-                self.blocks.insert(pos, (id, 0));
-                Ok(())
-            }
-
-            pub fn setBlockAndMetadataWithNotify(
+            fn setBlockAndMetadataWithNotify(
                 &mut self,
                 pos: BlockPos,
                 id: Block,
                 meta: u8,
             ) -> Result<()> {
-                self.blocks.insert(pos, (id, meta));
+                self.set_block_and_metadata_with_notify(pos, id, meta);
                 Ok(())
             }
 
-            pub fn setBlockMetadataWithNotify(&mut self, pos: BlockPos, meta: u8) -> Result<()> {
-                let id = self.getBlock(pos);
-                self.blocks.insert(pos, (id, meta));
+            fn setBlockMetadataWithNotify(&mut self, pos: BlockPos, meta: u8) -> Result<()> {
+                self.set_block_metadata_with_notify(pos, meta);
                 Ok(())
             }
 
-            pub fn getChunk(&self, chunk_x: i32, chunk_z: i32) -> Option<&Chunk> {
-                self.chunks.get(&ChunkCoord { x: chunk_x, z: chunk_z })
+            fn getChunk(&self, chunk_x: i32, chunk_z: i32) -> Option<&Chunk> {
+                self.get_chunk(chunk_x, chunk_z)
             }
 
-            pub fn playSoundEffect(
+            fn playSoundEffect(&mut self, at: Vec3, sound: assets::Sound, volume: f32, pitch: f32) {
+                self.play_sound_effect(
+                    at,
+                    rosebed_world::assets_shim::Sound { key: sound.0 },
+                    volume,
+                    pitch,
+                );
+            }
+
+            fn playFizzAt(&mut self, pos: BlockPos) {
+                self.play_fizz_at(pos);
+            }
+
+            fn playAuxSfx(&mut self, effect: AuxSfx, pos: BlockPos, data: i32) {
+                self.play_aux_sfx(effect, pos, data);
+            }
+
+            fn onBlockHit(&mut self, pos: BlockPos, face: Side) {
+                self.on_block_hit(pos, face);
+            }
+
+            fn removeSign(&mut self, pos: BlockPos) -> Option<sign::Sign> {
+                self.remove_sign(pos)
+            }
+
+            fn removeNote(&mut self, pos: BlockPos) -> Option<note::Note> {
+                self.remove_note(pos)
+            }
+
+            fn removeFurnace(&mut self, pos: BlockPos) -> Option<furnace::Furnace> {
+                self.remove_furnace(pos)
+            }
+
+            fn removeDispenser(&mut self, pos: BlockPos) -> Option<dispenser::Dispenser> {
+                self.remove_dispenser(pos)
+            }
+
+            fn removeJukebox(&mut self, pos: BlockPos) -> Option<Jukebox> {
+                self.remove_jukebox(pos)
+            }
+
+            fn addFurnace(&mut self, pos: BlockPos) -> Result<&mut furnace::Furnace> {
+                Ok(self.add_furnace(pos))
+            }
+
+            fn addDispenser(&mut self, pos: BlockPos) -> Result<&mut dispenser::Dispenser> {
+                Ok(self.add_dispenser(pos))
+            }
+
+            fn addChest(&mut self, pos: BlockPos) -> Result<&mut chest::Chest> {
+                Ok(self.add_chest(pos))
+            }
+
+            fn addSign(&mut self, pos: BlockPos) -> Result<&mut sign::Sign> {
+                Ok(self.add_sign(pos))
+            }
+
+            fn chestIsBlocked(&mut self, pos: BlockPos) -> bool {
+                self.chest_is_blocked(pos)
+            }
+
+            fn chestPairAt(&mut self, pos: BlockPos) -> ChestPair {
+                self.chest_pair_at(pos)
+            }
+
+            fn chestAt(&mut self, pos: BlockPos) -> Option<&mut chest::Chest> {
+                self.chest_at(pos)
+            }
+
+            fn dispenserAt(&mut self, pos: BlockPos) -> Option<&mut dispenser::Dispenser> {
+                self.dispenser_at(pos)
+            }
+
+            fn furnaceAt(&mut self, pos: BlockPos) -> Option<&mut furnace::Furnace> {
+                self.furnace_at(pos)
+            }
+
+            fn signAt(&mut self, pos: BlockPos) -> Option<&mut sign::Sign> {
+                self.sign_at(pos)
+            }
+
+            fn canPlaceChestAt(&mut self, pos: BlockPos) -> bool {
+                self.can_place_chest_at(pos)
+            }
+
+            fn saveDirtyMaps(&mut self) -> Result<()> {
+                self.save_dirty_maps().map_err(|_| Error::Io)
+            }
+
+            fn saveLoadedChunks(&mut self) -> Result<()> {
+                self.save_loaded_chunks().map_err(|_| Error::Io)
+            }
+
+            fn beginSaveRound(&mut self) {
+                self.begin_save_round();
+            }
+
+            fn saveQueuedChunks(&mut self, limit: usize) -> Result<usize> {
+                self.save_queued_chunks(limit).map_err(|_| Error::Io)
+            }
+
+            fn mapData(&mut self, id: i16) -> Result<&mut map::MapData> {
+                Ok(self.map_data(id))
+            }
+
+            fn nextMapId(&mut self) -> Result<i16> {
+                Ok(self.next_map_id())
+            }
+
+            fn setTime(&mut self, time: i64) {
+                self.set_time(time);
+            }
+
+            fn celestialAngle(&self, partial: f32) -> f64 {
+                self.celestial_angle(partial) as f64
+            }
+
+            fn findTopSolidBlock(&self, x: i32, z: i32) -> i32 {
+                self.find_top_solid_block(x, z)
+            }
+
+            fn biomeAt(&self, x: i32, z: i32) -> rosebed_worldgen::biome::Biome {
+                self.biome_at(x, z)
+            }
+
+            fn isDecorated(&self, chunk_x: i32, chunk_z: i32) -> bool {
+                self.is_decorated(chunk_x, chunk_z)
+            }
+
+            fn stepDecorate(
                 &mut self,
-                _at: Vec3,
-                _sound: assets::Sound,
-                _volume: f32,
-                _pitch: f32,
-            ) {
+                generator: &mut Generator,
+                chunk_x: i32,
+                chunk_z: i32,
+            ) -> DecorateStep {
+                self.step_decorate(generator, chunk_x, chunk_z)
             }
 
-            pub fn playFizzAt(&mut self, _pos: BlockPos) {}
-
-            pub fn playAuxSfx(&mut self, _effect: AuxSfx, _pos: BlockPos, _data: i32) {}
-
-            pub fn onBlockHit(&mut self, _pos: BlockPos, _face: Side) {}
-
-            pub fn removeSign(&mut self, pos: BlockPos) -> Option<sign::Sign> {
-                self.signs.remove(&pos)
+            fn ensureDecorated(&mut self, generator: &mut Generator, chunk_x: i32, chunk_z: i32) {
+                self.ensure_decorated(generator, chunk_x, chunk_z);
             }
 
-            pub fn removeNote(&mut self, _pos: BlockPos) -> Option<Block> {
-                None
-            }
-
-            pub fn removeFurnace(&mut self, pos: BlockPos) -> Option<furnace::Furnace> {
-                self.furnaces.remove(&pos)
-            }
-
-            pub fn removeDispenser(&mut self, pos: BlockPos) -> Option<dispenser::Dispenser> {
-                self.dispensers.remove(&pos)
-            }
-
-            pub fn removeJukebox(&mut self, _pos: BlockPos) -> Option<Jukebox> {
-                None
-            }
-
-            pub fn addFurnace(&mut self, pos: BlockPos) -> Result<&mut furnace::Furnace> {
-                Ok(self.furnaces.entry(pos).or_default())
-            }
-
-            pub fn addDispenser(&mut self, pos: BlockPos) -> Result<&mut dispenser::Dispenser> {
-                Ok(self.dispensers.entry(pos).or_default())
-            }
-
-            pub fn addChest(&mut self, pos: BlockPos) -> Result<&mut chest::Chest> {
-                Ok(self.chests.entry(pos).or_insert_with(chest::Chest::new))
-            }
-
-            pub fn addSign(&mut self, pos: BlockPos) -> Result<&mut sign::Sign> {
-                Ok(self.signs.entry(pos).or_default())
-            }
-
-            pub fn chestIsBlocked(&self, _pos: BlockPos) -> bool {
-                false
-            }
-
-            pub fn chestPairAt(&self, pos: BlockPos) -> ChestPair {
-                ChestPair {
-                    upper: pos,
-                    lower: None,
-                }
-            }
-
-            pub fn chestAt(&mut self, pos: BlockPos) -> Option<&mut chest::Chest> {
-                self.chests.get_mut(&pos)
-            }
-
-            pub fn dispenserAt(&mut self, pos: BlockPos) -> Option<&mut dispenser::Dispenser> {
-                self.dispensers.get_mut(&pos)
-            }
-
-            pub fn furnaceAt(&mut self, pos: BlockPos) -> Option<&mut furnace::Furnace> {
-                self.furnaces.get_mut(&pos)
-            }
-
-            pub fn signAt(&mut self, pos: BlockPos) -> Option<&mut sign::Sign> {
-                self.signs.get_mut(&pos)
-            }
-
-            pub fn canPlaceChestAt(&self, _pos: BlockPos) -> bool {
-                true
-            }
-
-            pub fn saveDirtyMaps(&mut self) -> Result<()> {
-                Ok(())
-            }
-
-            pub fn saveLoadedChunks(&mut self) -> Result<()> {
-                Ok(())
-            }
-
-            pub fn beginSaveRound(&mut self) -> Result<()> {
-                Ok(())
-            }
-
-            pub fn saveQueuedChunks(&mut self, _limit: usize) -> Result<usize> {
-                Ok(0)
-            }
-
-            pub fn mapData(&mut self, id: i16) -> Result<&mut map::MapData> {
-                Ok(self.maps.entry(id).or_insert_with(|| map::MapData::new(id)))
-            }
-
-            pub fn nextMapId(&mut self) -> Result<i16> {
-                self.next_map_id += 1;
-                Ok(self.next_map_id)
-            }
-
-            pub fn setTime(&mut self, time: i64) {
-                self.time = time;
-            }
-
-            pub fn celestialAngle(&self, partial: f32) -> f64 {
-                let _ = partial;
-                let day = self.time.rem_euclid(24000) as f64 + 0.5;
-                (day / 24000.0 - 0.25) * 2.0 * std::f64::consts::PI
-            }
-
-            pub fn findTopSolidBlock(&self, _x: i32, _z: i32) -> i32 {
-                64
-            }
-
-            pub fn biomeAt(&self, _x: i32, _z: i32) -> Biome {
-                Biome
-            }
-
-            pub fn tick(&mut self) {
-                self.time_ticks += 1;
-            }
-        }
-
-        // Adapts the app's world to the interface `rosebed-block` hooks expect.
-        impl rosebed_block::world::WorldAccess for World {
-            fn set_block_with_notify(&mut self, pos: BlockPos, block: Block) {
-                let _ = World::setBlockWithNotify(self, pos, block);
-            }
-        }
-
-        pub struct ChestPair {
-            pub upper: BlockPos,
-            pub lower: Option<BlockPos>,
-        }
-
-        pub struct Jukebox {
-            pub record: Option<Item>,
-        }
-
-        #[derive(Clone, Copy)]
-        pub struct Biome;
-
-        impl Biome {
-            pub fn canSpawnLightningBolt(self) -> bool {
-                true
+            fn tick(&mut self) {
+                self.tick_weather();
+                self.tick_updates();
+                self.tick_furnaces();
+                self.tick_pistons();
             }
         }
     }
@@ -1972,11 +1919,12 @@ pub mod shim {
     /// (`rosebed-inventory`); the Zig-era names are kept by `InventoryExt`.
     ///
     /// PORT-STUB: `Level`, `Player`, `Entities` and the entity/mob/window
-    /// helpers. Their real crates (`rosebed-level`, `rosebed-player`,
-    /// `rosebed-entities`) are each written against `rosebed-world`'s `World`
-    /// and `rosebed-entity`'s `Entity`, so adopting them here is blocked on
-    /// the `World` migration above; they stay local adapters over the real
-    /// Block/Item/Stack/Inventory types until then.
+    /// helpers. `rosebed-world`'s `World` is migrated, but the real
+    /// `rosebed-level` is written against `rosebed-player`'s `Player`
+    /// (`Rc<RefCell<..>>` roster) and `rosebed-entities`' `Entities`, so
+    /// adopting it means migrating Player and Entities in the same step; they
+    /// stay local adapters over the real Block/Item/Stack/Inventory types
+    /// until then.
     ///
     /// PORT-STUB: `achievements`, `stats`, `stats_file`, `options_file` and
     /// `Settings` - the real `rosebed-achievements`, `rosebed-stats` and
@@ -2377,15 +2325,10 @@ pub mod shim {
                 for entry in real_entries {
                     entries.push(world::save::InventoryEntry {
                         slot: entry.slot,
-                        stack: if entry.count == 0 {
-                            None
-                        } else {
-                            Some(Stack {
-                                id: StackId::from_numeric(entry.id),
-                                count: entry.count,
-                                meta: entry.damage as u16,
-                            })
-                        },
+                        id: entry.id,
+                        count: entry.count,
+                        damage: entry.damage,
+                        key: entry.key,
                     });
                 }
                 Ok(())
@@ -2394,15 +2337,12 @@ pub mod shim {
             fn loadSaveEntries(&mut self, entries: &[world::save::InventoryEntry]) {
                 let real_entries: Vec<rosebed_inventory::inventory::InventoryEntry> = entries
                     .iter()
-                    .filter_map(|entry| {
-                        let stack = entry.stack?;
-                        Some(rosebed_inventory::inventory::InventoryEntry {
-                            slot: entry.slot,
-                            id: stack.id.numeric(),
-                            count: stack.count,
-                            damage: stack.meta as i16,
-                            key: stack.id.key(),
-                        })
+                    .map(|entry| rosebed_inventory::inventory::InventoryEntry {
+                        slot: entry.slot,
+                        id: entry.id,
+                        count: entry.count,
+                        damage: entry.damage,
+                        key: entry.key,
                     })
                     .collect();
                 self.load_save_entries(&real_entries);
@@ -2489,7 +2429,7 @@ pub mod shim {
                 self.count = self.slots.len();
             }
 
-            pub fn addStore(&mut self, store: &mut Vec<Option<ItemStack>>, _kind: world::block::Block) {
+            pub fn addStore(&mut self, store: &[Option<ItemStack>], _kind: world::block::Block) {
                 self.store_count = store.len();
                 for stack in store.iter() {
                     self.slots.push(WindowSlot {
@@ -5319,7 +5259,7 @@ pub mod shim {
                 _world: &World,
                 _colorizer: &Colorizer,
                 _pos: &BlockPos,
-                _piston: &world::Piston,
+                _piston: &world::piston::Moving,
                 _partial: f32,
             ) -> Result<()> {
                 Ok(())
@@ -7507,7 +7447,7 @@ pub struct AppState {
     io: Io,
     base_path: String,
     base_dir: Dir,
-    saves_dir: Dir,
+    saves_dir: std::path::PathBuf,
     packs_dir: Dir,
     packs: Vec<render::texture_pack::Pack>,
     pack_thumbnails: Vec<render::Atlas>,
@@ -7663,12 +7603,12 @@ fn ensure_chunks_around_player(app_state: &mut AppState) -> Result<()> {
                 &mut app_state.level.generator,
                 entry.coord.x,
                 entry.coord.z,
-            )?;
+            );
 
             app_state.chunk_stream_cost_ns =
                 sdl3::timer::get_nanoseconds_since_init().wrapping_sub(started);
             app_state.chunk_streamed_this_frame = true;
-            if step != world::DecorateStep::generated {
+            if step != world::DecorateStep::Generated {
                 break;
             }
         }
@@ -7803,7 +7743,7 @@ pub fn init(_init_data: sdl3::Init) -> Result<(AppState, sdl3::AppResult)> {
         sdl3::filesystem::get_base_path()?.to_string_lossy().into_owned()
     };
     let base_dir = Dir;
-    let saves_dir = world::save::openSavesDir(io, base_dir)?;
+    let saves_dir = world::save::openSavesDir(std::path::Path::new(&base_path))?;
     let packs_dir = render::texture_pack::open(io, base_dir)?;
 
     let mut app_state = AppState {
@@ -7821,7 +7761,7 @@ pub fn init(_init_data: sdl3::Init) -> Result<(AppState, sdl3::AppResult)> {
         font: render::Font,
         shader: render::Shader,
         level: game::Level {
-            world_map: world::World::init(gpa),
+            world_map: world::World::init(),
             ..Default::default()
         },
         chunks: render::ChunkRenderer,
@@ -7904,7 +7844,7 @@ pub fn init(_init_data: sdl3::Init) -> Result<(AppState, sdl3::AppResult)> {
         create_state: render::screen::create_world::State::default(),
         multiplayer_state: render::screen::multiplayer::State::default(),
         loading: Loading::default(),
-        dimension: world::Dimension::overworld,
+        dimension: world::Dimension::Overworld,
         needs_spawn: false,
         pending_portal: false,
         ticks_since_save: 0,
@@ -7991,7 +7931,7 @@ pub fn init(_init_data: sdl3::Init) -> Result<(AppState, sdl3::AppResult)> {
     }
 
     app_state.level.generator =
-        world::Generator::init(gpa, world::Dimension::overworld, 0)?;
+        world::Generator::init(gpa, world::Dimension::Overworld, 0)?;
 
     Ok((app_state, sdl3::AppResult::Run))
 }
@@ -8215,14 +8155,6 @@ fn play_note(
 const note_particle_lift: f64 = 1.2;
 const note_tone_span: f32 = 24.0;
 
-fn note_sink(_app_state: &mut AppState) -> world::NoteSink {
-    world::NoteSink
-}
-
-fn world_access(_app_state: &mut AppState) -> world::Access {
-    world::Access
-}
-
 fn click_sound(app_state: &mut AppState) {
     if let Some(sound) = &mut app_state.sound {
         let _ = sound.playSoundFx(assets::sounds::random::click, 1.0, 1.0);
@@ -8236,24 +8168,20 @@ fn portal_sound(app_state: &mut AppState, name: assets::Sound) {
     }
 }
 
-fn aux_sfx_sink(_app_state: &mut AppState) -> world::AuxSfxSink {
-    world::AuxSfxSink
-}
-
 fn play_aux_sfx(app_state: &mut AppState, effect: world::AuxSfx, pos: BlockPos, data: i32) {
     let world_map = &mut app_state.level.world_map;
 
     match effect {
-        world::AuxSfx::dispenser_dispense => {
+        world::AuxSfx::DispenserDispense => {
             world_map.playSoundEffect(pos.to_vec3(), assets::sounds::random::click, 1.0, 1.0)
         }
-        world::AuxSfx::dispenser_fail => {
+        world::AuxSfx::DispenserFail => {
             world_map.playSoundEffect(pos.to_vec3(), assets::sounds::random::click, 1.0, 1.2)
         }
-        world::AuxSfx::dispenser_launch => {
+        world::AuxSfx::DispenserLaunch => {
             world_map.playSoundEffect(pos.to_vec3(), assets::sounds::random::bow, 1.0, 1.2)
         }
-        world::AuxSfx::door_toggle => {
+        world::AuxSfx::DoorToggle => {
             let sound = if world_map.rand.next_double() < 0.5 {
                 assets::sounds::random::door_open
             } else {
@@ -8262,8 +8190,8 @@ fn play_aux_sfx(app_state: &mut AppState, effect: world::AuxSfx, pos: BlockPos, 
             let pitch = world_map.rand.next_float() * 0.1 + 0.9;
             world_map.playSoundEffect(pos.center(), sound, 1.0, pitch);
         }
-        world::AuxSfx::fizz => world_map.playFizzAt(pos),
-        world::AuxSfx::record_play => {
+        world::AuxSfx::Fizz => world_map.playFizzAt(pos),
+        world::AuxSfx::RecordPlay => {
             let record: Option<world::Item> = if data > 0 && data <= u16::MAX as i32 {
                 Some(world::Item::from_raw(data as u16))
             } else {
@@ -8274,7 +8202,7 @@ fn play_aux_sfx(app_state: &mut AppState, effect: world::AuxSfx, pos: BlockPos, 
                 let _ = sound.playStreaming(name, pos.to_vec3(), 1.0);
             }
         }
-        world::AuxSfx::dispenser_smoke => {
+        world::AuxSfx::DispenserSmoke => {
             let dx: f64 = (data.rem_euclid(3) - 1) as f64;
             let dz: f64 = ((data / 3).rem_euclid(3) - 1) as f64;
             let muzzle = Vec3::new(
@@ -8290,7 +8218,7 @@ fn play_aux_sfx(app_state: &mut AppState, effect: world::AuxSfx, pos: BlockPos, 
                 &mut app_state.level.world_map.rand,
             );
         }
-        world::AuxSfx::block_break => {
+        world::AuxSfx::BlockBreak => {
             let _ = break_effect(app_state, pos, data);
         }
     }
@@ -8321,9 +8249,7 @@ fn break_effect(app_state: &mut AppState, pos: BlockPos, data: i32) -> Result<()
     Ok(())
 }
 
-fn sound_sink(_app_state: &mut AppState) -> world::SoundSink {
-    world::SoundSink
-}
+fn sound_sink_removed() {}
 
 fn within_earshot(at: Vec3, listener: Vec3, volume: f32) -> bool {
     let radius: f64 = audio::Manager::fade_distance as f64
@@ -8400,7 +8326,7 @@ fn break_block(app_state: &mut AppState, pos: BlockPos, block_id: world::Block) 
     app_state
         .level
         .world_map
-        .playAuxSfx(world::AuxSfx::block_break, pos, effect_data);
+        .playAuxSfx(world::AuxSfx::BlockBreak, pos, effect_data);
 
     if let Some(link) = app_state.link.as_mut() {
         link.connection.reportDig(app_state.gpa, pos, 1)?;
@@ -8478,7 +8404,7 @@ fn spill_furnace(app_state: &mut AppState, pos: BlockPos) -> Result<()> {
             Some(stack) => *stack,
             None => continue,
         };
-        spawn_dropped_item(app_state, pos, stack)?;
+        spawn_dropped_item(app_state, pos, world::toAppStack(stack))?;
     }
     Ok(())
 }
@@ -8500,7 +8426,7 @@ fn spill_dispenser(app_state: &mut AppState, pos: BlockPos) -> Result<()> {
             Some(stack) => *stack,
             None => continue,
         };
-        spawn_dropped_item(app_state, pos, stack)?;
+        spawn_dropped_item(app_state, pos, world::toAppStack(stack))?;
     }
     Ok(())
 }
@@ -8587,19 +8513,22 @@ fn current_window(app_state: &mut AppState) -> game::Window {
     let mut window: game::Window = game::Window::default();
 
     if let Some(fire) = opened_furnace(app_state) {
-        window.add(game::AddSlot::new(&fire.input));
-        window.add(game::AddSlot::new(&fire.fuel));
-        window.add(game::AddSlot::new(&fire.output).kind(game::SlotKind::output));
+        let input = fire.input.map(world::toAppStack);
+        let fuel = fire.fuel.map(world::toAppStack);
+        let output = fire.output.map(world::toAppStack);
+        window.add(game::AddSlot::new(&input));
+        window.add(game::AddSlot::new(&fuel));
+        window.add(game::AddSlot::new(&output).kind(game::SlotKind::output));
         window.store_count = window.count;
-    } else if let Some(mut open) = opened_chest(app_state) {
-        window.addStore(&mut open.upper.items, world::Block::CHEST);
-        if let Some(mut lower) = open.lower {
-            window.addStore(&mut lower.items, world::Block::CHEST);
+    } else if let Some(open) = opened_chest(app_state) {
+        window.addStore(&world::toAppStacks(&open.upper.items), world::Block::CHEST);
+        if let Some(lower) = open.lower {
+            window.addStore(&world::toAppStacks(&lower.items), world::Block::CHEST);
         }
-    } else if let Some(mut trap) = opened_dispenser(app_state) {
-        window.addStore(&mut trap.items, world::Block::CHEST);
-    } else if let Some(mut cart) = opened_minecart(app_state) {
-        window.addStore(&mut cart.items, world::Block::CHEST);
+    } else if let Some(trap) = opened_dispenser(app_state) {
+        window.addStore(&world::toAppStacks(&trap.items), world::Block::CHEST);
+    } else if let Some(cart) = opened_minecart(app_state) {
+        window.addStore(&cart.items, world::Block::CHEST);
     } else if app_state.workbench_open {
         window.addGrid(&mut app_state.workbench_grid, game::Window::workbench_side);
     } else {
@@ -8640,7 +8569,7 @@ fn mint_crafted_map(app_state: &mut AppState, window: &mut game::Window) -> Resu
     data.center_x = math_util::floor_double(app_state.player.base.position.x);
     data.center_z = math_util::floor_double(app_state.player.base.position.z);
     data.scale = world::map::default_scale;
-    data.dimension = app_state.dimension;
+    data.dimension = world::map::mapDimension(app_state.dimension);
     data.markDirty();
     Ok(())
 }
@@ -9030,7 +8959,7 @@ fn step_pause_save(app_state: &mut AppState) -> Result<()> {
     }
     if app_state.pause_save_frames == 0 {
         save_level(app_state)?;
-        app_state.level.world_map.beginSaveRound()?;
+        app_state.level.world_map.beginSaveRound();
     }
     app_state.pause_save_frames += 1;
     app_state.pause_saving = app_state
@@ -9524,9 +9453,7 @@ fn quit_to_title(app_state: &mut AppState) -> Result<()> {
 }
 
 fn refresh_world_list(app_state: &mut AppState) -> Result<()> {
-    let summaries = std::mem::take(&mut app_state.summaries);
-    world::save::freeList(app_state.gpa, summaries);
-    app_state.summaries = world::save::list(app_state.gpa, app_state.io, app_state.saves_dir)?;
+    app_state.summaries = world::save::list(&app_state.saves_dir)?;
     app_state.selected_world = None;
     app_state.list_scroll = 0.0;
     Ok(())
@@ -9583,11 +9510,11 @@ fn connect_to_server(app_state: &mut AppState) -> Result<()> {
     let address = render::screen::multiplayer::parseAddress(typed.as_bytes());
 
     close_world(app_state);
-    app_state.level.world_map.access = Some(world_access(app_state));
-    app_state.level.world_map.sound_sink = Some(sound_sink(app_state));
-    app_state.level.world_map.note_sink = Some(note_sink(app_state));
-    app_state.level.world_map.aux_sfx_sink = Some(aux_sfx_sink(app_state));
-    app_state.level.world_map.remote = true;
+    // PORT-STUB: the real world's `access`/`sound_sink`/`note_sink`/`aux_sfx_sink`
+    // are raw function-pointer hooks; storing callbacks that capture
+    // `&mut AppState` in them is not expressible in safe Rust, so they stay
+    // unset (the app's sound and mesh updates run from its own tick code).
+
     app_state.player = player_at_spawn();
     app_state
         .level
@@ -9840,17 +9767,18 @@ fn player_state(
         motion: app_state.player.base.motion,
         yaw: app_state.player.yaw,
         pitch: app_state.player.pitch,
-        dimension: app_state.dimension,
+        dimension: world::save::toGeneratorDimension(app_state.dimension),
         fall_distance: app_state.player.fall_distance,
-        fire: app_state.player.fire,
-        air: app_state.player.air,
+        fire: app_state.player.fire as i16,
+        air: app_state.player.air as i16,
         on_ground: app_state.player.base.on_ground,
-        health: app_state.player.health,
-        hurt_time: app_state.player.hurt_time,
-        death_time: app_state.player.death_time,
+        health: app_state.player.health as i16,
+        hurt_time: app_state.player.hurt_time as i16,
+        death_time: app_state.player.death_time as i16,
+        attack_time: 0,
         spawn: app_state.player.spawn_point,
         sleeping: app_state.player.sleeping,
-        sleep_timer: app_state.player.sleep_timer,
+        sleep_timer: app_state.player.sleep_timer as i16,
         inventory: std::mem::take(entries),
     })
 }
@@ -9867,14 +9795,14 @@ fn apply_player_state(app_state: &mut AppState, state: world::save::PlayerState)
     app_state.player.prev_render_yaw = state.yaw;
     app_state.player.base.on_ground = state.on_ground;
     app_state.player.fall_distance = state.fall_distance;
-    app_state.player.fire = state.fire;
-    app_state.player.air = state.air;
-    app_state.player.health = state.health;
-    app_state.player.prev_health = state.health;
-    app_state.player.hurt_time = state.hurt_time;
-    app_state.player.death_time = state.death_time;
+    app_state.player.fire = state.fire as i32;
+    app_state.player.air = state.air as i32;
+    app_state.player.health = state.health as i32;
+    app_state.player.prev_health = state.health as i32;
+    app_state.player.hurt_time = state.hurt_time as i32;
+    app_state.player.death_time = state.death_time as i32;
     app_state.player.spawn_point = state.spawn;
-    app_state.player.sleep_timer = state.sleep_timer;
+    app_state.player.sleep_timer = state.sleep_timer as i32;
     if state.sleeping {
         app_state.player.sleeping = true;
         app_state.player.wake_pending = true;
@@ -9907,11 +9835,11 @@ fn save_level(app_state: &mut AppState) -> Result<()> {
     let mut entries: Vec<world::save::InventoryEntry> = Vec::new();
     let player = player_state(app_state, &mut entries)?;
 
-    let name = String::from_utf8_lossy(app_state.open_name.text()).into_owned();
+    let name = app_state.open_name.text().to_vec();
     let size_on_disk = app_state
         .save_handle
         .as_ref()
-        .map(|handle| handle.diskSize(app_state.io))
+        .map(|handle| handle.disk_size() as i64)
         .unwrap_or(0);
     let info: world::save::LevelInfo = world::save::LevelInfo {
         seed: app_state.level.generator.worldSeed(),
@@ -9927,7 +9855,7 @@ fn save_level(app_state: &mut AppState) -> Result<()> {
         player: Some(player),
     };
     if let Some(handle) = app_state.save_handle.as_mut() {
-        handle.writeLevel(app_state.gpa, app_state.io, &info)?;
+        handle.write_level(&info)?;
     }
     Ok(())
 }
@@ -9944,10 +9872,10 @@ fn close_world(app_state: &mut AppState) {
     drop_link(app_state);
     app_state.level.world_map.remote = false;
     app_state.freecam.leave();
-    app_state.dimension = world::Dimension::overworld;
+    app_state.dimension = world::Dimension::Overworld;
     app_state.pending_portal = false;
     if let Some(handle) = app_state.save_handle.as_mut() {
-        handle.close(app_state.gpa, app_state.io);
+        handle.close();
     }
     app_state.save_handle = None;
     app_state.level.closeWorld(app_state.gpa);
@@ -9967,12 +9895,13 @@ fn start_world(
     app_state.open_name.set(name);
 
     let folder = String::from_utf8_lossy(folder).into_owned();
-    app_state.save_handle = Some(world::save::open(app_state.io, app_state.saves_dir, &folder)?);
+    app_state.save_handle = Some(world::save::open(&app_state.saves_dir, &folder)?);
 
     let mut stored = app_state
         .save_handle
         .as_mut()
-        .and_then(|handle| handle.readLevel(app_state.gpa, app_state.io).ok());
+        .and_then(|handle| handle.read_level().ok());
+    let stored_player = stored.as_mut().and_then(|info| info.player.take());
 
     let level_seed = match &stored {
         Some(info) => info.seed,
@@ -9984,13 +9913,17 @@ fn start_world(
 
     app_state
         .level
-        .reseed(app_state.gpa, world::Dimension::overworld, level_seed)?;
+        .reseed(app_state.gpa, world::Dimension::Overworld, level_seed)?;
 
-    app_state.level.world_map.persistence = Some(world::Persistence { io: app_state.io });
-    app_state.level.world_map.access = Some(world_access(app_state));
-    app_state.level.world_map.sound_sink = Some(sound_sink(app_state));
-    app_state.level.world_map.note_sink = Some(note_sink(app_state));
-    app_state.level.world_map.aux_sfx_sink = Some(aux_sfx_sink(app_state));
+    // PORT-STUB: `rosebed-world`'s persistence handle is a raw `*mut Save` owned
+    // by the world; the app's save UI still uses its own `world::save` shim, so
+    // no handle is stored here this round.
+
+    // PORT-STUB: the real world's `access`/`sound_sink`/`note_sink`/`aux_sfx_sink`
+    // are raw function-pointer hooks; storing callbacks that capture
+    // `&mut AppState` in them is not expressible in safe Rust, so they stay
+    // unset (the app's sound and mesh updates run from its own tick code).
+
     app_state.player = player_at_spawn();
     app_state
         .level
@@ -10013,7 +9946,7 @@ fn start_world(
 
     app_state.needs_spawn = true;
     if let Some(info) = &stored {
-        app_state.open_name.set(info.name.as_bytes());
+        app_state.open_name.set(&info.name);
         app_state.level.world_map.time = info.time;
         app_state.level.world_map.weather = Weather {
             raining: info.raining,
@@ -10024,16 +9957,18 @@ fn start_world(
         };
         app_state.level.world_map.weather.settle();
         app_state.level.spawn = info.spawn;
-        if let Some(player) = &info.player {
-            apply_player_state(app_state, player.clone());
-            app_state.needs_spawn = false;
-            if player.dimension != world::Dimension::overworld {
-                enter_saved_dimension(app_state, player.dimension)?;
-            }
-        }
     } else {
         app_state.level.world_map.time = 0;
         app_state.level.spawn = find_initial_spawn(app_state)?;
+    }
+
+    if let Some(player) = stored_player {
+        let dimension = world::save::fromGeneratorDimension(player.dimension);
+        apply_player_state(app_state, player);
+        app_state.needs_spawn = false;
+        if dimension != world::Dimension::Overworld {
+            enter_saved_dimension(app_state, dimension)?;
+        }
     }
 
     let load_center: [i32; 2] = if app_state.needs_spawn {
@@ -10069,9 +10004,12 @@ fn enter_saved_dimension(app_state: &mut AppState, target: world::Dimension) -> 
 
     if app_state.save_handle.is_some() {
         if let Some(handle) = app_state.save_handle.as_mut() {
-            handle.useDimension(app_state.gpa, app_state.io, target)?;
+            handle.use_dimension(world::save::toGeneratorDimension(target))?;
         }
-        app_state.level.world_map.persistence = Some(world::Persistence { io: app_state.io });
+        // PORT-STUB: `rosebed-world`'s persistence handle is a raw `*mut Save` owned
+    // by the world; the app's save UI still uses its own `world::save` shim, so
+    // no handle is stored here this round.
+
     }
     app_state.level.world_map.brightness = world::light::brightnessTable(target.ambientLight());
     app_state.level.world_map.has_sky = target.hasSky();
@@ -10098,7 +10036,7 @@ fn step_loading(app_state: &mut AppState) -> Result<()> {
         app_state
             .level
             .world_map
-            .ensureDecorated(&mut app_state.level.generator, coord.x, coord.z)?;
+            .ensureDecorated(&mut app_state.level.generator, coord.x, coord.z);
         app_state.loading.next += 1;
         app_state.loading.done += 1;
         if sdl3::timer::get_nanoseconds_since_init().wrapping_sub(started) >= chunk_load_budget_ns {
@@ -10115,7 +10053,7 @@ fn first_uncovered_block(app_state: &mut AppState, x: i32, z: i32) -> Result<wor
         &mut app_state.level.generator,
         x.div_euclid(width),
         z.div_euclid(width),
-    )?;
+    );
 
     let mut y: i32 = 63;
     while app_state
@@ -10188,15 +10126,15 @@ fn place_player_at(app_state: &mut AppState, x: f64, y: f64, z: f64) {
 
 fn use_portal(app_state: &mut AppState) -> Result<()> {
     let target = app_state.dimension.other();
-    let scale = world::Dimension::nether.coordinateScale();
+    let scale = world::Dimension::Nether.coordinateScale();
 
     let from = app_state.player.base.position;
-    let x = if target == world::Dimension::nether {
+    let x = if target == world::Dimension::Nether {
         from.x / scale
     } else {
         from.x * scale
     };
-    let z = if target == world::Dimension::nether {
+    let z = if target == world::Dimension::Nether {
         from.z / scale
     } else {
         from.z * scale
@@ -10224,14 +10162,18 @@ fn switch_dimension(
 
     if app_state.save_handle.is_some() {
         if let Some(handle) = app_state.save_handle.as_mut() {
-            handle.useDimension(app_state.gpa, app_state.io, target)?;
+            handle.use_dimension(world::save::toGeneratorDimension(target))?;
         }
-        app_state.level.world_map.persistence = Some(world::Persistence { io: app_state.io });
+        // PORT-STUB: `rosebed-world`'s persistence handle is a raw `*mut Save` owned
+    // by the world; the app's save UI still uses its own `world::save` shim, so
+    // no handle is stored here this round.
+
     }
-    app_state.level.world_map.access = Some(world_access(app_state));
-    app_state.level.world_map.sound_sink = Some(sound_sink(app_state));
-    app_state.level.world_map.note_sink = Some(note_sink(app_state));
-    app_state.level.world_map.aux_sfx_sink = Some(aux_sfx_sink(app_state));
+    // PORT-STUB: the real world's `access`/`sound_sink`/`note_sink`/`aux_sfx_sink`
+    // are raw function-pointer hooks; storing callbacks that capture
+    // `&mut AppState` in them is not expressible in safe Rust, so they stay
+    // unset (the app's sound and mesh updates run from its own tick code).
+
     app_state.level.world_map.brightness = world::light::brightnessTable(target.ambientLight());
     app_state.level.world_map.has_sky = target.hasSky();
 
@@ -10247,7 +10189,7 @@ fn switch_dimension(
         total: ((spawn_load_radius * 2 + 1) * (spawn_load_radius * 2 + 1)) as usize,
         next: 0,
         center: [math_util::floor_double(x), math_util::floor_double(z)],
-        title: if target == world::Dimension::nether {
+        title: if target == world::Dimension::Nether {
             "Entering the Nether"
         } else {
             "Leaving the Nether"
@@ -10360,7 +10302,7 @@ fn play_selected_world(app_state: &mut AppState) -> Result<()> {
     };
     let folder = app_state.summaries[index].folder.clone();
     let name = app_state.summaries[index].name.clone();
-    start_world(app_state, folder.as_bytes(), name.as_bytes(), None)
+    start_world(app_state, folder.as_bytes(), &name, None)
 }
 
 fn open_rename_world(app_state: &mut AppState) -> Result<()> {
@@ -10371,7 +10313,10 @@ fn open_rename_world(app_state: &mut AppState) -> Result<()> {
     app_state.create_state =
         render::screen::create_world::init(render::screen::create_world::Mode::rename);
     let name = app_state.summaries[index].name.clone();
-    app_state.create_state.name.setText(&name);
+    app_state
+        .create_state
+        .name
+        .setText(&String::from_utf8_lossy(&name));
     app_state.screen = Screen::create_world;
     sdl3::keyboard::start_text_input(&mut app_state.window)?;
     Ok(())
@@ -10416,9 +10361,7 @@ fn confirm_create_world(app_state: &mut AppState) -> Result<()> {
     match app_state.create_state.mode {
         render::screen::create_world::Mode::create => {
             let folder = world::save::unusedFolderName(
-                app_state.gpa,
-                app_state.io,
-                app_state.saves_dir,
+                &app_state.saves_dir,
                 name.as_bytes(),
             )?;
 
@@ -10435,13 +10378,13 @@ fn confirm_create_world(app_state: &mut AppState) -> Result<()> {
                 None => return Ok(()),
             };
             let folder = app_state.summaries[index].folder.clone();
-            let mut handle = world::save::open(app_state.io, app_state.saves_dir, &folder)?;
+            let mut handle = world::save::open(&app_state.saves_dir, &folder)?;
 
-            let mut info = handle.readLevel(app_state.gpa, app_state.io)?;
+            let mut info = handle.read_level()?;
 
-            info.name = name;
-            handle.writeLevel(app_state.gpa, app_state.io, &info)?;
-            handle.close(app_state.gpa, app_state.io);
+            info.name = name.into_bytes();
+            handle.write_level(&info)?;
+            handle.close();
 
             open_select_world(app_state)
         }
@@ -10464,7 +10407,7 @@ fn confirm_delete_click(app_state: &mut AppState) -> Result<()> {
         render::screen::confirm::Hit::confirm => {
             if let Some(index) = app_state.selected_world {
                 let folder = app_state.summaries[index].folder.clone();
-                world::save::deleteWorld(app_state.io, app_state.saves_dir, &folder)?;
+                world::save::deleteWorld(&app_state.saves_dir, &folder)?;
             }
             open_select_world(app_state)?;
         }
@@ -10848,7 +10791,7 @@ fn sleep_in_bed(app_state: &mut AppState, pos: BlockPos) -> Result<()> {
     };
     let pillow = found.at;
 
-    if app_state.dimension == world::Dimension::nether {
+    if app_state.dimension == world::Dimension::Nether {
         game::bed::blowUp(app_state.gpa, &mut app_state.level, pillow, found.metadata)?;
         return apply_block_changes(app_state);
     }
@@ -11129,10 +11072,11 @@ fn enter_server_dimension(app_state: &mut AppState, target: world::Dimension) ->
     let seed = app_state.level.generator.worldSeed();
     app_state.level.reseed(app_state.gpa, target, seed)?;
     app_state.dimension = target;
-    app_state.level.world_map.access = Some(world_access(app_state));
-    app_state.level.world_map.sound_sink = Some(sound_sink(app_state));
-    app_state.level.world_map.note_sink = Some(note_sink(app_state));
-    app_state.level.world_map.aux_sfx_sink = Some(aux_sfx_sink(app_state));
+    // PORT-STUB: the real world's `access`/`sound_sink`/`note_sink`/`aux_sfx_sink`
+    // are raw function-pointer hooks; storing callbacks that capture
+    // `&mut AppState` in them is not expressible in safe Rust, so they stay
+    // unset (the app's sound and mesh updates run from its own tick code).
+
     app_state.level.world_map.brightness = world::light::brightnessTable(target.ambientLight());
     app_state.level.world_map.has_sky = target.hasSky();
 
@@ -11761,14 +11705,16 @@ fn tick_sleep(app_state: &mut AppState) -> Result<()> {
     apply_block_changes(app_state)
 }
 
-fn held_map_data<'a>(
-    app_state: &'a mut AppState,
+fn held_map_data(
+    app_state: &mut AppState,
     stack: game::ItemStack,
-) -> Result<Option<&'a mut world::map::MapData>> {
+) -> Result<Option<world::map::MapData>> {
     if !stack.id.eql(world::StackId::Item(world::Item::MAP)) {
         return Ok(None);
     }
-    Ok(Some(app_state.level.world_map.mapData(stack.meta as i16)?))
+    Ok(Some(
+        app_state.level.world_map.mapData(stack.meta as i16)?.clone(),
+    ))
 }
 
 fn tick_carried_maps(app_state: &mut AppState) -> Result<()> {
@@ -11795,15 +11741,15 @@ fn tick_carried_maps(app_state: &mut AppState) -> Result<()> {
             Some(stack) => stack,
             None => continue,
         };
-        let data = match held_map_data(app_state, stack)? {
+        let mut data = match held_map_data(app_state, stack)? {
             Some(data) => data,
             None => continue,
         };
         data.updateMarkers(gpa, yaw, &viewers)?;
-        if slot != selected {
-            continue;
+        if slot == selected {
+            data.updateColors(&app_state.level.world_map, dimension, position.x, position.z);
         }
-        data.updateColors(dimension, position.x, position.z);
+        *app_state.level.world_map.mapData(stack.meta as i16)? = data;
     }
     Ok(())
 }
@@ -11966,7 +11912,7 @@ fn tick(app_state: &mut AppState) -> Result<()> {
         app_state.ticks_since_save = 0;
         app_state.level.world_map.saveDirtyMaps()?;
         save_level(app_state)?;
-        app_state.level.world_map.beginSaveRound()?;
+        app_state.level.world_map.beginSaveRound();
         let _ = app_state
             .level
             .world_map
@@ -12017,7 +11963,7 @@ fn spawn_rain_particles(app_state: &mut AppState) -> Result<()> {
         if top > py + rain_particle_reach || top < py - rain_particle_reach {
             continue;
         }
-        if !world_map.biomeAt(x, z).canSpawnLightningBolt() {
+        if !world_map.biomeAt(x, z).can_spawn_lightning_bolt() {
             continue;
         }
 
@@ -13474,7 +13420,7 @@ fn draw_held_map(
     stack: game::ItemStack,
 ) -> Result<()> {
     let brightness = hand_brightness(app_state);
-    let data = app_state.level.world_map.mapData(stack.meta as i16)?;
+    let data = app_state.level.world_map.mapData(stack.meta as i16)?.clone();
 
     let bob = if app_state.settings.view_bobbing {
         app_state.player.bobMatrix(partial)
@@ -14355,7 +14301,7 @@ pub fn iterate(app_state: &mut AppState) -> Result<sdl3::AppResult> {
         )?;
     } else if app_state.screen == Screen::confirm_delete {
         let name = match app_state.selected_world {
-            Some(index) => app_state.summaries[index].name.clone(),
+            Some(index) => String::from_utf8_lossy(&app_state.summaries[index].name).into_owned(),
             None => String::new(),
         };
         let line = format!("'{name}' will be lost forever! (A long time!)");
@@ -15873,12 +15819,9 @@ pub fn quit(app_state: Option<&mut AppState>, _result: sdl3::AppResult) {
         }
         persist();
         if let Some(handle) = state.save_handle.as_mut() {
-            handle.close(state.gpa, state.io);
+            handle.close();
         }
-        let summaries = std::mem::take(&mut state.summaries);
-        world::save::freeList(state.gpa, summaries);
         free_texture_packs(state);
-        state.saves_dir.close(state.io);
         state.packs_dir.close(state.io);
         state.base_dir.close(state.io);
         state.chunks.deinit(state.gpa);
