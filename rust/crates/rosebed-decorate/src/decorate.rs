@@ -26,12 +26,14 @@ pub use rosebed_worldgen::biome;
 // PORT-STUB: local shims for dependencies that cannot be depended on
 // ---------------------------------------------------------------------------
 
-/// PORT-STUB: stands in for `src/world/light.zig`.
+/// PORT-STUB (kept): stands in for `src/world/light.zig`.
 ///
-/// The real port lives in `rosebed-light`, but it cannot be used here:
-/// `rosebed-light` depends on `rosebed-terrain`, which depends on this crate,
-/// so a dependency would be a cycle. Only the two helpers `decorate.zig`
-/// calls are included; both are ported faithfully from the Zig source.
+/// The real port is `rosebed_light::light`, but it cannot be depended on
+/// from here: `rosebed-light` depends on `rosebed-terrain`, which depends on
+/// this crate, so the edge would close a dependency cycle. Only the two
+/// helpers `decorate.zig` calls are included (`opacity`, and
+/// `column_sky_light`, which the real port makes generic over its
+/// `LightWorld` trait); both are ported faithfully from the Zig source.
 pub mod light {
     use super::{Block, World};
     use rosebed_core::world::block_pos::BlockPos;
@@ -66,17 +68,17 @@ pub mod light {
     }
 }
 
-// PORT-STUB: stands in for `src/world/World.zig`.
+// PORT-STUB (kept): stands in for `src/world/World.zig`.
 //
-// The real port lives in `rosebed-world`, but it cannot be used here:
-// `rosebed-world` depends on `rosebed-light`, which depends on
-// `rosebed-terrain`, which depends on this crate, so a dependency would be a
-// cycle. Only the chunk map and the block/metadata accessors `decorate.zig`
-// and its tests use are included, with the Zig semantics preserved: chunk
-// coordinates are floor-divided (negative positions wrap), out-of-range
-// heights and missing chunks read as air / metadata 0, and writes outside the
-// world or into missing chunks are ignored. Chunk storage is the real
-// `rosebed_chunk::chunk::Chunk`.
+// The real port is `rosebed_world::world::World`, but it cannot be depended
+// on from here: `rosebed-world` depends on `rosebed-light`, which depends on
+// `rosebed-terrain`, which depends on this crate, so the edge would close a
+// dependency cycle. Only the chunk map and the block/metadata accessors
+// `decorate.zig` and its tests use are included, with the Zig semantics
+// preserved: chunk coordinates are floor-divided (negative positions wrap),
+// out-of-range heights and missing chunks read as air / metadata 0, and
+// writes outside the world or into missing chunks are ignored. Chunk storage
+// is the real `rosebed_chunk::chunk::Chunk`.
 pub struct World {
     chunks: HashMap<(i32, i32), Chunk>,
 }

@@ -12,7 +12,8 @@
 //! column and `rosebed-block` registry. Everything else in `World.zig`
 //! (weather, frost, the entity listener probe, the redstone/fluid/other block
 //! hooks, sounds and rendering) is left out: the tests never reach it, and
-//! `rosebed-world` already owns that behavior.
+//! `rosebed-world` (plus `rosebed-block-behavior` for the random-tick hooks)
+//! already owns that behavior.
 
 use std::collections::HashMap;
 
@@ -181,10 +182,11 @@ impl World {
         chunk.set_block(local_x, local_y, local_z, id);
         chunk.set_block_metadata(local_x, local_y, local_z, meta);
         if previous != id {
-            // PORT-STUB: the double drives only the leaf-decay hook of
-            // `World.setBlockAndMetadataWithNotify`. The rest of the
-            // notification chain (redstone, added-block, neighbour changes)
-            // lives in `rosebed-world`.
+            // PORT-STUB (kept): the double drives only the leaf-decay hook of
+            // `World.setBlockAndMetadataWithNotify`. `rosebed-world` owns the
+            // rest of the chain (redstone removal, `onBlockAdded`, neighbour
+            // notification), but its leaf-decay hook is a no-op, so a test
+            // built on it would never reach this crate's port.
             leaf_decay::on_block_removed(self, pos, previous);
         }
     }
@@ -210,18 +212,25 @@ impl World {
 
                 // The roll is kept so the RNG stream matches `World.zig`.
                 let _ = self.rand.next_int_bound(LIGHTNING_ODDS);
-                // PORT-STUB: the double has no weather, so no lightning strike
-                // can land (see `rosebed-world` for the real behavior).
+                // PORT-STUB (kept): the double leaves the weather clear, so no
+                // lightning strike can land; only the roll is kept so the RNG
+                // stream matches. `rosebed-world` owns the real strike path
+                // (over `rosebed-core`'s ported `Weather`).
 
                 if self.rand.next_int_bound(SNOW_ODDS) == 0 {
                     self.update_lcg = self.update_lcg.wrapping_mul(3).wrapping_add(1013904223);
-                    // PORT-STUB: `settleFrost` needs biomes and weather, which
-                    // the double does not model (see `rosebed-world`).
+                    // PORT-STUB (kept): `settleFrost` needs biomes
+                    // (`rosebed-worldgen`), weather and `block_update`'s
+                    // placement checks; the double models none of them and
+                    // only mirrors the LCG advance. `rosebed-world` owns the
+                    // real frost step.
                 }
 
-                // PORT-STUB: the Zig prefetch pass only warms caches and never
-                // writes `update_lcg` back, so skipping it cannot change any
-                // observable state.
+                // The Zig prefetch pass only warms caches: it walks a local
+                // copy of `update_lcg` and never writes it back, so skipping it
+                // cannot change any observable state. `core::hint::prefetch_read`
+                // is still unstable (`hint_prefetch`) and the arch intrinsics are
+                // not portable, so a stable build has nothing to port here.
 
                 for _ in 0..RANDOM_TICK_SAMPLES {
                     self.update_lcg = self.update_lcg.wrapping_mul(3).wrapping_add(1013904223);
@@ -240,9 +249,10 @@ impl World {
                         leaf_decay::tick(self, at);
                         continue;
                     }
-                    // PORT-STUB: only leaf decay is driven here. The other
-                    // random-tick hooks belong to the wider world port
-                    // (`rosebed-world` / `rosebed-block-behavior`).
+                    // PORT-STUB (kept): only leaf decay is driven here. The
+                    // other random-tick hooks are ported in
+                    // `rosebed-block-behavior` (`random_tick.rs`) and driven
+                    // by `rosebed-world`.
                 }
             }
         }
@@ -276,7 +286,8 @@ impl World {
         if sky_light > 0 {
             return;
         }
-        // PORT-STUB: no entity probe exists in the double, so there is no
-        // listener to play for (see `rosebed-world` for the real probe).
+        // PORT-STUB (kept): the double has no entity probe, so there is no
+        // listener to play for; `rosebed-world` owns the real probe
+        // (`EntityProbe`) and the sound it plays.
     }
 }
