@@ -6761,6 +6761,7 @@ pub fn init(_init_data: sdl3::Init) -> Result<(AppState, sdl3::AppResult)> {
         sdl3::hints::set(sdl3::hints::Hint::JoystickHidapi, "0")?;
     }
     sdl3::init::init(init_flags)?;
+    log_line("rosebed: phase sdl init ok");
 
     if ANDROID || IOS {
         sdl3::hints::set(
@@ -6807,6 +6808,7 @@ pub fn init(_init_data: sdl3::Init) -> Result<(AppState, sdl3::AppResult)> {
 
     let mut gl_context = sdl3::video::gl::Context::init(&window)?;
     gl::load().map_err(|_| Error::GlInitFailed)?;
+    log_line("rosebed: phase gl loaded");
 
     sdl3::mouse::set_window_relative_mode(&mut window, false)?;
 
@@ -6828,6 +6830,7 @@ pub fn init(_init_data: sdl3::Init) -> Result<(AppState, sdl3::AppResult)> {
     let base_dir = Dir;
     let saves_dir = world::save::openSavesDir(std::path::Path::new(&base_path))?;
     let packs_dir = render::texture_pack::open(io, base_dir)?;
+    log_line(&format!("rosebed: phase paths ok ({base_path})"));
 
     let mut app_state = AppState {
         gpa,
@@ -6950,6 +6953,7 @@ pub fn init(_init_data: sdl3::Init) -> Result<(AppState, sdl3::AppResult)> {
         stats_view: render::screen::stats::State::default(),
         chat: render::chat::State::default(),
     };
+    log_line("rosebed: phase state built");
     app_state.settings = game::options_file::load(gpa, io, base_dir);
     if app_state.settings.fullscreen {
         apply_fullscreen(&mut app_state);
@@ -6958,6 +6962,7 @@ pub fn init(_init_data: sdl3::Init) -> Result<(AppState, sdl3::AppResult)> {
 
     app_state.stats =
         game::stats_file::load(gpa, io, base_dir, game::stats_file::default_username)?;
+    log_line("rosebed: phase stats ok");
 
     app_state
         .level
@@ -6978,8 +6983,10 @@ pub fn init(_init_data: sdl3::Init) -> Result<(AppState, sdl3::AppResult)> {
         app_state.settings.anaglyph,
     )?;
     apply_texture_filtering(&mut app_state);
+    log_line("rosebed: phase textures ok");
     app_state.map_surface =
         gl::with(rosebed_map_render::map_render::Surface::init).unwrap_or_default();
+    log_line("rosebed: phase map surface ok");
 
     if WASM {
         app_state.github_icon = Some(render::load_atlas(github_png, app_state.settings.anaglyph)?);
@@ -6997,6 +7004,7 @@ pub fn init(_init_data: sdl3::Init) -> Result<(AppState, sdl3::AppResult)> {
         }
     };
 
+    log_line("rosebed: phase colorizer ok");
     app_state.font = render::load_font(
         assets::font::default_png::bytes,
         app_state.settings.anaglyph,
@@ -7013,13 +7021,16 @@ pub fn init(_init_data: sdl3::Init) -> Result<(AppState, sdl3::AppResult)> {
     }
 
     app_state.shader = render::terrain_shader::init()?;
+    log_line("rosebed: phase shader ok");
 
     gl::with(|gl| render::screen::mojang::draw(gl, ui_context(&app_state, gui_size(&app_state))));
     sdl3::video::gl::swap_window(&mut app_state.window)?;
+    log_line("rosebed: phase swap ok");
     app_state.mojang_until_ms =
         sdl3::timer::get_milliseconds_since_init() + render::screen::mojang::hold_ms;
 
     app_state.sky = render::SkyRenderer::init_gl(gpa)?;
+    log_line("rosebed: phase sky ok");
 
     app_state.sound =
         audio::Manager::init(gpa, sdl3::timer::get_nanoseconds_since_init()).ok();
@@ -7027,10 +7038,12 @@ pub fn init(_init_data: sdl3::Init) -> Result<(AppState, sdl3::AppResult)> {
         let resources = format!("{}/{}", app_state.base_path, audio::Manager::folder_name);
         sound.loadResources(gpa, io, &resources)?;
         sound.setVolumes(app_state.settings.sound_volume, app_state.settings.music_volume)?;
+        log_line("rosebed: phase sound ok");
     }
 
     app_state.generator =
         world::Generator::init(gpa, world::Dimension::Overworld, 0)?;
+    log_line("rosebed: phase generator ok");
 
     Ok((app_state, sdl3::AppResult::Run))
 }
