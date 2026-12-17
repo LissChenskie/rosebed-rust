@@ -1,0 +1,23 @@
+[package]
+name = "rosebed-client"
+description = "Runnable rosebed client: SDL3 main-callback entry point over the ported client app."
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+repository = "https://github.com/LissChenskie/rosebed-rust"
+
+# The library is the Android entry point: `org.libsdl.app.SDLActivity` loads
+# `libmain.so` and resolves `SDL_main` from it, so the library target is
+# literally named `main` (a cdylib named `main` is emitted as `libmain.so`).
+# `rlib` is kept so the `rosebed` binary below can reuse the same `run()`.
+[lib]
+name = "main"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "rosebed"
+path = "src/main.rs"
+
+[dependencies]
+rosebed-client-app = { path = "../rosebed-client-app" }
+rosebed-sdl3 = { path = "../rosebed-sdl3", features = ["runtime"] }

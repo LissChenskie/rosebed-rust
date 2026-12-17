@@ -1,0 +1,135 @@
+//! Runnable rosebed client.
+//!
+//! This crate is the Rust replacement for `src/client/main.zig`: it adapts the
+//! ported client app ([`rosebed_client_app::app`]) to SDL3's main-callback API
+//! ([`rosebed_sdl3::main_callbacks`]) and provides the process entry point.
+//!
+//! # Targets
+//!
+//! * Standard platforms: the `rosebed` binary (`src/main.rs`) calls [`run`].
+//! * Android: the library target is named `main`, so a cargo-ndk build emits
+//!   `libmain.so`. `org.libsdl.app.SDLActivity` loads that library and
+//!   resolves `SDL_main` from it, so [`SDL_main`] is exported as the native
+//!   entry point and forwards to [`run`].
+//!
+//! # `rosebed-client-main`
+//!
+//! `rosebed-client-main` is the port of `src/client/main.zig`, but it was
+//! written before `rosebed-client-app` and `rosebed-sdl3` existed: its `App`
+//! trait takes its own stand-in `Init`, `AppResult` and `Event` types
+//! (`PORT-STUB` in its `shims` module). Those stand-ins cannot carry the real
+//! SDL values - `Event` is an opaque unit struct and `Init` is an opaque token
+//! only SDL can create - so delegating through it would drop every event and
+//! lose the SDL init handle. Existing crates must not be modified, so this
+//! crate implements SDL's callback trait directly over
+//! `rosebed_client_app::app`; the four methods mirror
+//! `rosebed-client-main::main::{init, iterate, event, quit}` one to one.
+
+use rosebed_client_app::app::{self, AppState};
+use rosebed_sdl3::events::Event;
+use rosebed_sdl3::init::{AppResult, Init};
+use rosebed_sdl3::main_callbacks::{AppMainCallbacks, run_main_callbacks};
+use rosebed_sdl3::{Error as SdlError, Result as SdlResult};
+
+/// Adapter from the ported app to SDL's main-callback API.
+///
+/// SDL owns the process and calls the four [`AppMainCallbacks`] methods; each
+/// one forwards to the matching free function of `rosebed_client_app::app`,
+/// exactly like `src/client/main.zig` forwards to `app.zig`.
+pub struct RosebedApp;
+
+impl AppMainCallbacks for RosebedApp {
+    type State = AppState;
+
+    fn init(&mut self, init: Init) -> SdlResult<(AppState, AppResult)> {
+        // The `?` inside the app already converted SDL errors into the app's
+        // own error set; turn them back for SDL's callback contract.
+        app::init(init).map_err(convert_error)
+    }
+
+    fn iterate(&mut self, state: &mut AppState) -> SdlResult<AppResult> {
+        app::iterate(state).map_err(convert_error)
+    }
+
+    fn event(&mut self, state: &mut AppState, event: Event) -> SdlResult<AppResult> {
+        app::event(state, event).map_err(convert_error)
+    }
+
+    fn quit(&mut self, state: Option<&mut AppState>, result: AppResult) {
+        app::quit(state, result);
+    }
+}
+
+/// Converts the app's error set into the one SDL's callback contract uses.
+///
+/// `rosebed-client-app` keeps its own `shim::Error` (it was ported before the
+/// SDL error type was available). Variants with an SDL counterpart map onto
+/// it; everything else is reported as an SDL error string so no information
+/// is lost.
+pub fn convert_error(error: app::shim::Error) -> SdlError {
+    match error {
+        app::shim::Error::NoInternalStorage => SdlError::NoInternalStorage,
+        app::shim::Error::GlInitFailed => SdlError::GlInitFailed,
+        app::shim::Error::InvalidUtf8 => SdlError::Utf8,
+        other => SdlError::Sdl(format!("rosebed client app error: {other:?}")),
+    }
+}
+
+/// Runs the client under SDL's main callbacks until the app quits.
+///
+/// Returns the process exit code SDL reports.
+pub fn run() -> i32 {
+    run_main_callbacks(RosebedApp)
+}
+
+/// Native entry point Android's `SDLActivity` resolves from `libmain.so`.
+///
+/// SDL's Java activity calls `SDL_main(argc, argv)` through `nativeRunMain`;
+/// SDL then owns the process and drives [`AppMainCallbacks`]. The arguments
+/// are ignored: [`run_main_callbacks`] hands SDL a null argv and lets SDL
+/// supply the platform defaults, matching its existing API.
+///
+/// On non-Android platforms the symbol is inert (the `rosebed` binary is the
+/// entry point), but it is compiled everywhere so it is type-checked even on
+/// a machine without the Android target installed.
+#[unsafe(no_mangle)]
+pub extern "C" fn SDL_main(
+    _argc: std::ffi::c_int,
+    _argv: *mut *mut std::ffi::c_char,
+) -> std::ffi::c_int {
+    run()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn convert_error_maps_the_sdl_backed_variants() {
+        assert_eq!(
+            convert_error(app::shim::Error::NoInternalStorage),
+            SdlError::NoInternalStorage
+        );
+        assert_eq!(
+            convert_error(app::shim::Error::GlInitFailed),
+            SdlError::GlInitFailed
+        );
+        assert_eq!(convert_error(app::shim::Error::InvalidUtf8), SdlError::Utf8);
+    }
+
+    #[test]
+    fn convert_error_keeps_the_app_variant_in_the_message() {
+        assert_eq!(
+            convert_error(app::shim::Error::OutOfMemory),
+            SdlError::Sdl("rosebed client app error: OutOfMemory".to_owned())
+        );
+    }
+
+    #[test]
+    fn quit_without_state_is_safe() {
+        // SDL calls quit with a null appstate when init failed; the app's
+        // `quit` handles that, so the adapter must forward it unchanged.
+        let mut adapter = RosebedApp;
+        adapter.quit(None, AppResult::Failure);
+    }
+}
