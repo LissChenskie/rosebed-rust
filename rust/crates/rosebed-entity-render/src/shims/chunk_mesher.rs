@@ -94,8 +94,12 @@ pub const faces: [FaceDir; 6] = [
 ];
 
 /// The mesher's view over the same real world.
+///
+/// `rosebed-chunk-view`'s `ChunkView` keeps the chunk window as `base_x` /
+/// `base_z` (the corner chunk, one before the centre), which is exactly what
+/// the mesher's own view constructor takes.
 fn mesher_view<'a>(view: &ChunkView<'a>) -> mesher_world::ChunkView<'a> {
-    mesher_world::ChunkView::at(view.world_map, view.x, view.z)
+    mesher_world::ChunkView::around(view.world_map, view.base_x + 1, view.base_z + 1)
 }
 
 pub fn climate_at(view: &ChunkView<'_>, x: i32, z: i32) -> Climate {

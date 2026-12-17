@@ -1,20 +1,26 @@
 //! PORT-STUB: render snapshots standing in for `src/game/` (Entity, Animal,
 //! Player and every mob struct `entity_render.zig` names).
 //!
-//! `rosebed-entity` and the mob crates are full simulation ports: their types
-//! are non-Copy and their spawn/tick entry points take `&World`, while this
-//! renderer consumes Copy render snapshots (entities are passed by value and
-//! copied freely in tests). Replacing them would change every signature in the
-//! 4.6k-line renderer, and the Player, particle, projectile, boat/minecart,
-//! painting and item-entity stand-ins here have no counterpart in the crates
-//! this port was scoped to. The structs carry the fields the renderer reads,
-//! and the small interpolation helpers (`renderYaw`, `headYaw`,
-//! `limbSwingPhase`, ...) are faithful copies of the original.
+//! Every one of those bodies now has a real workspace port: `rosebed-entity`
+//! (Entity), `rosebed-animal` / `rosebed-animals` (Animal and the passive
+//! mobs), `rosebed-monster` / `rosebed-monsters` / `rosebed-monsters-rare`
+//! (the hostile mobs), `rosebed-player` (Player), `rosebed-projectiles`
+//! (arrow, fireball, thrown), `rosebed-vehicles` (boat, minecart),
+//! `rosebed-entities-misc` (painting, item entity, falling block, primed TNT)
+//! and `rosebed-entity-fx` (particles, fish hook). They are simulation types,
+//! though: none is `Copy`, and their constructors and tick methods are
+//! simulation entry points that work on the live `&World`. This renderer
+//! consumes Copy render snapshots - entities are passed by value and copied
+//! freely in tests - so adopting the real types would change every signature
+//! in the 4.6k-line renderer and its tests. The structs here carry only the
+//! fields the renderer reads, and the small interpolation helpers
+//! (`renderYaw`, `headYaw`, `limbSwingPhase`, ...) are faithful copies of the
+//! original.
 //!
-//! Where a real port now covers a lookup, it is called instead of duplicated:
-//! the minecart rail shape comes from `rosebed-vehicles` and the fishing-rod
-//! tip from `rosebed-entity-fx`. Simulation, spawning rules, AI and drops are
-//! still omitted.
+//! Where a real port covers a lookup, it is called instead of duplicated: the
+//! minecart rail shape comes from `rosebed-vehicles`, and the fishing-rod tip
+//! and `Angler` from `rosebed-entity-fx`. Simulation, spawning rules, AI and
+//! drops are still omitted.
 
 #![allow(dead_code)]
 #![allow(non_upper_case_globals)]

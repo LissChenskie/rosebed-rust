@@ -571,6 +571,7 @@ dependencies = [
  "rosebed-block",
  "rosebed-chunk",
  "rosebed-core",
+ "rosebed-redstone",
 ]
 
 [[package]]
@@ -1051,6 +1052,7 @@ dependencies = [
  "rosebed-monsters",
  "rosebed-nether",
  "rosebed-player",
+ "rosebed-redstone",
  "rosebed-terrain",
  "rosebed-world",
  "rosebed-worldgen",

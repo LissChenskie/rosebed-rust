@@ -11,6 +11,7 @@ rosebed-atlas = { path = "../rosebed-atlas" }
 rosebed-block = { path = "../rosebed-block" }
 rosebed-chunk = { path = "../rosebed-chunk" }
 rosebed-chunk-mesher = { path = "../rosebed-chunk-mesher" }
+rosebed-chunk-view = { path = "../rosebed-chunk-view" }
 rosebed-core = { path = "../rosebed-core" }
 rosebed-entity = { path = "../rosebed-entity" }
 rosebed-entity-fx = { path = "../rosebed-entity-fx" }
