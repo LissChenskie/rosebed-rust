@@ -1,9 +1,11 @@
 // PORT-STUB: minimal stand-in for `src/world/block_update.zig`.
 //!
 //! `rosebed-block-update` is the real port, but its `set_bed_occupied` and
-//! `bed_respawn_spot` take its own `shims::world::World` (a separate world
-//! implementation with its own block/chunk shims), not `rosebed-world`'s
-//! `World`. Only the two bed helpers Player.zig calls are extracted here.
+//! `bed_respawn_spot` still take its own `shims::world::World` (a separate
+//! container built on `rosebed-chunk`/`rosebed-block`), not `rosebed-world`'s
+//! `World`, and `rosebed-world`'s `behavior_shims::block_update` has no bed
+//! helpers either. Only the two bed helpers Player.zig calls are extracted
+//! here.
 
 use rosebed_core::world::block_pos::BlockPos;
 

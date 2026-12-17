@@ -10,6 +10,7 @@ rosebed-achievements = { path = "../rosebed-achievements" }
 rosebed-assets = { path = "../rosebed-assets" }
 rosebed-block = { path = "../rosebed-block" }
 rosebed-chunk = { path = "../rosebed-chunk" }
+rosebed-chunk-view = { path = "../rosebed-chunk-view" }
 rosebed-entity = { path = "../rosebed-entity" }
 rosebed-fluid = { path = "../rosebed-fluid" }
 rosebed-game-physics = { path = "../rosebed-game-physics" }

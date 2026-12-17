@@ -2,9 +2,11 @@
 pub use rosebed_achievements::achievements::Id;
 
 // PORT-STUB: `std.EnumSet(achievements.Id)` has no equivalent in the
-// `rosebed-achievements` port (it only exports `Id` and its tree data), so the
-// player keeps this fixed bit-set adapter for the earned set it moves in and
-// out. It carries no achievement data of its own.
+// `rosebed-achievements` port, which still exports only `Id` and its tree data
+// (`Def`, `Bounds`, the lookup helpers); `rosebed-core` has no bit-set type
+// either. `Id` is `#[repr(u8)]` with 16 variants, so the player keeps this
+// fixed `u16` bit-set adapter for the earned set it moves in and out. It
+// carries no achievement data of its own.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AchievementSet(u16);
 
