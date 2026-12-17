@@ -18,6 +18,7 @@ rosebed-mobs = { path = "../rosebed-mobs" }
 rosebed-monsters = { path = "../rosebed-monsters" }
 rosebed-nether = { path = "../rosebed-nether" }
 rosebed-player = { path = "../rosebed-player" }
+rosebed-redstone = { path = "../rosebed-redstone" }
 rosebed-terrain = { path = "../rosebed-terrain" }
 rosebed-world = { path = "../rosebed-world" }
 rosebed-worldgen = { path = "../rosebed-worldgen" }

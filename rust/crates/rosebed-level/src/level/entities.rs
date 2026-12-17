@@ -3,16 +3,12 @@
 //! The real [`rosebed_entities::entities::Entities`] is the source of truth for
 //! this level's entity collection: items, projectiles, particles, primed TNT,
 //! falling blocks, boats, minecarts, hooks and the mob list all live there, and
-//! the level's spawn, lookup and tick entry points forward to it. One piece
-//! stays local:
-//!
-//! - [`Entities::mobs`]: the real manager stores heap-pinned
-//!   `*mut shim::animal::Animal` bodies, while the ported Level code and its
-//!   tests read `entities.mobs[i].animal.base...` as a value. [`MobView`] is a
-//!   thin pointer view rebuilt from the real list after every mutation.
+//! the level's spawn, lookup and tick entry points forward to it. The mob list
+//! is read through the manager's own `Mob::animal`/`animal_mut` accessors.
 //!
 //! PORT-STUB: the player roster is `Rc<RefCell<rosebed_player::Player>>` while
-//! the real manager's tick entry points take `&[*mut shim::player::Player]`;
+//! the real manager's tick entry points take `&[*mut shim::player::Player]`
+//! (a reduced player shape keeping the real `Name` and body dimensions);
 //! they are called with an empty roster (the read-only [`PlayerView`] list is
 //! still handed to `tick_mobs`). Bridging a second reduced player copy would
 //! silently drop every mutation the manager makes to it.
@@ -21,13 +17,11 @@
 
 use std::ops::{Deref, DerefMut};
 
-use rosebed_animal::animal::{Animal, PlayerView, Players};
+use rosebed_animal::animal::{PlayerView, Players};
 use rosebed_core::math::{Aabb, Vec3};
 use rosebed_core::world::java_random::JavaRandom;
 use rosebed_entities::entities as real;
-use rosebed_entities::entities::shim::animal::{
-    Animal as ShimAnimal, PlayerView as ShimView, Players as ShimPlayers,
-};
+use rosebed_entities::entities::shim::animal::{PlayerView as ShimView, Players as ShimPlayers};
 use rosebed_entity::entity::Id;
 use rosebed_player::player::{self, Player};
 use rosebed_world::world::{Dispensed, EntityIo, PrimedTnt, World};
@@ -39,62 +33,16 @@ use super::{BlockPos, PlayerRef};
 pub use rosebed_entities::entities::BoatRider;
 pub use rosebed_entities::entities::shim::falling_block::Outcome as FallingOutcome;
 
-/// A handle to one heap-pinned mob body.
-///
-/// It dereferences straight to the shared `rosebed_animal` body, so
-/// `mobs[i].animal.base` and `mobs[i].animal.riding = id` keep the exact shape
-/// the ported Level code and tests use.
-#[derive(Clone, Copy)]
-pub struct AnimalRef(*mut ShimAnimal);
-
-impl AnimalRef {
-    fn get(&self) -> &ShimAnimal {
-        // SAFETY: views are rebuilt from the manager's live entries and the
-        // bodies are boxed, so a listed body stays at this address until it is
-        // removed (and the views are rebuilt right after).
-        unsafe { &*self.0 }
-    }
-
-    fn get_mut(&mut self) -> &mut ShimAnimal {
-        // SAFETY: as above; the caller holds the only live view to this body
-        // for the duration of the borrow.
-        unsafe { &mut *self.0 }
-    }
-}
-
-impl Deref for AnimalRef {
-    type Target = Animal;
-
-    fn deref(&self) -> &Animal {
-        self.get()
-    }
-}
-
-impl DerefMut for AnimalRef {
-    fn deref_mut(&mut self) -> &mut Animal {
-        self.get_mut()
-    }
-}
-
-/// One entry of [`Entities::mobs`], mirroring the real manager's mob list.
-#[derive(Clone, Copy)]
-pub struct MobView {
-    pub animal: AnimalRef,
-}
-
-/// The real entity manager plus the mob view described in the module docs.
+/// The real entity manager.
 pub struct Entities {
     /// The real manager; all entity state lives here.
     pub real: real::Entities,
-    /// PORT-STUB view over `real.mobs` (see [`MobView`]).
-    pub mobs: Vec<MobView>,
 }
 
 impl Default for Entities {
     fn default() -> Entities {
         Entities {
             real: real::Entities::new(),
-            mobs: Vec::new(),
         }
     }
 }
@@ -114,14 +62,6 @@ impl DerefMut for Entities {
 }
 
 impl Entities {
-    /// Rebuild the mob views after the real list changed.
-    fn sync_mobs(&mut self) {
-        self.mobs.clear();
-        self.mobs.extend(self.real.mobs.iter().map(|entry| MobView {
-            animal: AnimalRef(entry.animal),
-        }));
-    }
-
     pub fn take_id(&mut self) -> Id {
         self.real.take_id()
     }
@@ -132,7 +72,6 @@ impl Entities {
 
     pub fn deinit(&mut self) {
         self.real.deinit();
-        self.mobs.clear();
     }
 
     /// The real manager's entity io over the real `rosebed_core` NBT.
@@ -199,9 +138,10 @@ impl Entities {
     }
 
     pub fn mob_index_by_id(&self, id: Id) -> Option<usize> {
-        self.mobs
+        self.real
+            .mobs
             .iter()
-            .position(|entry| entry.animal.base.id == id)
+            .position(|entry| entry.animal().base.id == id)
     }
 
     pub fn tick_minecarts(&mut self, world_map: &mut World, _roster: &[PlayerRef]) {
@@ -250,7 +190,6 @@ impl Entities {
         let mut rand = world_map.rand.clone();
         self.real.tick_lightning(world_map, &[], &mut rand);
         world_map.rand = rand;
-        self.sync_mobs();
     }
 
     pub fn strike_lightning(&mut self, world_map: &mut World, at: Vec3) {
@@ -286,7 +225,6 @@ impl Entities {
         self.real
             .tick_mobs(world_map, &[], ShimPlayers::of(&views), &mut rand);
         world_map.rand = rand;
-        self.sync_mobs();
     }
 
     pub fn tick_paintings(&mut self, world_map: &mut World) {
@@ -297,7 +235,6 @@ impl Entities {
 
     pub fn spawn_pig(&mut self, position: Vec3) {
         self.real.spawn_pig(position);
-        self.sync_mobs();
     }
 
     pub fn spawn_spider(&mut self, position: Vec3) {
@@ -308,12 +245,10 @@ impl Entities {
         if let Some(entry) = self.real.mobs.last_mut() {
             entry.animal_mut().mounted_offset = rosebed_monsters::spider::MOUNTED_OFFSET;
         }
-        self.sync_mobs();
     }
 
     pub fn spawn_skeleton(&mut self, position: Vec3) {
         self.real.spawn_skeleton(position);
-        self.sync_mobs();
     }
 
     pub fn animal_count(&self) -> usize {

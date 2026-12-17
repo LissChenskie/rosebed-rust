@@ -9,11 +9,12 @@
 //! real workspace ports: `rosebed-block`, `rosebed-item`, `rosebed-inventory`,
 //! `rosebed-entity`, `rosebed-animal`, `rosebed-entities` (the entity
 //! manager), `rosebed-player`, `rosebed-world`, `rosebed-chunk`,
-//! `rosebed-terrain` and `rosebed-game-physics`. The pieces whose real crates
-//! are still typed over their own shim families (the mob spawners, redstone,
-//! portals and TNT) stay as thin adapters at the bottom of this file, each
-//! documenting the exact reason; the farming trample and the portal fill are
-//! small enough to mirror against the real world directly.
+//! `rosebed-terrain`, `rosebed-redstone` and `rosebed-game-physics`. The
+//! pieces whose real crates are still typed over their own shim families (the
+//! mob spawners, portals and TNT) stay as thin adapters at the bottom of this
+//! file, each documenting the exact reason; the farming trample and the
+//! portal frame search/fill are small enough to mirror against the real world
+//! directly.
 //!
 //! Adaptations, following the rest of the Rust port:
 //! - Allocator parameters disappear: allocation failures abort in Rust, so
@@ -294,8 +295,8 @@ impl Level {
                 continue;
             }
             if let Some(mount_index) = self.entities.mob_index_by_id(riding) {
-                if self.entities.mobs[mount_index].animal.is_alive() {
-                    let seat = player_seat(&self.entities.mobs[mount_index].animal);
+                if self.entities.mobs[mount_index].animal().is_alive() {
+                    let seat = player_seat(self.entities.mobs[mount_index].animal());
                     player.borrow_mut().base.position = seat;
                     player.borrow_mut().base.motion = Vec3::ZERO;
                     continue;
@@ -307,7 +308,7 @@ impl Level {
 
     fn seat_mob_riders(&mut self) {
         for index in 0..self.entities.mobs.len() {
-            let mount_id = self.entities.mobs[index].animal.riding;
+            let mount_id = self.entities.mobs[index].animal().riding;
             if mount_id == entity::NO_ID {
                 continue;
             }
@@ -316,17 +317,17 @@ impl Level {
             }
 
             let Some(mount_index) = self.entities.mob_index_by_id(mount_id) else {
-                self.entities.mobs[index].animal.riding = entity::NO_ID;
+                self.entities.mobs[index].animal_mut().riding = entity::NO_ID;
                 continue;
             };
-            if !self.entities.mobs[mount_index].animal.is_alive() {
-                self.entities.mobs[index].animal.riding = entity::NO_ID;
+            if !self.entities.mobs[mount_index].animal().is_alive() {
+                self.entities.mobs[index].animal_mut().riding = entity::NO_ID;
                 continue;
             }
 
-            let seat = mounted_seat(&self.entities.mobs[mount_index].animal);
-            self.entities.mobs[index].animal.base.position = seat;
-            self.entities.mobs[index].animal.base.motion = Vec3::ZERO;
+            let seat = mounted_seat(self.entities.mobs[mount_index].animal());
+            self.entities.mobs[index].animal_mut().base.position = seat;
+            self.entities.mobs[index].animal_mut().base.motion = Vec3::ZERO;
         }
     }
 
@@ -355,14 +356,14 @@ impl Level {
             let Some(mob_index) = self.entities.mob_index_by_id(rider) else {
                 continue;
             };
-            if !self.entities.mobs[mob_index].animal.is_alive() {
-                self.entities.mobs[mob_index].animal.riding = entity::NO_ID;
+            if !self.entities.mobs[mob_index].animal().is_alive() {
+                self.entities.mobs[mob_index].animal_mut().riding = entity::NO_ID;
                 self.entities.minecarts[cart_index].rider = entity::NO_ID;
                 continue;
             }
             let position = self.entities.minecarts[cart_index].rider_position();
-            self.entities.mobs[mob_index].animal.base.position = position;
-            self.entities.mobs[mob_index].animal.base.motion = Vec3::ZERO;
+            self.entities.mobs[mob_index].animal_mut().base.position = position;
+            self.entities.mobs[mob_index].animal_mut().base.motion = Vec3::ZERO;
         }
     }
 
@@ -472,7 +473,11 @@ impl Level {
             self.walked_on(stepped);
         }
         for index in 0..self.entities.mobs.len() {
-            let stepped = self.entities.mobs[index].animal.base.stepped_on.take();
+            let stepped = self.entities.mobs[index]
+                .animal_mut()
+                .base
+                .stepped_on
+                .take();
             if let Some(stepped) = stepped {
                 self.walked_on(stepped);
             }
@@ -508,7 +513,7 @@ impl Level {
             }
         }
         for entry in &self.entities.mobs {
-            boxes.push(entry.animal.base.bounding_box());
+            boxes.push(entry.animal().base.bounding_box());
         }
         for dropped in &self.entities.items {
             boxes.push(dropped.base.bounding_box());
@@ -720,11 +725,14 @@ pub mod world {
 
     /// Adapter over `rosebed-terrain`'s generator.
     ///
-    /// PORT-STUB: `rosebed-terrain::generator::Generator` is written against
-    /// its own `shim::chunk::Chunk`/`shim::world::World` types and still carries
-    /// its own `Dimension` enum; the level only needs the generator's identity
-    /// (dimension and seed), so it keeps this thin wrapper and converts at the
-    /// boundary to the canonical `rosebed-core` dimension.
+    /// PORT-STUB: `rosebed-terrain::generator::Generator` still takes its own
+    /// `shim::chunk::Chunk` (an adapter around the real `rosebed-chunk` column)
+    /// and `shim::world::World` (a local container, since `rosebed-world` sits
+    /// above that crate and would cycle), and it carries its own `Dimension`
+    /// enum. The wrapper converts the canonical `rosebed-core` dimension and
+    /// mirrors chunks into those shim containers for the shape and decorate
+    /// passes; its `rosebed_world::generator_shim::Generator` impl is the
+    /// bridge `rosebed-world` cannot provide itself.
     pub struct Generator {
         inner: rosebed_terrain::generator::Generator,
     }
@@ -801,88 +809,66 @@ pub mod world {
         }
     }
 
-    /// PORT-STUB: `rosebed-redstone`'s entry points take its own
-    /// `redstone::world::World` (`rosebed_redstone::redstone::world`), which
-    /// carries local chunk storage, entity-probe, sound-sink and dispenser
-    /// types and cannot hold a `rosebed-world::World`; only
-    /// `redstone::wire_connections` is generic over its `WorldView` trait and
-    /// the level does not call it. The two entry points Level.zig calls are
-    /// mirrored here over the real world, following the real crate's bodies.
+    /// Bridge to the real `rosebed-redstone` port.
+    ///
+    /// `rosebed-redstone`'s entry points take its own `redstone::world::World`,
+    /// a wrapper that owns the real `rosebed-world` world plus the redstone
+    /// callback glue `rosebed-world`'s `behavior_shims` cannot provide. The
+    /// wrapper adds no state of its own, so the level's world is moved into it
+    /// for the call and back afterwards (the same pattern the server shim
+    /// uses). Only `redstone::wire_connections` is generic over its
+    /// `WorldView` trait, and the level does not call it.
     pub mod redstone {
-        use rosebed_block::block::Block;
-        use rosebed_core::math::Aabb;
+        use std::ops::{Deref, DerefMut};
+
         use rosebed_core::world::block_pos::BlockPos;
 
         use super::World;
 
-        const CLICK_ON_PITCH: f32 = 0.6;
-        const CLICK_OFF_PITCH: f32 = 0.5;
-
-        fn plate_probe_box(pos: BlockPos) -> Aabb {
-            let margin: f64 = 2.0 / 16.0;
-            let fx: f64 = f64::from(pos.x);
-            let fy: f64 = f64::from(pos.y);
-            let fz: f64 = f64::from(pos.z);
-            Aabb::new(
-                fx + margin,
-                fy,
-                fz + margin,
-                fx + 1.0 - margin,
-                fy + 0.25,
-                fz + 1.0 - margin,
-            )
+        /// The redstone wrapper holding the level's world for one call. The
+        /// world is swapped back on drop, so an early return or a panic cannot
+        /// strand it in the wrapper.
+        struct Borrowed<'a> {
+            redstone: rosebed_redstone::redstone::world::World,
+            level: &'a mut World,
         }
 
-        fn plate_occupied(world_map: &World, pos: BlockPos) -> bool {
-            let Some(probe) = world_map.entity_probe else {
-                return false;
-            };
-            let box_: Aabb = plate_probe_box(pos);
-            let living_only = world_map.get_block(pos) == Block::pressure_plate_stone;
-            (probe.any_in_box)(probe.context, box_, living_only)
-        }
-
-        fn plate_settle(world_map: &mut World, pos: BlockPos) {
-            let id = world_map.get_block(pos);
-            let was_pressed = world_map.get_block_metadata(pos) == 1;
-            let pressed = plate_occupied(world_map, pos);
-
-            if pressed != was_pressed {
-                world_map.set_block_metadata_with_notify(pos, if pressed { 1 } else { 0 });
-                world_map.notify_blocks_of_neighbor_change(pos, id);
-                world_map.notify_blocks_of_neighbor_change(pos.offset(0, -1, 0), id);
-                world_map.play_switch_click(
-                    pos,
-                    0.1,
-                    if pressed {
-                        CLICK_ON_PITCH
-                    } else {
-                        CLICK_OFF_PITCH
-                    },
-                );
+        impl<'a> Borrowed<'a> {
+            fn new(level: &'a mut World) -> Borrowed<'a> {
+                let mut redstone = rosebed_redstone::redstone::world::World::init();
+                std::mem::swap(&mut *redstone, level);
+                Borrowed { redstone, level }
             }
+        }
 
-            if pressed {
-                world_map.schedule_block_update(pos, id, id.tick_rate());
+        impl Deref for Borrowed<'_> {
+            type Target = rosebed_redstone::redstone::world::World;
+
+            fn deref(&self) -> &Self::Target {
+                &self.redstone
+            }
+        }
+
+        impl DerefMut for Borrowed<'_> {
+            fn deref_mut(&mut self) -> &mut Self::Target {
+                &mut self.redstone
+            }
+        }
+
+        impl Drop for Borrowed<'_> {
+            fn drop(&mut self) {
+                std::mem::swap(&mut *self.redstone, self.level);
             }
         }
 
         pub fn on_entity_collided(world_map: &mut World, pos: BlockPos) {
-            let id = world_map.get_block(pos);
-            if id != Block::pressure_plate_stone && id != Block::pressure_plate_planks {
-                return;
-            }
-            if world_map.get_block_metadata(pos) == 1 {
-                return;
-            }
-            plate_settle(world_map, pos);
+            let mut borrowed = Borrowed::new(world_map);
+            rosebed_redstone::redstone::on_entity_collided(&mut borrowed, pos);
         }
 
         pub fn light_redstone_ore(world_map: &mut World, pos: BlockPos) {
-            if world_map.get_block(pos) != Block::ore_redstone {
-                return;
-            }
-            world_map.set_block_with_notify(pos, Block::ore_redstone_glowing);
+            let mut borrowed = Borrowed::new(world_map);
+            rosebed_redstone::redstone::light_redstone_ore(&mut borrowed, pos);
         }
     }
 
@@ -910,11 +896,12 @@ pub mod world {
     }
 
     /// PORT-STUB: `rosebed-nether`'s portal entry points take its own
-    /// `shim::world::World` (a local chunk map with its own metadata and
-    /// notification chain), not `rosebed-world::World`. The frame constants
-    /// come from the real crate; the frame search and fill are kept here
-    /// because calling the real one would mean mirroring chunks into that shim
-    /// and back on every call.
+    /// `shim::world::World` - a local container over the real chunk type with
+    /// its own metadata, notification, scheduled-update and fluid chain, kept
+    /// because `rosebed-world` sits above that crate and would cycle - not
+    /// `rosebed-world::World`. The frame constants come from the real crate;
+    /// the frame search and fill are kept here because calling the real one
+    /// would mean mirroring chunks into that shim and back on every call.
     #[allow(non_upper_case_globals)]
     pub mod portal {
         use rosebed_block::block::Block;
@@ -992,10 +979,11 @@ pub mod world {
     }
 
     /// PORT-STUB: `rosebed-bed-tnt`'s TNT functions take its own
-    /// `shims::world::World` (local block storage, sound sink and primed
-    /// list), not `rosebed-world::World`. The fuse length comes from the real
-    /// crate; priming only records the lit block in this world's `primed`
-    /// list.
+    /// `shims::world::World` container - real chunk storage, but a local
+    /// primed list, sound sink and notification chain carrying the TNT hooks
+    /// `rosebed-world`'s `behavior_shims` leave as no-ops - not
+    /// `rosebed-world::World`. The fuse length comes from the real crate;
+    /// priming only records the lit block in this world's `primed` list.
     #[allow(non_upper_case_globals)]
     pub mod tnt {
         use rosebed_core::world::block_pos::BlockPos;
@@ -1016,12 +1004,14 @@ pub mod world {
 pub mod entities;
 
 /// PORT-STUB: `rosebed-mobs`' `mob_spawner` ticks through its own internal
-/// shim types: `Context` needs a `Gpa`, a `&mut shim::entities::Entities`
-/// (raw-pointer mob storage over `rosebed_mobs::shim::animal::Animal`), its
-/// own `shim::animal::Players` and a `&mut JavaRandom`, none of which this
-/// hub's value-based `Entities` and `rosebed_animal` player views can provide.
-/// The context keeps the fields this hub can supply and the body stays a
-/// no-op, exactly as before.
+/// shim types: `tick_all` takes a `&mut Context` needing a `Gpa`, a
+/// `&mut shim::entities::Entities` (raw-pointer mob storage over
+/// `rosebed_mobs::shim::animal::Animal`), its own `shim::animal::Players`, a
+/// `&mut JavaRandom` and `MobResult` handling. The world half is the real
+/// `rosebed-world` `World`, but this hub's value-based `Entities` and
+/// `rosebed_animal` player views cannot provide the rest. The context keeps
+/// the fields this hub can supply and the body stays a no-op, exactly as
+/// before.
 pub mod mob_spawner {
     use rosebed_animal::animal::Players;
     use rosebed_world::world::World;
@@ -1040,10 +1030,11 @@ pub mod mob_spawner {
 
 /// PORT-STUB: `rosebed-mobs`' `spawner` is bound to the same internal shim
 /// family (`shim::entities::Entities`, `shim::animal::Animal`/`PlayerView`,
-/// `shim::player::Player`) plus a `Gpa` and `&mut JavaRandom`;
-/// `perform_sleep_spawning` takes `&mut [shim::player::Player]`, not this
-/// hub's `PlayerRef`s. Natural and sleep spawning stay no-ops, exactly as
-/// before.
+/// `shim::player::Player`) plus a `Gpa` and `&mut JavaRandom`:
+/// `perform_spawning` takes the shim entity manager and `&[shim::PlayerView]`,
+/// and `perform_sleep_spawning` takes `&mut [shim::player::Player]`, not this
+/// hub's `PlayerRef`s. The world and dimension arguments are already the real
+/// shared types. Natural and sleep spawning stay no-ops, exactly as before.
 pub mod spawner {
     use rosebed_animal::animal::PlayerView;
     use rosebed_world::world::World;
@@ -1114,8 +1105,8 @@ mod tests {
 
         let spider = 0;
         let skeleton = 1;
-        let spider_id = level.entities.mobs[spider].animal.base.id;
-        level.entities.mobs[skeleton].animal.riding = spider_id;
+        let spider_id = level.entities.mobs[spider].animal().base.id;
+        level.entities.mobs[skeleton].animal_mut().riding = spider_id;
         (spider, skeleton)
     }
 
@@ -1177,12 +1168,12 @@ mod tests {
         enter_level(&mut level, &player);
         level.entities.spawn_pig(Vec3::new(8.5, 8.0, 8.5));
 
-        let started = level.entities.mobs[0].animal.base.position.y;
+        let started = level.entities.mobs[0].animal().base.position.y;
         for _ in 0..5 {
             level.tick();
         }
 
-        assert!(level.entities.mobs[0].animal.base.position.y < started);
+        assert!(level.entities.mobs[0].animal().base.position.y < started);
         level.deinit();
     }
 
@@ -1407,6 +1398,26 @@ mod tests {
     }
 
     #[test]
+    fn walking_on_redstone_ore_runs_the_real_redstone_engine_and_keeps_the_world() {
+        let mut level = test_level();
+        let at = BlockPos::new(4, 0, 4);
+        level
+            .world_map
+            .set_block_with_notify(at, world::Block::ore_redstone);
+
+        level.walked_on([4, 0, 4]);
+
+        // The redstone wrapper held the world for the call and gave it back:
+        // the ore is lit and the chunk it lives in is still there.
+        assert_eq!(
+            world::Block::ore_redstone_glowing,
+            level.world_map.get_block(at)
+        );
+        assert!(level.world_map.get_chunk(0, 0).is_some());
+        level.deinit();
+    }
+
+    #[test]
     fn walking_on_farmland_tramples_it_back_to_dirt_on_the_odds() {
         let mut level = test_level();
 
@@ -1617,8 +1628,8 @@ mod tests {
         for _ in 0..10 {
             level.tick();
             assert_eq!(
-                mounted_seat(&level.entities.mobs[spider].animal),
-                level.entities.mobs[skeleton].animal.base.position
+                mounted_seat(level.entities.mobs[spider].animal()),
+                level.entities.mobs[skeleton].animal().base.position
             );
         }
         level.deinit();
@@ -1631,12 +1642,12 @@ mod tests {
         enter_level(&mut level, &player);
 
         level.entities.spawn_pig(Vec3::new(4.5, 6.0, 4.5));
-        let pig = level.entities.mobs[0].animal.base.id;
+        let pig = level.entities.mobs[0].animal().base.id;
         player.borrow_mut().riding = pig;
 
         level.tick();
 
-        let seat = mounted_seat(&level.entities.mobs[0].animal);
+        let seat = mounted_seat(level.entities.mobs[0].animal());
         let position = player.borrow().base.position;
         assert!((seat.y - 0.5 - position.y).abs() < 1.0e-12);
         assert!((seat.x - position.x).abs() < 1.0e-12);
@@ -1650,8 +1661,8 @@ mod tests {
 
         level.entities.spawn_spider(Vec3::new(4.5, 6.0, 4.5));
         level.entities.spawn_pig(Vec3::new(4.5, 6.0, 4.5));
-        let spider = &level.entities.mobs[0].animal;
-        let pig = &level.entities.mobs[1].animal;
+        let spider = level.entities.mobs[0].animal();
+        let pig = level.entities.mobs[1].animal();
 
         assert!(((6.0 + 0.9 * 0.75 - 0.5) - mounted_seat(spider).y).abs() < 1.0e-12);
         assert!(((6.0 + pig.base.height * 0.75) - mounted_seat(pig).y).abs() < 1.0e-12);
@@ -1666,12 +1677,12 @@ mod tests {
         let (spider, skeleton) = spawn_jockey(&mut level);
         level.tick();
 
-        let seat = level.entities.mobs[skeleton].animal.base.position;
-        level.entities.mobs[spider].animal.health = 0;
+        let seat = level.entities.mobs[skeleton].animal().base.position;
+        level.entities.mobs[spider].animal_mut().health = 0;
         level.tick();
 
-        assert_eq!(entity::NO_ID, level.entities.mobs[skeleton].animal.riding);
-        assert!(level.entities.mobs[skeleton].animal.base.position.y <= seat.y);
+        assert_eq!(entity::NO_ID, level.entities.mobs[skeleton].animal().riding);
+        assert!(level.entities.mobs[skeleton].animal().base.position.y <= seat.y);
         level.deinit();
     }
 }
