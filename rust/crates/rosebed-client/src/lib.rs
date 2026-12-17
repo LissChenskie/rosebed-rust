@@ -30,6 +30,25 @@ use rosebed_sdl3::events::Event;
 use rosebed_sdl3::init::{AppResult, Init};
 use rosebed_sdl3::main_callbacks::{AppMainCallbacks, run_main_callbacks};
 use rosebed_sdl3::{Error as SdlError, Result as SdlResult};
+use std::sync::atomic::{AtomicU32, Ordering};
+
+/// Number of callback calls so far, used to bound the startup logging.
+static CALLS: AtomicU32 = AtomicU32::new(0);
+
+/// Logs the first few callbacks and every result that is not `Run` (which
+/// would end SDL's main loop), so an immediate exit is explained in logcat.
+fn log_callback(label: &str, result: &SdlResult<AppResult>) {
+    let call = CALLS.fetch_add(1, Ordering::Relaxed);
+    match result {
+        Ok(AppResult::Run) => {
+            if call < 6 {
+                eprintln!("rosebed: {label} #{call} -> Run");
+            }
+        }
+        Ok(other) => eprintln!("rosebed: {label} #{call} -> {other:?} (ending the loop)"),
+        Err(error) => eprintln!("rosebed: {label} #{call} -> error {error:?}"),
+    }
+}
 
 /// Installs the crash diagnostics used by the Android build.
 ///
@@ -71,11 +90,15 @@ impl AppMainCallbacks for RosebedApp {
     }
 
     fn iterate(&mut self, state: &mut AppState) -> SdlResult<AppResult> {
-        app::iterate(state).map_err(convert_error)
+        let result = app::iterate(state).map_err(convert_error);
+        log_callback("iterate", &result);
+        result
     }
 
     fn event(&mut self, state: &mut AppState, event: Event) -> SdlResult<AppResult> {
-        app::event(state, event).map_err(convert_error)
+        let result = app::event(state, event).map_err(convert_error);
+        log_callback("event", &result);
+        result
     }
 
     fn quit(&mut self, state: Option<&mut AppState>, result: AppResult) {
