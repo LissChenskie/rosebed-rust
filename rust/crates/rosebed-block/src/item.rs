@@ -1,17 +1,19 @@
-//! PORT-STUB: stands in for `src/world/item.zig`.
+//! PORT-STUB (kept): stands in for `src/world/item.zig`.
 //!
-//! `block.zig` only needs a handful of items (the drops, the shears and the
-//! pickaxes used by tests) plus six `Item` methods: `displayName`,
-//! `maxDamage`, `maxStackSize`, `def`, `isVanilla`, `fromKey`,
-//! `canHarvestBlock` and `strVsBlock`. This module provides exactly that
-//! subset: the tool hierarchy (`ToolMaterial`/`ToolKind`/`Tool`) is ported
-//! faithfully because `canHarvestBlock`/`strVsBlock` depend on it, while the
-//! 2048-entry item registry, armor, food, buckets, records and the rest of
-//! `item.zig` are not modelled.
+//! `block.zig` and `item.zig` are mutually recursive in the Zig tree. A Rust
+//! workspace cannot have two crates depend on each other, so one direction
+//! stays a shim: `rosebed-item` holds the real item port (and can use the real
+//! `Block` from this crate), while this module keeps only the handful of item
+//! ids and methods `block.zig` itself needs (the drops, the shears, the
+//! pickaxes used by tests, plus `displayName`, `maxDamage`, `maxStackSize`,
+//! `def`, `isVanilla`, `fromKey`, `canHarvestBlock` and `strVsBlock`).
+//! Depending on `rosebed-item` from here would close the cycle.
 //!
-//! Replace this module with the real `item.zig` port when it exists; in
-//! particular `Item` must become the full `enum(u16)` with its `_` fallback
-//! and its `defs` registry.
+//! The tool hierarchy (`ToolMaterial`/`ToolKind`/`Tool`) is ported faithfully
+//! because `canHarvestBlock`/`strVsBlock` depend on it. The full `enum(u16)`
+//! item space with its `_` fallback, its 2048-entry `defs` registry, armor,
+//! food, buckets and records lives in `rosebed-item::item`; only the subset
+//! above is repeated here.
 
 #![allow(non_upper_case_globals)]
 
@@ -314,9 +316,10 @@ impl Item {
         }
     }
 
-    pub fn block_destroyed_cost(self, _target: Block) -> u16 {
+    pub fn block_destroyed_cost(self, target: Block) -> u16 {
         if self == Item::shears {
-            return 1;
+            // `item.zig`: shears only wear on leaves and cobwebs.
+            return if target == Block::leaves || target == Block::web { 1 } else { 0 };
         }
         match self.tool() {
             Some(tool) => tool.block_destroyed_cost(),
@@ -351,5 +354,27 @@ impl Item {
             Item::shears => "Shears",
             _ => self.def().key,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shears_only_wear_on_leaves_and_cobwebs() {
+        assert_eq!(1, Item::shears.block_destroyed_cost(Block::leaves));
+        assert_eq!(1, Item::shears.block_destroyed_cost(Block::web));
+        assert_eq!(0, Item::shears.block_destroyed_cost(Block::stone));
+        assert_eq!(1, Item::pickaxe_iron.block_destroyed_cost(Block::stone));
+    }
+
+    #[test]
+    fn the_ported_subset_matches_item_zig() {
+        assert_eq!("Iron Pickaxe", Item::pickaxe_iron.display_name(0));
+        assert_eq!(250, Item::pickaxe_iron.max_damage());
+        assert_eq!(16, Item::snowball.max_stack_size());
+        assert!(Item::pickaxe_diamond.can_harvest_block(Block::obsidian));
+        assert!(!Item::pickaxe_iron.can_harvest_block(Block::obsidian));
     }
 }

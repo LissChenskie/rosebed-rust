@@ -524,10 +524,12 @@ const fn keys_from_enum() -> [&'static str; 256] {
 
 const vanilla_keys: [&'static str; 256] = keys_from_enum();
 
-// PORT-STUB: the global registry is a `LazyLock<Mutex<...>>` instead of Zig's
-// `var defs`, because Rust forbids mutable statics without unsafe. Accessors
-// clone the entry, so callers cannot hold a `&Def` across a `register` the way
-// the Zig pointer lets them; every existing use only reads a snapshot.
+// PORT-STUB (kept, no behavior missing): the global registry is a
+// `LazyLock<Mutex<...>>` instead of Zig's `var defs`, because safe Rust forbids
+// mutable statics. The mutex guards the same `[Def; 256]` table and is the
+// behavior-preserving equivalent. Accessors clone the entry, so callers cannot
+// hold a `&Def` across a `register` the way the Zig pointer lets them; every
+// existing use only reads a snapshot.
 static DEFS: LazyLock<Mutex<[Def; 256]>> = LazyLock::new(|| Mutex::new(vanilla_defs()));
 
 fn defs() -> MutexGuard<'static, [Def; 256]> {
