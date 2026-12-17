@@ -721,6 +721,7 @@ dependencies = [
  "rosebed-screens-simple",
  "rosebed-screens-world",
  "rosebed-sdl3",
+ "rosebed-settings",
  "rosebed-sky",
  "rosebed-terrain",
  "rosebed-textures",

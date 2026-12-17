@@ -3568,6 +3568,39 @@ pub mod shim {
                     Binding::fog => "Toggle Fog",
                 }
             }
+
+            /// The `rosebed-settings` binding the ported screens use.
+            pub fn ported(self) -> rosebed_settings::settings::Binding {
+                use rosebed_settings::settings::Binding as Ported;
+                match self {
+                    Binding::forward => Ported::Forward,
+                    Binding::left => Ported::Left,
+                    Binding::back => Ported::Back,
+                    Binding::right => Ported::Right,
+                    Binding::jump => Ported::Jump,
+                    Binding::sneak => Ported::Sneak,
+                    Binding::drop => Ported::Drop,
+                    Binding::inventory => Ported::Inventory,
+                    Binding::chat => Ported::Chat,
+                    Binding::fog => Ported::Fog,
+                }
+            }
+
+            pub fn from_ported(binding: rosebed_settings::settings::Binding) -> Binding {
+                use rosebed_settings::settings::Binding as Ported;
+                match binding {
+                    Ported::Forward => Binding::forward,
+                    Ported::Left => Binding::left,
+                    Ported::Back => Binding::back,
+                    Ported::Right => Binding::right,
+                    Ported::Jump => Binding::jump,
+                    Ported::Sneak => Binding::sneak,
+                    Ported::Drop => Binding::drop,
+                    Ported::Inventory => Binding::inventory,
+                    Ported::Chat => Binding::chat,
+                    Ported::Fog => Binding::fog,
+                }
+            }
         }
 
         #[derive(Clone)]
@@ -3814,6 +3847,83 @@ pub mod shim {
                         (Binding::chat, b't' as u32),
                         (Binding::fog, b'f' as u32),
                     ]),
+                }
+            }
+        }
+
+        impl Settings {
+            /// Bridges this model to `rosebed-settings`' `Settings`, which the
+            /// ported option screens draw from. The app still owns the values;
+            /// this is only the view the real `draw` reads.
+            pub fn ported(&self) -> rosebed_settings::settings::Settings {
+                use rosebed_settings::settings as real;
+
+                let mut keys = real::KeyBindings::default();
+                for (local, ported) in [
+                    (Binding::forward, real::Binding::Forward),
+                    (Binding::left, real::Binding::Left),
+                    (Binding::back, real::Binding::Back),
+                    (Binding::right, real::Binding::Right),
+                    (Binding::jump, real::Binding::Jump),
+                    (Binding::sneak, real::Binding::Sneak),
+                    (Binding::drop, real::Binding::Drop),
+                    (Binding::inventory, real::Binding::Inventory),
+                    (Binding::chat, real::Binding::Chat),
+                    (Binding::fog, real::Binding::Fog),
+                ] {
+                    keys.set(ported, self.keys.get(local));
+                }
+
+                real::Settings {
+                    music_volume: self.music_volume,
+                    sound_volume: self.sound_volume,
+                    sensitivity: self.sensitivity,
+                    invert_mouse: self.invert_mouse,
+                    difficulty: self.difficulty,
+                    fancy_graphics: self.fancy_graphics,
+                    render_distance: match self.render_distance {
+                        RenderDistance::far => real::RenderDistance::Far,
+                        RenderDistance::normal => real::RenderDistance::Normal,
+                        RenderDistance::short => real::RenderDistance::Short,
+                        RenderDistance::tiny => real::RenderDistance::Tiny,
+                    },
+                    ambient_occlusion: self.ambient_occlusion,
+                    framerate_limit: match self.framerate_limit {
+                        FramerateLimit::max => real::FramerateLimit::Max,
+                        FramerateLimit::balanced => real::FramerateLimit::Balanced,
+                        FramerateLimit::power_saver => real::FramerateLimit::PowerSaver,
+                    },
+                    anaglyph: self.anaglyph,
+                    view_bobbing: self.view_bobbing,
+                    gui_scale: match self.gui_scale {
+                        GuiScale::auto => real::GuiScale::Auto,
+                        GuiScale::small => real::GuiScale::Small,
+                        GuiScale::normal => real::GuiScale::Normal,
+                        GuiScale::large => real::GuiScale::Large,
+                    },
+                    advanced_opengl: self.advanced_opengl,
+                    texture_filtering: match self.texture_filtering {
+                        TextureFiltering::off => real::TextureFiltering::Off,
+                        TextureFiltering::mipmaps => real::TextureFiltering::Mipmaps,
+                        TextureFiltering::anisotropic_4x => real::TextureFiltering::Anisotropic4x,
+                        TextureFiltering::anisotropic_16x => {
+                            real::TextureFiltering::Anisotropic16x
+                        }
+                    },
+                    fullscreen: self.fullscreen,
+                    auto_jump: self.auto_jump,
+                    touch_scheme: match self.touch_scheme {
+                        TouchScheme::joystick => real::TouchScheme::Joystick,
+                        TouchScheme::floating => real::TouchScheme::Floating,
+                        TouchScheme::dpad => real::TouchScheme::Dpad,
+                    },
+                    touch_buttons: match self.touch_buttons {
+                        TouchButtons::full => real::TouchButtons::Full,
+                        TouchButtons::minimal => real::TouchButtons::Minimal,
+                    },
+                    skin: real::Name::init(self.skin.text()),
+                    last_server: real::Name::init(self.last_server.text()),
+                    keys,
                 }
             }
         }
@@ -5755,18 +5865,19 @@ pub mod shim {
                 use super::*;
 
                 pub use super::super::gui::Backdrop;
-                // The real hit-testing and slider math only need the gui
-                // resolution, which the app already has.
+                // The real hit-testing, drawing and slider math only need the
+                // gui resolution and the ported settings view, which the app
+                // already has.
                 pub use rosebed_screens_menu::options::{hit_at, slider_value_at, Hit, Slider};
 
-                // PORT-STUB: the real `draw` takes `rosebed-settings`'
-                // `Settings`; the app still carries its own `game::Settings`
-                // model, so only the interaction layer is real here.
                 pub fn draw(
-                    _ui: Ui,
-                    _settings: &game::Settings,
-                    _backdrop: Backdrop,
+                    ui: Ui,
+                    settings: &game::Settings,
+                    backdrop: Backdrop,
                 ) -> Result<()> {
+                    gl::with(|gl| {
+                        rosebed_screens_menu::options::draw(gl, ui, settings.ported(), backdrop)
+                    });
                     Ok(())
                 }
             }
@@ -5836,10 +5947,18 @@ pub mod shim {
                 // PORT-STUB: the real `draw` takes `rosebed-settings`'
                 // `Settings`; the app still carries its own model.
                 pub fn draw(
-                    _ui: Ui,
-                    _settings: &game::Settings,
-                    _backdrop: Backdrop,
+                    ui: Ui,
+                    settings: &game::Settings,
+                    backdrop: Backdrop,
                 ) -> Result<()> {
+                    gl::with(|gl| {
+                        rosebed_screens_menu::video_settings::draw(
+                            gl,
+                            ui,
+                            settings.ported(),
+                            backdrop,
+                        )
+                    });
                     Ok(())
                 }
             }
@@ -5855,8 +5974,13 @@ pub mod shim {
                     done,
                 }
 
-                pub fn hitAt(_mouse_x: f32, _mouse_y: f32, _res: gui::Scaled) -> Option<Hit> {
-                    None
+                pub fn hitAt(mouse_x: f32, mouse_y: f32, res: gui::Scaled) -> Option<Hit> {
+                    match rosebed_screens_misc::controls::hit_at(mouse_x, mouse_y, res)? {
+                        rosebed_screens_misc::controls::Hit::Binding(binding) => {
+                            Some(Hit::binding(game::Binding::from_ported(binding)))
+                        }
+                        rosebed_screens_misc::controls::Hit::Done => Some(Hit::done),
+                    }
                 }
 
                 pub fn keyName(key: u32) -> &'static str {
@@ -5864,11 +5988,20 @@ pub mod shim {
                 }
 
                 pub fn draw(
-                    _ui: Ui,
-                    _settings: &game::Settings,
-                    _backdrop: Backdrop,
-                    _rebinding: Option<game::Binding>,
+                    ui: Ui,
+                    settings: &game::Settings,
+                    backdrop: Backdrop,
+                    rebinding: Option<game::Binding>,
                 ) -> Result<()> {
+                    gl::with(|gl| {
+                        rosebed_screens_misc::controls::draw(
+                            gl,
+                            &ui,
+                            &settings.ported(),
+                            backdrop,
+                            rebinding.map(game::Binding::ported),
+                        )
+                    });
                     Ok(())
                 }
             }
@@ -14667,6 +14800,40 @@ fn slot_paint_frame(app_state: &mut AppState) -> Result<()> {
     open_container_click_at(app_state, game::Click::right)
 }
 
+/// Temporary instrumentation: the first input events of a process, so a dead
+/// touch path is visible in logcat.
+fn log_input_event(event: &sdl3::events::Event) {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static EVENTS: AtomicU32 = AtomicU32::new(0);
+    if EVENTS.load(Ordering::Relaxed) >= 40 {
+        return;
+    }
+    let line = match event {
+        sdl3::events::Event::FingerDown(f) => {
+            format!("input finger down {:.3},{:.3} id={}", f.x, f.y, f.finger_id)
+        }
+        sdl3::events::Event::FingerUp(f) => {
+            format!("input finger up {:.3},{:.3} id={}", f.x, f.y, f.finger_id)
+        }
+        sdl3::events::Event::FingerMotion(f) => format!(
+            "input finger motion {:.3},{:.3} d={:.3},{:.3} id={}",
+            f.x, f.y, f.dx, f.dy, f.finger_id
+        ),
+        sdl3::events::Event::MouseButtonDown(m) => {
+            format!("input mouse down {:?} at {:.1},{:.1}", m.button, m.x, m.y)
+        }
+        sdl3::events::Event::MouseButtonUp(m) => {
+            format!("input mouse up {:?} at {:.1},{:.1}", m.button, m.x, m.y)
+        }
+        sdl3::events::Event::MouseMotion(m) => {
+            format!("input mouse motion at {:.1},{:.1}", m.x, m.y)
+        }
+        _ => return,
+    };
+    EVENTS.fetch_add(1, Ordering::Relaxed);
+    log_line(&format!("rosebed: {line}"));
+}
+
 fn dispatch(
     app_state: &mut AppState,
     curr_event: sdl3::events::Event,
@@ -14675,6 +14842,7 @@ fn dispatch(
     if TOUCH_UI {
         back_as_escape(&mut current);
     }
+    log_input_event(&current);
     match current {
         sdl3::events::Event::Quit | sdl3::events::Event::Terminating => {
             return Ok(sdl3::AppResult::Success)
@@ -14927,11 +15095,16 @@ fn dispatch(
                     achievements_click(app_state)?;
                 } else if app_state.screen == Screen::title {
                     let gui = gui_size(app_state);
-                    if let Some(action) = render::screen::title::actionAt(
+                    let action = render::screen::title::actionAt(
                         app_state.mouse_x,
                         app_state.mouse_y,
                         gui,
-                    ) {
+                    );
+                    log_line(&format!(
+                        "rosebed: title click at {:.1},{:.1} -> {:?}",
+                        app_state.mouse_x, app_state.mouse_y, action
+                    ));
+                    if let Some(action) = action {
                         click_sound(app_state);
                         match action {
                             render::screen::title::Action::singleplayer => {

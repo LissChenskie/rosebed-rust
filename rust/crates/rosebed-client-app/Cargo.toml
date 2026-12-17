@@ -29,6 +29,7 @@ rosebed-screens-menu = { path = "../rosebed-screens-menu" }
 rosebed-screens-misc = { path = "../rosebed-screens-misc" }
 rosebed-screens-simple = { path = "../rosebed-screens-simple" }
 rosebed-screens-world = { path = "../rosebed-screens-world" }
+rosebed-settings = { path = "../rosebed-settings" }
 rosebed-sky = { path = "../rosebed-sky" }
 rosebed-mob-model = { path = "../rosebed-mob-model" }
 rosebed-chunk-mesher = { path = "../rosebed-chunk-mesher" }
