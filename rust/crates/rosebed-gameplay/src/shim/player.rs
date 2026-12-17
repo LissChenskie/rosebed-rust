@@ -1,5 +1,7 @@
 // PORT-STUB: subset of `src/game/Player.zig`, covering the fields and helpers
-// `explosion.zig` and `interact.zig` reach.
+// `explosion.zig` and `interact.zig` reach. `rosebed-player` is the full port,
+// but it is typed over `rosebed-world` and cannot be built here while the
+// `rosebed-light` -> `rosebed-terrain` chain is broken.
 
 use rosebed_core::math::Vec3;
 
@@ -57,7 +59,9 @@ impl Player {
     }
 
     /// PORT-STUB: the full damage pipeline (armor, hurt resistance, knockback,
-    /// sounds) lives in the unported Player; this keeps the health effect.
+    /// sounds) lives in `rosebed-player`, which is typed over `rosebed-world`
+    /// and builds only once the `rosebed-terrain` chain compiles; this keeps
+    /// the health effect.
     pub fn hurt(&mut self, _world_map: &World, amount: i32) {
         if self.health <= 0 || amount == 0 {
             return;

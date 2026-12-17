@@ -43,6 +43,7 @@ pub mod sounds {
 
         pub const explode: Sound = Sound::from_asset(rosebed_assets::sounds::random::explode);
         pub const bow: Sound = Sound::from_asset(rosebed_assets::sounds::random::bow);
+        pub const fizz: Sound = Sound::from_asset(rosebed_assets::sounds::random::fizz);
     }
 }
 

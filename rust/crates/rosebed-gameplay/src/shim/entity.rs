@@ -1,5 +1,7 @@
 // PORT-STUB: subset of `src/game/Entity.zig`, covering the fields and helpers
-// `explosion.zig` and `interact.zig` reach.
+// `explosion.zig` and `interact.zig` reach. `rosebed-entity` is the full port,
+// but it is typed over `rosebed-world` and cannot be built here while the
+// `rosebed-light` -> `rosebed-terrain` chain is broken.
 
 use rosebed_core::math::{Aabb, Vec3};
 

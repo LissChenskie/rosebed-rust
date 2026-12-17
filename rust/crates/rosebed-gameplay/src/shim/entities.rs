@@ -1,5 +1,10 @@
 // PORT-STUB: subset of `src/game/Entities.zig`, covering the collections and
 // operations `explosion.zig` and `interact.zig` reach.
+//!
+//! `rosebed-entities` is the full port, but it is typed over its own shim
+//! family (`rosebed_entities::shim::*`) and `rosebed-world`, which cannot be
+//! built in this workspace while the `rosebed-light` -> `rosebed-terrain`
+//! chain is broken; this file keeps only the lists the two ported files touch.
 
 use rosebed_core::math::{Aabb, Vec3, util};
 use rosebed_core::world::JavaRandom;
@@ -38,9 +43,10 @@ pub struct Arrow {
 }
 
 impl Arrow {
-    /// PORT-STUB: the launch spread from `projectile.setHeading` is not
-    /// extracted; the hand offset is.
-    pub fn shot_by(player: &Player, _rand: &mut JavaRandom) -> Arrow {
+    pub const LAUNCH_SPEED: f32 = 1.5;
+    pub const LAUNCH_SPREAD: f32 = 1.0;
+
+    pub fn shot_by(player: &Player, rand: &mut JavaRandom) -> Arrow {
         const HAND_OFFSET: f32 = 0.16;
         const EYE_OFFSET: f32 = 0.12;
         const HAND_DROP: f32 = 0.1;
@@ -54,11 +60,43 @@ impl Arrow {
             eye.z - (util::sin(yaw_radians) * HAND_OFFSET) as f64,
         );
 
+        let look = player.look_vector();
+        let mut base = Entity::init(position, 0.5, 0.5);
+        set_heading(
+            &mut base,
+            Vec3::new(look[0] as f64, look[1] as f64, look[2] as f64),
+            Arrow::LAUNCH_SPEED,
+            Arrow::LAUNCH_SPREAD,
+            rand,
+        );
         Arrow {
-            base: Entity::init(position, 0.5, 0.5),
+            base,
             owner: player.base.id,
         }
     }
+}
+
+/// `projectile.setHeading` from `src/game/entity/projectile.zig`: normalise
+/// the direction, jitter it by a gaussian spread and scale it to the launch
+/// speed.
+fn set_heading(base: &mut Entity, direction: Vec3, speed: f32, spread: f32, rand: &mut JavaRandom) {
+    const SPREAD_SCALE: f32 = 0.0075;
+
+    let length =
+        (direction.x * direction.x + direction.y * direction.y + direction.z * direction.z).sqrt();
+    let mut x = direction.x / length;
+    let mut y = direction.y / length;
+    let mut z = direction.z / length;
+
+    x += rand.next_gaussian() * SPREAD_SCALE as f64 * spread as f64;
+    y += rand.next_gaussian() * SPREAD_SCALE as f64 * spread as f64;
+    z += rand.next_gaussian() * SPREAD_SCALE as f64 * spread as f64;
+
+    x *= speed as f64;
+    y *= speed as f64;
+    z *= speed as f64;
+
+    base.motion = Vec3::new(x, y, z);
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -222,20 +260,66 @@ impl Entities {
 
     pub fn spawn_redstone_ore_particles(
         &mut self,
-        _world_map: &World,
+        world_map: &World,
         pos: BlockPos,
         rand: &mut JavaRandom,
     ) {
-        // PORT-STUB: the reddust particle variant is not extracted; smoke
-        // puffs around the ore stand in for it.
-        for _ in 0..10 {
-            let at = Vec3::new(
-                pos.x as f64 + rand.next_float() as f64,
-                pos.y as f64 + rand.next_float() as f64,
-                pos.z as f64 + rand.next_float() as f64,
-            );
-            self.particles
-                .push(Particle::spawn_smoke(at, Vec3::ZERO, rand));
+        const SAMPLES: usize = 6;
+        const LIFT: f64 = 1.0 / 16.0;
+
+        for sample in 0..SAMPLES {
+            let mut px = pos.x as f64 + rand.next_float() as f64;
+            let mut py = pos.y as f64 + rand.next_float() as f64;
+            let mut pz = pos.z as f64 + rand.next_float() as f64;
+
+            match sample {
+                0 => {
+                    if !world_map.get_block(pos.offset(0, 1, 0)).is_opaque_cube() {
+                        py = (pos.y + 1) as f64 + LIFT;
+                    }
+                }
+                1 => {
+                    if !world_map.get_block(pos.offset(0, -1, 0)).is_opaque_cube() {
+                        py = pos.y as f64 - LIFT;
+                    }
+                }
+                2 => {
+                    if !world_map.get_block(pos.offset(0, 0, 1)).is_opaque_cube() {
+                        pz = (pos.z + 1) as f64 + LIFT;
+                    }
+                }
+                3 => {
+                    if !world_map.get_block(pos.offset(0, 0, -1)).is_opaque_cube() {
+                        pz = pos.z as f64 - LIFT;
+                    }
+                }
+                4 => {
+                    if !world_map.get_block(pos.offset(1, 0, 0)).is_opaque_cube() {
+                        px = (pos.x + 1) as f64 + LIFT;
+                    }
+                }
+                _ => {
+                    if !world_map.get_block(pos.offset(-1, 0, 0)).is_opaque_cube() {
+                        px = pos.x as f64 - LIFT;
+                    }
+                }
+            }
+
+            let inside = px >= pos.x as f64
+                && px <= (pos.x + 1) as f64
+                && py >= 0.0
+                && py <= (pos.y + 1) as f64
+                && pz >= pos.z as f64
+                && pz <= (pos.z + 1) as f64;
+            if inside {
+                continue;
+            }
+
+            self.particles.push(Particle::spawn_reddust(
+                Vec3::new(px, py, pz),
+                [0.0, 0.0, 0.0],
+                rand,
+            ));
         }
     }
 
@@ -247,14 +331,41 @@ impl Entities {
         self.arrows.push(Arrow::shot_by(player, rand));
     }
 
-    pub fn spawn_treat_reaction(&mut self, animal: Animal, _pleased: bool, rand: &mut JavaRandom) {
-        // PORT-STUB: the heart particle variant is not extracted.
-        for _ in 0..3 {
-            self.particles.push(Particle::spawn_smoke(
-                animal.base.position,
-                Vec3::ZERO,
-                rand,
-            ));
+    pub fn spawn_treat_reaction(&mut self, animal: Animal, pleased: bool, rand: &mut JavaRandom) {
+        const TREAT_PARTICLES: usize = 7;
+
+        for _ in 0..TREAT_PARTICLES {
+            let drift = Vec3::new(
+                rand.next_gaussian() * 0.02,
+                rand.next_gaussian() * 0.02,
+                rand.next_gaussian() * 0.02,
+            );
+            let at = Vec3::new(
+                animal.base.position.x + rand.next_float() as f64 * animal.base.width * 2.0
+                    - animal.base.width,
+                animal.base.position.y + 0.5 + rand.next_float() as f64 * animal.base.height,
+                animal.base.position.z + rand.next_float() as f64 * animal.base.width * 2.0
+                    - animal.base.width,
+            );
+            self.particles.push(if pleased {
+                Particle::spawn_heart(at, rand)
+            } else {
+                Particle::spawn_smoke(at, drift, rand)
+            });
+        }
+    }
+
+    pub fn spawn_evaporation_smoke(&mut self, pos: BlockPos, rand: &mut JavaRandom) {
+        const EVAPORATION_PARTICLES: usize = 8;
+
+        for _ in 0..EVAPORATION_PARTICLES {
+            let at = Vec3::new(
+                pos.x as f64 + rand.next_double(),
+                pos.y as f64 + rand.next_double(),
+                pos.z as f64 + rand.next_double(),
+            );
+            self.particles
+                .push(Particle::spawn_large_smoke(at, Vec3::ZERO, rand));
         }
     }
 
@@ -281,8 +392,8 @@ impl Entities {
 
     pub fn thrown_kind(item: Option<Item>) -> Option<ThrownKind> {
         match item? {
-            Item(344) => Some(ThrownKind::Egg),
-            Item(332) => Some(ThrownKind::Snowball),
+            Item::egg => Some(ThrownKind::Egg),
+            Item::snowball => Some(ThrownKind::Snowball),
             _ => None,
         }
     }
@@ -463,4 +574,21 @@ fn box_holds(box_: Aabb, point: Vec3) -> bool {
         && point.y <= box_.max_y
         && point.z >= box_.min_z
         && point.z <= box_.max_z
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_arrow_leaves_the_bow_at_the_launch_speed() {
+        let player = Player::spawn(Vec3::new(0.0, 0.0, 0.0));
+        let mut rand = JavaRandom::new(7);
+        let arrow = Arrow::shot_by(&player, &mut rand);
+
+        let m = arrow.base.motion;
+        let speed = (m.x * m.x + m.y * m.y + m.z * m.z).sqrt();
+        assert!((speed - 1.5).abs() < 0.02);
+        assert!(m.z > 1.4);
+    }
 }

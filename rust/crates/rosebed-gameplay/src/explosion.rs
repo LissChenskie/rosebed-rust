@@ -12,7 +12,7 @@ use crate::shim::entity::Entity;
 use crate::shim::mobs::Particle;
 use crate::shim::player::Player;
 use crate::shim::raycast;
-use crate::shim::world::{self, Block, Stack, World};
+use crate::shim::world::{self, Block, Id, Stack, World};
 
 pub const SHELL_RESOLUTION: usize = 16;
 pub const RAY_STEP: f32 = 0.3;
@@ -318,7 +318,7 @@ fn scatter_rubble(
                 world_map.dropped.push(world::DroppedBlock {
                     pos: cell,
                     stack: Stack {
-                        id: stack.id,
+                        id: Id::from_numeric(stack.id.numeric()),
                         count: kept,
                         meta: stack.meta,
                     },

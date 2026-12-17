@@ -1,6 +1,8 @@
 // PORT-STUB: port of the subset of `src/game/raycast.zig` the two ported files
-// use (`cast`, `castWith`, `castBlocks`). The full raycast lives in the
-// unported game-physics crate; this copy keeps the exact traversal so targeting
+// use (`cast`, `castWith`, `castBlocks`). The full port lives in
+// `rosebed-game-physics`, which is typed over `rosebed-world::World` and does
+// not build in this workspace yet (its `rosebed-world` chain reaches the
+// broken `rosebed-terrain`); this copy keeps the exact traversal so targeting
 // behaves like the original.
 
 use rosebed_core::math::{Vec3, util};

@@ -1,5 +1,8 @@
 // PORT-STUB: subset of `src/game/Level.zig` and `src/world/gen/generator.zig`,
 // covering the level state `interact.zig` reaches and the setup its tests use.
+// `rosebed-level` is the full Level port, but it is typed over
+// `rosebed-world`/`rosebed-entities`/`rosebed-player` and cannot be built here
+// while the `rosebed-light` -> `rosebed-terrain` chain is broken.
 
 use rosebed_core::world::block_pos::BlockPos;
 
@@ -11,6 +14,9 @@ use crate::shim::world::{Dimension, World};
 
 /// PORT-STUB: the real generator builds terrain, caves and decorations; the
 /// shim only carries the dimension/seed so chunks start empty.
+/// `rosebed-terrain::generator::Generator` is its port, but `rosebed-terrain`
+/// does not compile in this workspace yet and its generator is typed over its
+/// own shim world/chunk.
 #[derive(Clone, Copy, Debug)]
 pub struct Generator {
     pub dimension: Dimension,
@@ -81,8 +87,25 @@ impl Level {
     }
 
     pub fn apply_block_changes(&mut self) {
-        // PORT-STUB: the real one drains `world_map.changed` into light and
-        // renderer updates; there is no renderer here.
+        // PORT-STUB: the real one also relights the touched chunk columns and
+        // updates renderers; there is no renderer here.
         self.world_map.changed.clear();
+
+        let dropped = std::mem::take(&mut self.world_map.dropped);
+        for drop in dropped {
+            self.entities
+                .drop_stack(drop.pos, drop.stack, &mut self.world_map.rand);
+        }
+
+        let primed = std::mem::take(&mut self.world_map.primed);
+        for lit in primed {
+            self.entities.primed.push(lit.pos);
+        }
+
+        let evaporated = std::mem::take(&mut self.world_map.evaporated);
+        for pos in evaporated {
+            self.entities
+                .spawn_evaporation_smoke(pos, &mut self.world_map.rand);
+        }
     }
 }

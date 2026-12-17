@@ -13,7 +13,7 @@ use crate::shim::mobs::{Animal, Painting, Pig, Sheep, ThrownKind, Use, Wolf};
 use crate::shim::player::Player;
 use crate::shim::raycast;
 use crate::shim::stats::Stats;
-use crate::shim::world::{self, Block, Chunk, Dimension, Fill, Id, Item, MinecartKind, Side};
+use crate::shim::world::{self, Block, Dimension, Fill, Id, Item, MinecartKind, Side};
 
 pub const REACH_DISTANCE: f64 = 4.5;
 pub const BOAT_REACH: f64 = 5.0;
@@ -176,7 +176,7 @@ pub fn eat_cake_slice(ctx: &mut Context, pos: BlockPos) {
     ctx.player.heal(3);
 
     let eaten = ctx.level.world_map.get_block_metadata(pos) + 1;
-    if eaten >= world::block::cake_slices {
+    if eaten as usize >= world::block::cake_slices {
         ctx.level.world_map.set_block_with_notify(pos, Block::air);
     } else {
         ctx.level
@@ -397,7 +397,7 @@ pub fn strike_flint_at_target(ctx: &mut Context) -> bool {
     };
 
     let target = world::block_update::placement_target(&ctx.level.world_map, hit.pos, hit.face);
-    if target.pos.y < 0 || target.pos.y >= Chunk::HEIGHT as i32 {
+    if target.pos.y < 0 || target.pos.y >= rosebed_chunk::chunk::HEIGHT as i32 {
         return false;
     }
 

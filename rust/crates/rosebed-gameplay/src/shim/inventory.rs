@@ -1,5 +1,10 @@
 // PORT-STUB: subset of `src/game/Inventory.zig`, covering the slot layout and
 // the operations `interact.zig` performs on it.
+//!
+//! `rosebed-inventory` is the full port, but it depends on `rosebed-save`,
+//! which reaches `rosebed-world` -> `rosebed-light` -> `rosebed-terrain`, and
+//! `rosebed-terrain` does not compile in this workspace yet; until that chain
+//! is fixed this local subset is the only usable form.
 
 use crate::shim::world::{Id, Stack};
 
