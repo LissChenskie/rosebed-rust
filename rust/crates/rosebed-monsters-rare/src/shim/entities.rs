@@ -45,6 +45,12 @@ impl Default for Entities {
     }
 }
 
+impl Drop for Entities {
+    fn drop(&mut self) {
+        self.deinit();
+    }
+}
+
 impl Entities {
     pub fn new() -> Entities {
         Entities {
@@ -53,6 +59,16 @@ impl Entities {
             fireballs: Vec::new(),
             next_entity_id: 1,
         }
+    }
+
+    /// `Entities.deinit`: the mob bodies were handed over by `spawn`/`adopt`,
+    /// so the entry that owns each one destroys it exactly like the Zig list.
+    pub fn deinit(&mut self) {
+        for entry in self.mobs.items.drain(..) {
+            (mob::get(entry.type_id).destroy)(entry.animal, Gpa::global);
+        }
+        self.particles.clear();
+        self.fireballs.clear();
     }
 
     pub fn take_id(&mut self) -> EntityId {

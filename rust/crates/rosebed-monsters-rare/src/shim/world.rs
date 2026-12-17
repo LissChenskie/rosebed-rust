@@ -66,25 +66,16 @@ pub mod pathfinder {
 pub mod testing {
     //! PORT-STUB: test world builders.
     //!
-    //! `src/world/testing.zig` has no port in `rosebed-world`, so the two
-    //! builders the carried-over tests use are kept here, on the real `World`,
-    //! `Chunk` and `Block` types.
+    //! `src/world/testing.zig` has no port in `rosebed-world`. `flat_world`
+    //! reuses `rosebed-mobs`' port of the same helper; `stone_floor` is kept
+    //! here, on the real `World`, `Chunk` and `Block` types.
 
     use rosebed_chunk::chunk::WIDTH;
 
     use super::{Block, World};
 
     pub fn flat_world(floor_height: u32) -> World {
-        let mut w = World::new();
-        let chunk = w.create_chunk(0, 0);
-        for x in 0..WIDTH as u32 {
-            for z in 0..WIDTH as u32 {
-                for y in 0..floor_height {
-                    chunk.set_block(x, y, z, Block::stone);
-                }
-            }
-        }
-        w
+        rosebed_mobs::shim::world::testing::flat_world(floor_height)
     }
 
     pub fn stone_floor(sky_light: Option<u8>) -> World {
