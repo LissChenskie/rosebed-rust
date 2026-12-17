@@ -11,4 +11,4 @@ repository = "https://github.com/LissChenskie/rosebed-rust"
 autobins = false
 
 [dependencies]
-rosebed-core = { path = "../rosebed-core" }
+rosebed-sdl3 = { path = "../rosebed-sdl3" }

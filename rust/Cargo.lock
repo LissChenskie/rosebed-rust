@@ -295,6 +295,8 @@ name = "rosebed-bed-tnt"
 version = "0.1.0"
 dependencies = [
  "rosebed-assets",
+ "rosebed-block",
+ "rosebed-chunk",
  "rosebed-core",
 ]
 
@@ -1289,7 +1291,12 @@ name = "rosebed-worldgen-features"
 version = "0.1.0"
 dependencies = [
  "rosebed-block",
+ "rosebed-chunk",
  "rosebed-core",
+ "rosebed-entity-nbt",
+ "rosebed-fluid",
+ "rosebed-item",
+ "rosebed-tiles",
 ]
 
 [[package]]

@@ -1,8 +1,8 @@
-//! Local stand-ins for the unported `app.zig` and `sdl3` dependencies.
+//! The `app.zig` surface `src/client/main.zig` forwards to.
 //!
-//! Each item here is extracted from the real sources and only covers what
-//! `src/client/main.zig` touches. Items that could not be ported faithfully
-//! carry a `PORT-STUB:` marker.
+//! `sdl3` is no longer shimmed: the SDL types come from the real
+//! [`rosebed_sdl3`] port of the zig-sdl3 binding. `app` keeps a local trait
+//! because the real app port cannot be linked from this crate yet; see
+//! [`app`] for the reasons.
 
 pub mod app;
-pub mod sdl3;
