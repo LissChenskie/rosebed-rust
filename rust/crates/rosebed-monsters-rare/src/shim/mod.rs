@@ -6,7 +6,8 @@
 //!   `rosebed-core` and `rosebed-entity-nbt`.
 //! - [`animal`] re-exports `rosebed-animal`.
 //! - [`physics`]/[`raycast`] re-export `rosebed-game-physics`.
-//! - [`assets`] uses `rosebed-world`'s sound adapter.
+//! - [`assets`] adapts the generated `rosebed-assets` registry to
+//!   `rosebed-world`'s key-only sound type.
 //!
 //! Still local (each documents its `PORT-STUB:` reason): [`entities`],
 //! [`gpa`], [`mob`], [`monster`], [`player`], [`sheep`] and [`zombie`].
