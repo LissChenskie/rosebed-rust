@@ -7,6 +7,7 @@ license = "GPL-3.0-only"
 repository = "https://github.com/LissChenskie/rosebed-rust"
 
 [dependencies]
+rosebed-assets = { path = "../rosebed-assets" }
 rosebed-atlas = { path = "../rosebed-atlas" }
 rosebed-block = { path = "../rosebed-block" }
 rosebed-core = { path = "../rosebed-core" }

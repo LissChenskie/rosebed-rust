@@ -6,9 +6,9 @@
 //!
 //! The atlases come from `rosebed-atlas`, the GL interface from
 //! `rosebed-gl`, the anaglyph tint from `rosebed-weather-render`, the block
-//! and armor tables from `rosebed-block` / `rosebed-item`, and the surface
-//! format from `rosebed-sdl3`. Only [`assets_shim`] remains: the generated
-//! asset registry is not ported.
+//! and armor tables from `rosebed-block` / `rosebed-item`, the surface
+//! format from `rosebed-sdl3`, and the embedded game assets from
+//! `rosebed-assets` (re-exported through [`assets_shim`]).
 
 pub mod assets_shim;
 pub mod texture_fx;

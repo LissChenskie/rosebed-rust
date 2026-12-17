@@ -1030,6 +1030,7 @@ dependencies = [
 name = "rosebed-textures"
 version = "0.1.0"
 dependencies = [
+ "rosebed-assets",
  "rosebed-atlas",
  "rosebed-block",
  "rosebed-core",
