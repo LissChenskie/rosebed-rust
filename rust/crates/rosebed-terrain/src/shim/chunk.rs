@@ -3,10 +3,10 @@
 //! The 16x128x16 column, its block storage, metadata, lighting and climate
 //! arrays now live in `rosebed-chunk`. This module keeps the one piece of the
 //! old local shim that out-of-scope dependents still call: the `Chunk::new`
-//! constructor name (`rosebed-light`, `rosebed-level` and `rosebed-client-app`
-//! build `shim::chunk::Chunk::new` and read the fields through this type; the
-//! real type only has `Chunk::init`). Field access and every method go straight
-//! to the real chunk through `Deref`.
+//! constructor name (`rosebed-light`, `rosebed-level`, `rosebed-server` and
+//! `rosebed-client-app` build `shim::chunk::Chunk::new` and read the fields
+//! through this type; the real type only has `Chunk::init`). Field access and
+//! every method go straight to the real chunk through `Deref`.
 //!
 //! The real chunk is boxed so a `Chunk` handle stays pointer-sized on the
 //! stack; holding the ~84 KB column inline overflowed the stack of

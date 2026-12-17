@@ -1,13 +1,14 @@
 //! PORT-STUB: minimal `World`, extracted from `src/world/World.zig`.
 //!
 //! The real `World` lives in `rosebed-world`, but it cannot be used here: this
-//! crate is below it in the dependency graph (`rosebed-world` -> `rosebed-light`
-//! -> `rosebed-terrain`), so depending on it would be a cycle. For the same
-//! reason the lighting (`rosebed-light`) and persistence (`rosebed-save`)
-//! crates are out of reach from here. Only the chunk storage and the block
-//! access / generation seam `TerrainGenerator.zig`, `generator.zig` and their
-//! tests use are included. Lighting, neighbor notifications, scheduled
-//! updates, entities and persistence are applied by the crates above.
+//! crate is below it in the dependency graph (`rosebed-world` ->
+//! `rosebed-light`/`rosebed-save` -> `rosebed-terrain`), so depending on it
+//! would be a cycle. For the same reason the lighting (`rosebed-light`) and
+//! persistence (`rosebed-save`) crates are out of reach from here. Only the
+//! chunk storage and the block access / generation seam `TerrainGenerator.zig`,
+//! `generator.zig` and their tests use are included. Lighting, neighbor
+//! notifications, scheduled updates, entities and persistence are applied by
+//! the crates above.
 
 use std::collections::HashMap;
 
@@ -63,16 +64,19 @@ impl World {
     ) -> &mut Chunk {
         if !self.chunks.contains_key(&(chunk_x, chunk_z)) {
             // PORT-STUB: `World.loadChunk` (persistence) is not run here:
-            // `rosebed-save` depends on this crate, so it cannot be called
-            // from below it; `rosebed-world` loads stored chunks.
+            // `rosebed-save` depends on this crate, so
+            // `rosebed_save::save::Save::read_chunk` cannot be called from
+            // below it; `rosebed-world` loads stored chunks before generating.
             let chunk = self
                 .chunks
                 .entry((chunk_x, chunk_z))
                 .or_insert_with(|| Chunk::new(chunk_x, chunk_z));
             generator.generate_shape(chunk);
             // PORT-STUB: `light.generateSkylightMap` is not run here:
-            // `rosebed-light` depends on this crate, so it cannot be called
-            // from below it; callers relight the chunk after generation.
+            // `rosebed-light` depends on this crate, so
+            // `rosebed_light::light::generate_skylight_map` cannot be called
+            // from below it; `rosebed-world` relights the chunk after the
+            // shape pass.
         }
         self.chunks.get_mut(&(chunk_x, chunk_z)).unwrap()
     }
@@ -119,12 +123,15 @@ impl World {
     /// The block and metadata half of `World.setBlockAndMetadataWithNotify`.
     ///
     /// The block and metadata are written exactly as in the original. The
-    /// notification chain it runs afterwards is kept as a stub because the
-    /// crates that own those hooks (`rosebed-redstone`, `rosebed-leaf-decay`,
-    /// `rosebed-fluid`, `rosebed-block-update`) are each written against their
-    /// own `World` shim, and this generation container has none of the
-    /// scheduled-tick, power or update-queue state they operate on. The full
-    /// chain lives in `rosebed-world`, which sits above this crate.
+    /// notification chain it runs afterwards is kept as a stub because none
+    /// of the hook owners can run against this container: `rosebed-redstone`
+    /// drives the real `rosebed_world::world::World` and sits above this
+    /// crate; `rosebed-leaf-decay`, `rosebed-block-update` and
+    /// `rosebed-bed-tnt` each drive their own concrete `World` shim with no
+    /// shared trait to implement; and `rosebed-fluid`'s `FluidWorld` trait
+    /// needs scheduled-tick, update-queue, random and dropped-item state this
+    /// generation container does not have. The full chain lives in
+    /// `rosebed-world`, above this crate.
     pub fn set_block_and_metadata_with_notify(
         &mut self,
         pos: BlockPos,
@@ -147,12 +154,16 @@ impl World {
         let _previous_meta = chunk.get_block_metadata(local_x, local_y, local_z);
         chunk.set_block(local_x, local_y, local_z, id);
         // PORT-STUB: `redstone.onBlockRemoved(self, pos, previous,
-        // previous_meta)` would run here when `previous != id`.
+        // previous_meta)` would run here when `previous != id`;
+        // `rosebed-redstone` drives `rosebed_world::world::World`, which is
+        // above this crate.
         chunk.set_block_metadata(local_x, local_y, local_z, meta);
         // PORT-STUB: `leaf_decay.onBlockRemoved(self, pos, previous)` would run
-        // here when `previous != id`.
+        // here when `previous != id`; `rosebed-leaf-decay` drives its own
+        // concrete `World` shim.
         // PORT-STUB: `onBlockAdded` and `notifyBlockChange` (fluid, falling
-        // blocks, TNT, redstone and neighbor updates) are not run.
+        // blocks, TNT, redstone and neighbor updates) are not run; each hook
+        // owner needs world state this container does not carry (see above).
         Ok(())
     }
 }
