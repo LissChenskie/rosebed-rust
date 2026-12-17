@@ -7,6 +7,7 @@ license = "GPL-3.0-only"
 [dependencies]
 rosebed-core = { path = "../rosebed-core" }
 rosebed-achievements = { path = "../rosebed-achievements" }
+rosebed-assets = { path = "../rosebed-assets" }
 rosebed-block = { path = "../rosebed-block" }
 rosebed-chunk = { path = "../rosebed-chunk" }
 rosebed-entity = { path = "../rosebed-entity" }
