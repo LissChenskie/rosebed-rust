@@ -1,15 +1,21 @@
 // PORT-STUB: the query half of `src/world/redstone.zig`: power-source
 // classification and the "is this block powered" checks that `tnt.zig` calls.
 // `rosebed-redstone` is the real port, but its entry points are typed to its own
-// `redstone::world::World` shim (only `can_provide_power` and
-// `wire_connections` are generic over `WorldView`), so they cannot read this
-// crate's `World`. The query functions below mirror the real ones; the
-// update/propagation half (`onBlockAdded`, `updateStrength`, wire current
-// updates, ...) is reduced to no-ops for the same reason.
+// `redstone::world::World` (a `rosebed-world::World` wrapper that routes the
+// world's notifications back into the redstone module); only
+// `wire_connections` is generic over its `WorldView` trait and
+// `can_provide_power` takes no world, so those two come from the real crate,
+// with `WorldView` implemented for this crate's `World` below. The remaining
+// query functions mirror the real ones; the update/propagation half
+// (`onBlockAdded`, `updateStrength`, wire current updates, ...) is reduced to
+// no-ops for the same reason.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use rosebed_core::world::block_pos::BlockPos;
+use rosebed_redstone::redstone::{WorldView, wire_connections};
+
+pub use rosebed_redstone::redstone::can_provide_power;
 
 use crate::shims::block::{self, Block, Side};
 use crate::shims::world::World;
@@ -18,102 +24,14 @@ use crate::shims::world::World;
 /// shim does not include.
 static WIRES_PROVIDE_POWER: AtomicBool = AtomicBool::new(true);
 
-/// `redstone.repeater_output_code`.
-const REPEATER_OUTPUT_CODE: [u8; 4] = [2, 3, 0, 1];
-
-pub fn can_provide_power(id: Block) -> bool {
-    if id == Block::redstone_wire {
-        return WIRES_PROVIDE_POWER.load(Ordering::Relaxed);
-    }
-    matches!(
-        id,
-        Block::lever
-            | Block::button
-            | Block::pressure_plate_stone
-            | Block::pressure_plate_planks
-            | Block::rail_detector
-            | Block::torch_redstone_off
-            | Block::torch_redstone_on
-    )
-}
-
-fn is_power_provider_or_wire(world_map: &World, pos: BlockPos, code: Option<u8>) -> bool {
-    let id = world_map.get_block(pos);
-    if id == Block::redstone_wire {
-        return true;
-    }
-    if id == Block::air {
-        return false;
-    }
-    if can_provide_power(id) {
-        return true;
-    }
-    if !id.is_repeater() {
-        return false;
-    }
-    let Some(want) = code else {
-        return false;
-    };
-    want == REPEATER_OUTPUT_CODE[block::repeater_facing(world_map.get_block_metadata(pos)) as usize]
-}
-
-/// `redstone.WireConnections`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct WireConnections {
-    pub west: bool,
-    pub east: bool,
-    pub north: bool,
-    pub south: bool,
-}
-
-pub fn wire_connections(world_map: &World, pos: BlockPos) -> WireConnections {
-    let mut links = WireConnections {
-        west: is_power_provider_or_wire(world_map, pos.offset(-1, 0, 0), Some(1))
-            || (!world_map
-                .get_block(pos.offset(-1, 0, 0))
-                .is_normal_cube()
-                && is_power_provider_or_wire(world_map, pos.offset(-1, -1, 0), None)),
-        east: is_power_provider_or_wire(world_map, pos.offset(1, 0, 0), Some(3))
-            || (!world_map
-                .get_block(pos.offset(1, 0, 0))
-                .is_normal_cube()
-                && is_power_provider_or_wire(world_map, pos.offset(1, -1, 0), None)),
-        north: is_power_provider_or_wire(world_map, pos.offset(0, 0, -1), Some(2))
-            || (!world_map
-                .get_block(pos.offset(0, 0, -1))
-                .is_normal_cube()
-                && is_power_provider_or_wire(world_map, pos.offset(0, -1, -1), None)),
-        south: is_power_provider_or_wire(world_map, pos.offset(0, 0, 1), Some(0))
-            || (!world_map
-                .get_block(pos.offset(0, 0, 1))
-                .is_normal_cube()
-                && is_power_provider_or_wire(world_map, pos.offset(0, -1, 1), None)),
-    };
-
-    if !world_map.get_block(pos.offset(0, 1, 0)).is_normal_cube() {
-        if world_map.get_block(pos.offset(-1, 0, 0)).is_normal_cube()
-            && is_power_provider_or_wire(world_map, pos.offset(-1, 1, 0), None)
-        {
-            links.west = true;
-        }
-        if world_map.get_block(pos.offset(1, 0, 0)).is_normal_cube()
-            && is_power_provider_or_wire(world_map, pos.offset(1, 1, 0), None)
-        {
-            links.east = true;
-        }
-        if world_map.get_block(pos.offset(0, 0, -1)).is_normal_cube()
-            && is_power_provider_or_wire(world_map, pos.offset(0, 1, -1), None)
-        {
-            links.north = true;
-        }
-        if world_map.get_block(pos.offset(0, 0, 1)).is_normal_cube()
-            && is_power_provider_or_wire(world_map, pos.offset(0, 1, 1), None)
-        {
-            links.south = true;
-        }
+impl WorldView for World {
+    fn get_block(&self, pos: BlockPos) -> Block {
+        World::get_block(self, pos)
     }
 
-    links
+    fn get_block_metadata(&self, pos: BlockPos) -> u8 {
+        World::get_block_metadata(self, pos)
+    }
 }
 
 fn wire_powering_to(world_map: &World, pos: BlockPos, side: Side) -> bool {
@@ -253,8 +171,8 @@ pub fn is_block_indirectly_getting_powered(world_map: &World, pos: BlockPos) -> 
 }
 
 // PORT-STUB: the update half of `redstone.zig` is not included: the real
-// `rosebed-redstone` propagator is typed to its own `World` shim (see the top
-// of this file).
+// `rosebed-redstone` propagator is typed to its own `redstone::world::World`
+// wrapper over `rosebed-world::World` (see the top of this file).
 pub fn on_block_added(_world_map: &mut World, _pos: BlockPos, _id: Block) {}
 
 pub fn on_block_removed(_world_map: &mut World, _pos: BlockPos, _id: Block, _metadata: u8) {}

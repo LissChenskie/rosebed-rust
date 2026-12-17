@@ -9,4 +9,5 @@ rosebed-assets = { path = "../rosebed-assets" }
 rosebed-block = { path = "../rosebed-block" }
 rosebed-chunk = { path = "../rosebed-chunk" }
 rosebed-core = { path = "../rosebed-core" }
+rosebed-redstone = { path = "../rosebed-redstone" }
 

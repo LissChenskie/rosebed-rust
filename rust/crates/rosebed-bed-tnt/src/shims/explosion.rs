@@ -8,8 +8,11 @@
 //! stay unported because the `Entities`/`Player` types here are empty shims;
 //! particles and item drops in `scatterRubble` need the real entity and
 //! dropped-item systems. `rosebed-gameplay` has the full port, but its
-//! `detonate` is typed over that crate's own private shim types, so it cannot
-//! be called with this crate's `World`. The Zig signature is also adapted: the
+//! `detonate` is typed over that crate's own private `shim::*` types, so it
+//! cannot be called with this crate's `World`. `rosebed-entities` also has a
+//! full explosion port over the real world and entity manager, but it depends
+//! on `rosebed-entities-misc`, which depends on this crate, so it cannot be a
+//! dependency here either. The Zig signature is also adapted: the
 //! allocator is gone, and `rand` is not a separate parameter because Rust
 //! cannot borrow `world_map` and `world_map.rand` mutably at the same time -
 //! `detonate` temporarily takes `world_map.rand` out and puts it back.
@@ -164,7 +167,10 @@ fn scatter_rubble(world_map: &mut World, destroyed: &[BlockPos], rand: &mut Java
         }
 
         // PORT-STUB: item drops (`id.drop`), the dropped-item list, particles
-        // and sign removal are not ported (see the module docs).
+        // and sign removal are not ported: this World has no dropped-item,
+        // particle or sign container, and the hubs that would consume them
+        // (`rosebed-level`, `rosebed-entities`) depend on this crate, so they
+        // cannot be wired in here (see the module docs).
         world_map.set_block_with_notify(cell, Block::air);
     }
 }

@@ -35,8 +35,7 @@ pub struct ChunkCoord {
 }
 
 /// `World.PrimedTnt`. Kept local rather than re-exported from `rosebed-world`
-/// because only this tiny type is needed and that crate would add a heavy
-/// world/save/worldgen dependency for it.
+/// so this shim's surface stays minimal: only this tiny type is needed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PrimedTnt {
     pub pos: BlockPos,
@@ -44,8 +43,8 @@ pub struct PrimedTnt {
 }
 
 /// The `playSound` half of `World.SoundSink`; `playRecord` is not used by the
-/// ported files and is omitted. Stays local for the same reason as
-/// [`PrimedTnt`].
+/// ported files and is omitted, so this is a minimal local subset of
+/// `rosebed-world`'s full sink.
 #[derive(Clone, Copy)]
 pub struct SoundSink {
     pub context: *mut (),
@@ -57,8 +56,11 @@ pub struct SoundSink {
 /// container is not `rosebed-world::World`: that crate routes block changes
 /// through its own `behavior_shims`, where `tnt` and `redstone` are no-ops,
 /// and it does not depend on this crate - adopting it would silently drop the
-/// TNT hooks this crate exists for. The last-chunk cache is omitted (a lookup
-/// accelerator with no observable effect).
+/// TNT hooks this crate exists for. `rosebed-redstone`'s `world::World` wrapper
+/// (used here for its query functions) routes redstone back into that crate,
+/// but its TNT hook is the same no-op shim and it has no seat for this crate's
+/// hooks either. The last-chunk cache is omitted (a lookup accelerator with no
+/// observable effect).
 pub struct World {
     pub chunks: HashMap<ChunkCoord, Box<Chunk>>,
     pub changed: Vec<BlockPos>,
@@ -184,9 +186,10 @@ impl World {
             chunk.set_block(x, y, z, id);
             // PORT-STUB: `redstone.onBlockRemoved` is forwarded to the local
             // shim, whose update half is a no-op because `rosebed-redstone`
-            // is typed to its own `World`; `leaf_decay.onBlockRemoved` is not
-            // present because `rosebed-leaf-decay` drives its own world shim.
-            // The metadata is therefore written together with the id.
+            // is typed to its own `redstone::world::World` wrapper;
+            // `leaf_decay.onBlockRemoved` is not present because
+            // `rosebed-leaf-decay` drives its own world double. The metadata
+            // is therefore written together with the id.
             chunk.set_block_metadata(x, y, z, meta);
             (previous, previous_meta)
         };
@@ -221,9 +224,11 @@ impl World {
     }
 
     /// PORT-STUB: only the `tnt` hook is live. `redstone` is forwarded to the
-    /// local shim, whose update half is a no-op; the `portal`, `fluid`,
-    /// `block_update`, `rail` and `leaf_decay` hooks are absent because their
-    /// real ports drive their own `World` shims.
+    /// local shim, whose update half is a no-op (its `World` wrapper cannot be
+    /// fed this container); the `portal`, `block_update`, `rail` and
+    /// `leaf_decay` hooks are absent because their real ports drive their own
+    /// World types, and `fluid` is trait-based (`FluidWorld`) but the ported
+    /// bed/TNT files never need it, so it is not wired.
     fn on_block_added(&mut self, pos: BlockPos, id: Block) {
         if id == Block::tnt {
             tnt::on_block_added(self, pos);
