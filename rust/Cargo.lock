@@ -608,8 +608,15 @@ dependencies = [
 name = "rosebed-held-item"
 version = "0.1.0"
 dependencies = [
+ "rosebed-atlas",
+ "rosebed-block",
  "rosebed-core",
+ "rosebed-font",
+ "rosebed-inventory",
+ "rosebed-item",
+ "rosebed-mob-model",
  "rosebed-render-core",
+ "rosebed-render-gl",
  "rosebed-tiles",
 ]
 
@@ -680,8 +687,10 @@ dependencies = [
  "rosebed-block",
  "rosebed-core",
  "rosebed-font",
+ "rosebed-gl",
  "rosebed-map",
  "rosebed-render-core",
+ "rosebed-sdl3",
 ]
 
 [[package]]
@@ -900,6 +909,8 @@ dependencies = [
  "rosebed-block",
  "rosebed-core",
  "rosebed-font",
+ "rosebed-gl",
+ "rosebed-gui",
  "rosebed-inventory",
  "rosebed-render-core",
  "rosebed-render-gl",

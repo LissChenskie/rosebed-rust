@@ -3,19 +3,18 @@
 //! The map pans over a procedural cave background, draws the achievement tree
 //! (links, plates, icons) and a tooltip for whatever the cursor is over.
 
+use rosebed_achievements::achievements;
+use rosebed_atlas::atlas::{tile_uv, Uv};
+use rosebed_block::block::{Block, Side};
 use rosebed_core::world::JavaRandom;
-
-use crate::shims::atlas::{self, Uv};
-use crate::shims::button;
-use crate::shims::game;
-use crate::shims::gl;
-use crate::shims::gui::{self, Scaled};
-use crate::shims::mesh_builder::MeshBuilder;
-use crate::shims::text_wrap;
-use crate::shims::world;
-
-use game::achievements;
-use game::stats::Stats;
+use rosebed_gl::constants::SCISSOR_TEST;
+use rosebed_gl::Gl;
+use rosebed_gui::button;
+use rosebed_gui::gui::{self, Scaled};
+use rosebed_inventory::inventory::{self, ItemStack};
+use rosebed_render_core::mesh_builder::MeshBuilder;
+use rosebed_render_gl::text_wrap;
+use rosebed_stats::stats::Stats;
 
 pub const WINDOW_WIDTH: f32 = 256.0;
 pub const WINDOW_HEIGHT: f32 = 202.0;
@@ -191,7 +190,7 @@ fn done_button(res: Scaled) -> button::Button<'static> {
         x: (res.width / 2.0).floor() + 24.0,
         y: (res.height / 2.0).floor() + 74.0,
         w: 80.0,
-        label: DONE_LABEL.as_bytes(),
+        label: DONE_LABEL,
         enabled: true,
     }
 }
@@ -205,42 +204,73 @@ pub fn hit_at(mouse_x: f32, mouse_y: f32, res: Scaled) -> Option<Hit> {
     None
 }
 
-pub fn background_tile(column: i32, row: i32) -> world::Block {
+pub fn background_tile(column: i32, row: i32) -> Block {
     let mut rand = JavaRandom::new(i64::from(1234 + column));
     rand.next_int();
     let depth = rand.next_int_bound(1 + row) + row / 2;
 
     if depth > 37 || row == 35 {
-        return world::Block::Bedrock;
+        return Block::bedrock;
     }
     if depth == 22 {
         return if rand.next_int_bound(2) == 0 {
-            world::Block::OreDiamond
+            Block::ore_diamond
         } else {
-            world::Block::OreRedstone
+            Block::ore_redstone
         };
     }
     if depth == 10 {
-        return world::Block::OreIron;
+        return Block::ore_iron;
     }
     if depth == 8 {
-        return world::Block::OreCoal;
+        return Block::ore_coal;
     }
     if depth > 4 {
-        return world::Block::Stone;
+        return Block::stone;
     }
     if depth > 0 {
-        return world::Block::Dirt;
+        return Block::dirt;
     }
-    world::Block::Sand
+    Block::sand
 }
 
 pub fn background_shade(row: i32) -> f32 {
     0.6 - row as f32 / 25.0 * 0.3
 }
 
-fn tile_uv(block: world::Block) -> Uv {
-    atlas::tile_uv(block.face_textures().get(world::Side::North))
+fn block_uv(block: Block) -> Uv {
+    tile_uv(block.face_textures().get(Side::North))
+}
+
+/// The achievement table keeps its icons as `achievements.world.Id` (a block
+/// or item discriminant); the stack icon renderer takes the inventory `Id`.
+fn icon_stack(icon: achievements::world::Id) -> ItemStack {
+    let numeric = match icon {
+        achievements::world::Id::Block(block) => block as u8 as i16,
+        achievements::world::Id::Item(item) => item as u16 as i16,
+    };
+    ItemStack {
+        id: inventory::Id::from_numeric(numeric),
+        count: 1,
+        meta: 0,
+    }
+}
+
+/// `rosebed-stats` keeps its own achievement shim; the two enums share the
+/// stat-id base, so map through the stat id.
+fn stat_achievement(id: achievements::Id) -> rosebed_stats::stats::achievements::Id {
+    rosebed_stats::stats::achievements::from_stat_id(id.stat_id())
+        .expect("the stats shim lists every achievement")
+}
+
+/// `text_wrap` takes its local `Font` trait; the real font crate cannot
+/// implement it (both are foreign), so this borrow adapts one to the other.
+struct WrapFont<'a>(&'a rosebed_font::font::Font);
+
+impl text_wrap::Font for WrapFont<'_> {
+    fn string_width(&self, text: &[u8]) -> u32 {
+        self.0.string_width(text)
+    }
 }
 
 pub fn achievement_at(
@@ -344,6 +374,7 @@ fn append_line(
 }
 
 pub fn draw(
+    gl: &mut dyn Gl,
     ui: gui::Ui,
     state: State,
     source: &Stats,
@@ -355,9 +386,9 @@ pub fn draw(
     let gy = ui.mouse_y / ui.res.factor;
     let pan = state.view(partial);
 
-    gui::begin_overlay();
+    gui::begin_overlay(gl);
 
-    gui::draw_backdrop(ui, gui::Backdrop::Veil);
+    gui::draw_backdrop(gl, ui, gui::Backdrop::Veil);
 
     let left = map_left(ui.res);
     let top = map_top(ui.res);
@@ -366,8 +397,8 @@ pub fn draw(
     let skip_x = (pan[0] as i64 + 288).rem_euclid(16) as f32;
     let skip_y = (pan[1] as i64 + 288).rem_euclid(16) as f32;
 
-    gl::enable(gl::SCISSOR_TEST);
-    gl::scissor(
+    gl.enable(SCISSOR_TEST);
+    gl.scissor(
         (left * ui.res.factor) as i32,
         ((ui.res.ortho_height - top - MAP_HEIGHT) * ui.res.factor) as i32,
         (MAP_WIDTH * ui.res.factor) as i32,
@@ -389,7 +420,7 @@ pub fn draw(
                 top + down as f32 * TERRAIN_TILE - skip_y,
                 TERRAIN_TILE,
                 TERRAIN_TILE,
-                tile_uv(block),
+                block_uv(block),
                 [shade, shade, shade, 255],
                 ui.res,
             );
@@ -397,7 +428,7 @@ pub fn draw(
         }
         down += 1;
     }
-    gui::draw_textured_mesh(&terrain, ui.shader, &ui.textures.terrain);
+    gui::draw_textured_mesh(gl, &terrain, &ui.shader, &ui.textures.terrain);
 
     let mut links = MeshBuilder::default();
     for id in achievements::Id::ALL {
@@ -410,7 +441,11 @@ pub fn draw(
         let px = (f64::from(parent_entry.column) * f64::from(CELL) - pan[0] + 11.0) as f32;
         let py = (f64::from(parent_entry.row) * f64::from(CELL) - pan[1] + 11.0) as f32;
 
-        let color = link_color(source.has_achievement(id), source.can_unlock(id), now_ms);
+        let color = link_color(
+            source.has_achievement(stat_achievement(id)),
+            source.can_unlock(stat_achievement(id)),
+            now_ms,
+        );
         append_line(
             &mut links,
             [left + x, top + y],
@@ -426,7 +461,7 @@ pub fn draw(
             ui.res,
         );
     }
-    gui::draw_color_mesh(&links, ui.shader);
+    gui::draw_color_mesh(gl, &links, &ui.shader);
 
     let mut plates = MeshBuilder::default();
     let mut blocks = MeshBuilder::default();
@@ -445,7 +480,11 @@ pub fn draw(
 
         let plate_x = left + x as f32;
         let plate_y = top + y as f32;
-        let shade = plate_shade(source.has_achievement(id), source.can_unlock(id), blink);
+        let shade = plate_shade(
+            source.has_achievement(stat_achievement(id)),
+            source.can_unlock(stat_achievement(id)),
+            blink,
+        );
         gui::append_rect_color(
             &mut plates,
             plate_x - 2.0,
@@ -465,25 +504,21 @@ pub fn draw(
             &mut bars,
             &mut counts,
             &ui.font,
-            game::inventory::ItemStack {
-                id: entry.icon,
-                count: 1,
-                meta: 0,
-            },
+            icon_stack(entry.icon),
             plate_x + ICON_INSET,
             plate_y + ICON_INSET,
             ui.res,
         );
-        if !source.can_unlock(id) {
+        if !source.can_unlock(stat_achievement(id)) {
             blocks.scale_colors(blocks_at, LOCKED_ICON_SHADE);
             items.scale_colors(items_at, LOCKED_ICON_SHADE);
         }
     }
-    gui::draw_textured_mesh(&plates, ui.shader, &ui.textures.achievement);
-    gui::draw_textured_mesh(&blocks, ui.shader, &ui.textures.terrain);
-    gui::draw_textured_mesh(&items, ui.shader, &ui.textures.items);
+    gui::draw_textured_mesh(gl, &plates, &ui.shader, &ui.textures.achievement);
+    gui::draw_textured_mesh(gl, &blocks, &ui.shader, &ui.textures.terrain);
+    gui::draw_textured_mesh(gl, &items, &ui.shader, &ui.textures.items);
 
-    gl::disable(gl::SCISSOR_TEST);
+    gl.disable(SCISSOR_TEST);
 
     let mut frame = MeshBuilder::default();
     gui::append_rect(
@@ -495,7 +530,7 @@ pub fn draw(
         window_uv(),
         ui.res,
     );
-    gui::draw_textured_mesh(&frame, ui.shader, &ui.textures.achievement);
+    gui::draw_textured_mesh(gl, &frame, &ui.shader, &ui.textures.achievement);
 
     let mut chrome = MeshBuilder::default();
     let mut text = MeshBuilder::default();
@@ -516,17 +551,18 @@ pub fn draw(
         TITLE_COLOR,
         ui.res,
     );
-    gui::draw_textured_mesh(&chrome, ui.shader, &ui.textures.gui);
-    gui::draw_textured_mesh(&text, ui.shader, &ui.font);
+    gui::draw_textured_mesh(gl, &chrome, &ui.shader, &ui.textures.gui);
+    gui::draw_textured_mesh(gl, &text, &ui.shader, &ui.font);
 
     if let Some(hovered) = achievement_at(ui.mouse_x, ui.mouse_y, ui.res, pan) {
-        draw_tooltip(ui, hovered, source, gx, gy, inventory_key);
+        draw_tooltip(gl, ui, hovered, source, gx, gy, inventory_key);
     }
 
-    gui::end_overlay();
+    gui::end_overlay(gl);
 }
 
 fn draw_tooltip(
+    gl: &mut dyn Gl,
     ui: gui::Ui,
     id: achievements::Id,
     source: &Stats,
@@ -537,19 +573,22 @@ fn draw_tooltip(
     let entry = id.def();
     let x = gx + 12.0;
     let y = gy - 4.0;
-    let width = ui.font.string_width(entry.title).max(TOOLTIP_MIN_WIDTH);
-    let reachable = source.can_unlock(id);
-    let unlocked = source.has_achievement(id);
+    let width = ui
+        .font
+        .string_width(entry.title.as_bytes())
+        .max(TOOLTIP_MIN_WIDTH);
+    let reachable = source.can_unlock(stat_achievement(id));
+    let unlocked = source.has_achievement(stat_achievement(id));
 
     let mut described = [0u8; text_wrap::BUFFER_BYTES];
     let mut requires = [0u8; text_wrap::BUFFER_BYTES];
-    let body: &[u8] = if reachable {
-        achievements::describe(&mut described, id, inventory_key.as_bytes())
+    let body: &str = if reachable {
+        achievements::describe(&mut described, id, inventory_key)
     } else {
         achievements::requires_text(&mut requires, entry.parent.expect("locked achievements have a parent"))
     };
 
-    let wrapped = text_wrap::wrap(&ui.font, body, width);
+    let wrapped = text_wrap::wrap(&WrapFont(&ui.font), body.as_bytes(), width);
     let mut body_height = wrapped.height();
     if reachable && unlocked {
         body_height += 12.0;
@@ -608,15 +647,15 @@ fn draw_tooltip(
         ui.res,
     );
 
-    gui::draw_color_mesh(&panel, ui.shader);
-    gui::draw_textured_mesh(&text, ui.shader, &ui.font);
+    gui::draw_color_mesh(gl, &panel, &ui.shader);
+    gui::draw_textured_mesh(gl, &text, &ui.shader, &ui.font);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shims::gui::scaled_resolution;
-    use crate::shims::world::Block;
+    use rosebed_gui::gui::scaled_resolution;
+    use rosebed_block::block::Block;
 
     #[test]
     fn the_pan_is_fenced_in_by_the_outermost_achievements() {
@@ -698,17 +737,17 @@ mod tests {
 
     #[test]
     fn the_cave_behind_the_tree_is_stone_near_the_top_and_bedrock_at_the_bottom() {
-        assert_eq!(Block::Bedrock, background_tile(0, 60));
-        assert_eq!(Block::Bedrock, background_tile(7, 35));
+        assert_eq!(Block::bedrock, background_tile(0, 60));
+        assert_eq!(Block::bedrock, background_tile(7, 35));
 
         let mut seen_dirt = false;
         let mut seen_stone = false;
         for column in 0..64 {
             let tile = background_tile(column, 4);
-            if tile == Block::Dirt {
+            if tile == Block::dirt {
                 seen_dirt = true;
             }
-            if tile == Block::Stone {
+            if tile == Block::stone {
                 seen_stone = true;
             }
         }

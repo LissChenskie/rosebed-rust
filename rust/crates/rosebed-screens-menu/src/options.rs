@@ -1,12 +1,14 @@
 //! Port of `src/render/screen/options.zig`: the options menu.
 
-use crate::shims::button;
-use crate::shims::font::Font;
-use crate::shims::game::Settings;
-use crate::shims::gui::{self, Scaled};
-use crate::shims::mesh_builder::MeshBuilder;
+use rosebed_font::font::Font;
+use rosebed_gl::Gl;
+use rosebed_gui::button;
+use rosebed_gui::button::HasButton;
+use rosebed_gui::gui::{self, Scaled};
+use rosebed_render_core::mesh_builder::MeshBuilder;
+use rosebed_settings::settings::Settings;
 
-pub use crate::shims::gui::Backdrop;
+pub use rosebed_gui::gui::Backdrop;
 
 const TOUCH: bool = cfg!(any(target_os = "android", target_os = "ios"));
 
@@ -42,21 +44,17 @@ struct Control {
     hit: Hit,
 }
 
-impl button::HasBounds for Control {
-    fn x(&self) -> f32 {
-        self.x
-    }
-
-    fn y(&self) -> f32 {
-        self.y
-    }
-
-    fn w(&self) -> f32 {
-        self.w
+impl button::HasButton for Control {
+    fn button(&self) -> button::Button<'_> {
+        button::Button {
+            x: self.x,
+            y: self.y,
+            w: self.w,
+            label: "",
+            enabled: true,
+        }
     }
 }
-
-impl button::Entry for Control {}
 
 fn controls(scaled_width: f32, scaled_height: f32) -> Vec<Control> {
     let cx = (scaled_width / 2.0).floor();
@@ -262,19 +260,19 @@ fn append_slider(
     button::append_label(text, font, control.x, control.y, control.w, label.as_bytes(), color, res);
 }
 
-pub fn draw(ui: gui::Ui, settings: Settings, backdrop: Backdrop) {
+pub fn draw(gl: &mut dyn Gl, ui: gui::Ui, settings: Settings, backdrop: Backdrop) {
     let gx = ui.mouse_x / ui.res.factor;
     let gy = ui.mouse_y / ui.res.factor;
 
-    gui::begin_overlay();
+    gui::begin_overlay(gl);
 
-    gui::draw_backdrop(ui, backdrop);
+    gui::draw_backdrop(gl, ui, backdrop);
 
     let mut backgrounds = MeshBuilder::default();
     let mut text = MeshBuilder::default();
 
     for control in controls(ui.res.width, ui.res.height) {
-        let hovered = button::contains(&control, gx, gy);
+        let hovered = button::contains(&control.button(), gx, gy);
         let label = control_label(control.hit, settings);
         match control.hit {
             Hit::Slider(which) => {
@@ -302,7 +300,7 @@ pub fn draw(ui: gui::Ui, settings: Settings, backdrop: Backdrop) {
                     x: control.x,
                     y: control.y,
                     w: control.w,
-                    label: label.as_bytes(),
+                    label: &label,
                     enabled: true,
                 },
                 hovered,
@@ -314,8 +312,8 @@ pub fn draw(ui: gui::Ui, settings: Settings, backdrop: Backdrop) {
     let title = "Options";
     gui::append_centered_text(&mut text, &ui.font, title.as_bytes(), 20.0, TITLE_COLOR, ui.res);
 
-    gui::draw_textured_mesh(&backgrounds, ui.shader, &ui.textures.gui);
-    gui::draw_textured_mesh(&text, ui.shader, &ui.font);
+    gui::draw_textured_mesh(gl, &backgrounds, &ui.shader, &ui.textures.gui);
+    gui::draw_textured_mesh(gl, &text, &ui.shader, &ui.font);
 
-    gui::end_overlay();
+    gui::end_overlay(gl);
 }
