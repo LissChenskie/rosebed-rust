@@ -24,9 +24,14 @@
 //! and `Side` (`rosebed-block`), `Chunk` (`rosebed-chunk`), `Item`
 //! (`rosebed-item`), `Stack`/`StackId` (`rosebed-inventory`), maps
 //! (`rosebed-map`), saves (`rosebed-save`), lighting (`rosebed-light`) and
-//! terrain generation (`rosebed-terrain`). The modules that have no usable
-//! real port yet are represented by local shims (marked `PORT-STUB`) that
-//! mirror the Zig API surface used by this file.
+//! terrain generation (`rosebed-terrain`). The game layer is real as well:
+//! `Player` (`rosebed-player`), the entity manager and its per-kind handles
+//! (`rosebed-entities`), the mob registry (`rosebed-mobs`), `Entity`
+//! (`rosebed-entity`) and the `Level` session hub (`rosebed-level`); the app
+//! keeps the terrain-generator adapter and the Level entry points whose
+//! ownership does not match yet (see `game::Level`). The modules that have no
+//! usable real port yet are represented by local shims (marked `PORT-STUB`)
+//! that mirror the Zig API surface used by this file.
 
 use std::sync::OnceLock;
 
@@ -611,7 +616,9 @@ pub mod shim {
         }
     }
 
-    pub use game::InventoryExt;
+    pub use game::{
+        EntitiesExt, EntityExt, InventoryExt, MinecartExt, MobExt, ParticleExt, PlayerExt,
+    };
 
     pub mod core {
         pub use rosebed_core::core::timer::Timer;
@@ -761,11 +768,7 @@ pub mod shim {
             }
 
             fn minecartKind(self) -> Option<game::MinecartKind> {
-                self.minecart_kind().map(|kind| match kind {
-                    MinecartKind::Empty => game::MinecartKind::empty,
-                    MinecartKind::Chest => game::MinecartKind::chest,
-                    MinecartKind::Furnace => game::MinecartKind::furnace,
-                })
+                self.minecart_kind()
             }
 
             fn placedBlock(self) -> Option<block::Block> {
@@ -1946,16 +1949,13 @@ pub mod shim {
 
     /// Game facade.
     ///
-    /// Real ports: `Difficulty` (`rosebed-world`) and `Inventory`/`ItemStack`
-    /// (`rosebed-inventory`); the Zig-era names are kept by `InventoryExt`.
-    ///
-    /// PORT-STUB: `Level`, `Player`, `Entities` and the entity/mob/window
-    /// helpers. `rosebed-world`'s `World` is migrated, but the real
-    /// `rosebed-level` is written against `rosebed-player`'s `Player`
-    /// (`Rc<RefCell<..>>` roster) and `rosebed-entities`' `Entities`, so
-    /// adopting it means migrating Player and Entities in the same step; they
-    /// stay local adapters over the real Block/Item/Stack/Inventory types
-    /// until then.
+    /// Real ports: `Level`/`LevelExt` entry points (`rosebed-level`),
+    /// `Player` (`rosebed-player`), `Entity` (`rosebed-entity`), `Entities` and
+    /// the per-kind entity handles (`rosebed-entities`), the mob registry
+    /// (`rosebed-mobs`), `Difficulty` (`rosebed-world`) and
+    /// `Inventory`/`ItemStack` (`rosebed-inventory`). The Zig-era names are
+    /// kept by extension traits (`EntityExt`, `PlayerExt`, `EntitiesExt`,
+    /// `MobExt`, `ParticleExt`, `MinecartExt`, `InventoryExt`).
     ///
     /// PORT-STUB: `achievements`, `stats`, `stats_file`, `options_file` and
     /// `Settings` - the real `rosebed-achievements`, `rosebed-stats` and
@@ -1966,99 +1966,40 @@ pub mod shim {
         use super::*;
         use crate::app::shim::*;
 
-        pub type EntityId = u64;
+        /// The real entity id (`u32`) from `rosebed-entity`.
+        pub use rosebed_entity::entity::Id as EntityId;
 
         // The world difficulty is the real `rosebed-world` enum; its `next`
         // cycles through all four values like the Zig port.
         pub use rosebed_world::world::Difficulty;
 
-        /// A growable list mirroring `std.ArrayList(T)`'s public shape.
-        pub struct List<T> {
-            pub items: Vec<T>,
+        /// The real `rosebed-entity` port of `src/game/Entity.zig`.
+        pub use rosebed_entity::entity::Entity;
+
+        /// Zig-era names over the real `Entity`. The data model, `init`,
+        /// `bounding_box`, `light_sample_position`, `render_position` and the
+        /// movement helpers are the real port; only the historical names the
+        /// app code uses are mapped here.
+        pub trait EntityExt {
+            const no_id: EntityId;
+            fn boundingBox(&self) -> rosebed_core::math::Aabb;
+            fn renderPosition(&self, partial: f32) -> Vec3;
+            fn lightSamplePosition(&self) -> [i32; 3];
         }
 
-        impl<T> Default for List<T> {
-            fn default() -> List<T> {
-                List { items: Vec::new() }
-            }
-        }
+        impl EntityExt for Entity {
+            const no_id: EntityId = rosebed_entity::entity::NO_ID;
 
-        impl<T> List<T> {
-            pub fn append(&mut self, _gpa: Gpa, value: T) -> Result<()> {
-                self.items.push(value);
-                Ok(())
+            fn boundingBox(&self) -> rosebed_core::math::Aabb {
+                self.bounding_box()
             }
 
-            pub fn len(&self) -> usize {
-                self.items.len()
-            }
-        }
-
-        #[derive(Clone, Copy)]
-        pub struct Entity {
-            pub id: EntityId,
-            pub position: Vec3,
-            pub motion: Vec3,
-            pub prev_position: Vec3,
-            pub on_ground: bool,
-            pub in_water: bool,
-            pub sneaking: bool,
-            pub blocked_horizontally: bool,
-            pub width: f64,
-            pub height: f64,
-        }
-
-        impl Default for Entity {
-            fn default() -> Entity {
-                Entity {
-                    id: 0,
-                    position: Vec3::ZERO,
-                    motion: Vec3::ZERO,
-                    prev_position: Vec3::ZERO,
-                    on_ground: false,
-                    in_water: false,
-                    sneaking: false,
-                    blocked_horizontally: false,
-                    width: 0.6,
-                    height: 1.8,
-                }
-            }
-        }
-
-        impl Entity {
-            pub const no_id: EntityId = u64::MAX;
-
-            pub fn init(position: Vec3, width: f64, height: f64) -> Entity {
-                Entity {
-                    position,
-                    prev_position: position,
-                    width,
-                    height,
-                    ..Entity::default()
-                }
+            fn renderPosition(&self, partial: f32) -> Vec3 {
+                self.render_position(partial)
             }
 
-            pub fn boundingBox(&self) -> rosebed_core::math::Aabb {
-                rosebed_core::math::Aabb::new(
-                    self.position.x - self.width / 2.0,
-                    self.position.y,
-                    self.position.z - self.width / 2.0,
-                    self.position.x + self.width / 2.0,
-                    self.position.y + self.height,
-                    self.position.z + self.width / 2.0,
-                )
-            }
-
-            pub fn renderPosition(&self, partial: f32) -> Vec3 {
-                self.prev_position.lerp(self.position, partial as f64)
-            }
-
-            pub fn lightSamplePosition(&self) -> [i32; 3] {
-                [
-                    math_util::floor_double(self.position.x),
-                    math_util::floor_double(self.position.y + 0.5),
-                    math_util::floor_double(self.position.z),
-                ]
+            fn lightSamplePosition(&self) -> [i32; 3] {
+                self.light_sample_position()
             }
         }
 
@@ -2076,235 +2017,209 @@ pub mod shim {
             other,
         }
 
-        #[derive(Clone)]
-        pub struct Player {
-            pub base: Entity,
-            pub yaw: f32,
-            pub pitch: f32,
-            pub prev_yaw: f32,
-            pub prev_pitch: f32,
-            pub render_yaw: f32,
-            pub prev_render_yaw: f32,
-            pub inventory: Inventory,
-            pub flying: bool,
-            pub spawn_point: Option<[i32; 3]>,
-            pub hurt_rand: JavaRandom,
-            pub riding: EntityId,
-            pub sleeping: bool,
-            pub wake_pending: bool,
-            pub bed: [i32; 3],
-            pub fall_distance: f32,
-            pub fire: i32,
-            pub air: i32,
-            pub health: i32,
-            pub prev_health: i32,
-            pub hurt_time: i32,
-            pub death_time: i32,
-            pub jumped: bool,
-            pub damage_taken: i32,
-            pub distance_fallen: f32,
-            pub drowned: bool,
-            pub minecart_start: Option<[i32; 3]>,
-            pub sleep_timer: i32,
-            pub earned: Vec<achievements::Id>,
+        /// The real `rosebed-player` port of `src/game/Player.zig`.
+        pub use rosebed_player::player::Player;
+
+        /// Zig-era names over the real `Player`.
+        ///
+        /// The player itself (movement, inventory, health, sleeping, portals,
+        /// camera matrices) is the real port; this trait only keeps the Zig
+        /// spelling and adapts the handful of types that differ at the seam
+        /// (the portal/sleep result enums and the achievement set).
+        pub trait PlayerExt {
+            const width: f64;
+            const height: f64;
+            const eye_height: f64;
+
+            fn isMovementBlocked(&self) -> bool;
+            fn isDead(&self) -> bool;
+            fn tickRidden(&mut self, world_map: &mut World, strafe: f32, forward: f32);
+            fn tickSwing(&mut self);
+            fn tickSleep(&mut self);
+            fn tickSleepWake(&mut self, world_map: &mut World) -> Result<bool>;
+            fn tickPortal(&mut self) -> PortalTick;
+            fn eyePosition(&self) -> Vec3;
+            fn sleepInBedAt(
+                &mut self,
+                world_map: &mut World,
+                dimension: Dimension,
+                pos: BlockPos,
+            ) -> SleepResult;
+            fn hurtMatrix(&self, partial: f32) -> Mat4;
+            fn bobMatrix(&self, partial: f32) -> Mat4;
+            fn cameraRotation(&self, world_map: &World) -> Mat4;
+            fn viewRotation(&self) -> Mat4;
+            fn portalMatrix(&self, partial: f32, tick_count: u64) -> Mat4;
+            fn thirdPersonDistance(&self, world_map: &World, partial: f32) -> f64;
+            fn renderEyePosition(&self, partial: f32) -> Vec3;
+            fn sleepEyePosition(&self, partial: f32) -> Vec3;
+            fn moveDirection(&self, strafe: f32, forward: f32) -> [f32; 3];
+            fn swingProgress(&self, partial: f32) -> f32;
+            fn isSubmerged(&self, world_map: &World) -> bool;
+            fn isEyeInLava(&self, world_map: &World) -> bool;
+            fn isInsideOpaqueBlock(&self, world_map: &World) -> bool;
+            fn portalOverlay(&self, partial: f32) -> f32;
+            fn digSpeedFactor(&self, world_map: &World) -> f32;
+            fn anchorY(&self) -> f64;
+            fn swingItem(&mut self);
+            fn takeEarned(&mut self) -> std::vec::IntoIter<achievements::Id>;
         }
 
-        impl Default for Player {
-            fn default() -> Player {
-                Player {
-                    base: Entity::default(),
-                    yaw: 0.0,
-                    pitch: 0.0,
-                    prev_yaw: 0.0,
-                    prev_pitch: 0.0,
-                    render_yaw: 0.0,
-                    prev_render_yaw: 0.0,
-                    inventory: Inventory::default(),
-                    flying: false,
-                    spawn_point: None,
-                    hurt_rand: JavaRandom::new(0),
-                    riding: Entity::no_id,
-                    sleeping: false,
-                    wake_pending: false,
-                    bed: [0; 3],
-                    fall_distance: 0.0,
-                    fire: 0,
-                    air: 300,
-                    health: 20,
-                    prev_health: 20,
-                    hurt_time: 0,
-                    death_time: 0,
-                    jumped: false,
-                    damage_taken: 0,
-                    distance_fallen: 0.0,
-                    drowned: false,
-                    minecart_start: None,
-                    sleep_timer: 0,
-                    earned: Vec::new(),
+        impl PlayerExt for Player {
+            const width: f64 = rosebed_player::player::WIDTH;
+            const height: f64 = rosebed_player::player::HEIGHT;
+            const eye_height: f64 = rosebed_player::player::EYE_HEIGHT;
+
+            fn isMovementBlocked(&self) -> bool {
+                self.is_movement_blocked()
+            }
+
+            fn isDead(&self) -> bool {
+                self.is_dead()
+            }
+
+            fn tickRidden(&mut self, world_map: &mut World, strafe: f32, forward: f32) {
+                self.tick_ridden(world_map, strafe, forward)
+            }
+
+            fn tickSwing(&mut self) {
+                self.tick_swing()
+            }
+
+            fn tickSleep(&mut self) {
+                self.tick_sleep()
+            }
+
+            fn tickSleepWake(&mut self, world_map: &mut World) -> Result<bool> {
+                self.tick_sleep_wake(world_map).map_err(|_| Error::Other)
+            }
+
+            fn tickPortal(&mut self) -> PortalTick {
+                match self.tick_portal() {
+                    rosebed_player::player::PortalStep::None => PortalTick::none,
+                    rosebed_player::player::PortalStep::Trigger => PortalTick::trigger,
+                    rosebed_player::player::PortalStep::Travel => PortalTick::travel,
                 }
             }
-        }
 
-        impl Player {
-            pub const width: f64 = 0.6;
-            pub const height: f64 = 1.8;
-            pub const eye_height: f64 = 1.62;
-
-            pub fn spawn(position: Vec3) -> Player {
-                let mut player = Player::default();
-                player.base.position = position;
-                player.base.prev_position = position;
-                player
+            fn eyePosition(&self) -> Vec3 {
+                self.eye_position()
             }
 
-            pub fn kill(&mut self) {
-                self.health = 0;
-            }
-
-            pub fn isMovementBlocked(&self) -> bool {
-                self.sleeping
-            }
-
-            pub fn isDead(&self) -> bool {
-                self.health <= 0
-            }
-
-            pub fn tickRidden(&mut self, _world: &mut World, _strafe: f32, _forward: f32) {}
-
-            pub fn tick(
+            fn sleepInBedAt(
                 &mut self,
-                _world: &mut World,
-                _strafe: f32,
-                _forward: f32,
-                _jumping: bool,
-                _sneak: bool,
-            ) {
-            }
-
-            pub fn tickSwing(&mut self) {}
-
-            pub fn tickSleep(&mut self) {}
-
-            pub fn tickSleepWake(&mut self, _world: &mut World) -> Result<bool> {
-                Ok(false)
-            }
-
-            pub fn tickPortal(&mut self) -> PortalTick {
-                PortalTick::none
-            }
-
-            pub fn eyePosition(&self) -> Vec3 {
-                self.base
-                    .position
-                    .add(Vec3::new(0.0, Player::eye_height, 0.0))
-            }
-
-            pub fn respawn(&mut self, position: Vec3) {
-                self.base.position = position;
-                self.base.prev_position = position;
-                self.base.motion = Vec3::ZERO;
-                self.health = 20;
-                self.death_time = 0;
-                self.hurt_time = 0;
-            }
-
-            pub fn sleepInBedAt(
-                &mut self,
-                _world: &mut World,
-                _dimension: Dimension,
+                world_map: &mut World,
+                dimension: Dimension,
                 pos: BlockPos,
             ) -> SleepResult {
-                self.sleeping = true;
-                self.bed = [pos.x, pos.y, pos.z];
-                SleepResult::ok
+                let dimension = match dimension {
+                    Dimension::Overworld => rosebed_player::shims::world::Dimension::Overworld,
+                    Dimension::Nether => rosebed_player::shims::world::Dimension::Nether,
+                };
+                match self.sleep_in_bed_at(world_map, dimension, pos) {
+                    rosebed_player::player::SleepStatus::Ok => SleepResult::ok,
+                    rosebed_player::player::SleepStatus::NotPossibleNow => {
+                        SleepResult::not_possible_now
+                    }
+                    _ => SleepResult::other,
+                }
             }
 
-            pub fn hurtMatrix(&self, _partial: f32) -> Mat4 {
-                Mat4::IDENTITY
+            fn hurtMatrix(&self, partial: f32) -> Mat4 {
+                self.hurt_matrix(partial)
             }
 
-            pub fn bobMatrix(&self, _partial: f32) -> Mat4 {
-                Mat4::IDENTITY
+            fn bobMatrix(&self, partial: f32) -> Mat4 {
+                self.bob_matrix(partial)
             }
 
-            pub fn cameraRotation(&self, _world: &World) -> Mat4 {
-                Mat4::rotation_x(-self.pitch * std::f32::consts::PI / 180.0)
-                    .mul(Mat4::rotation_y(-self.yaw * std::f32::consts::PI / 180.0))
+            fn cameraRotation(&self, world_map: &World) -> Mat4 {
+                self.camera_rotation(world_map)
             }
 
-            pub fn viewRotation(&self) -> Mat4 {
-                Mat4::rotation_x(self.pitch * std::f32::consts::PI / 180.0)
-                    .mul(Mat4::rotation_y(self.yaw * std::f32::consts::PI / 180.0))
+            fn viewRotation(&self) -> Mat4 {
+                self.view_rotation()
             }
 
-            pub fn portalMatrix(&self, _partial: f32, _tick_count: u64) -> Mat4 {
-                Mat4::IDENTITY
+            fn portalMatrix(&self, partial: f32, tick_count: u64) -> Mat4 {
+                self.portal_matrix(partial, tick_count)
             }
 
-            pub fn thirdPersonDistance(&self, _world: &World, _partial: f32) -> f64 {
-                4.0
+            fn thirdPersonDistance(&self, world_map: &World, partial: f32) -> f64 {
+                self.third_person_distance(world_map, partial)
             }
 
-            pub fn renderEyePosition(&self, partial: f32) -> Vec3 {
-                let position = self.base.renderPosition(partial);
-                Vec3::new(position.x, position.y + Player::eye_height, position.z)
+            fn renderEyePosition(&self, partial: f32) -> Vec3 {
+                self.render_eye_position(partial)
             }
 
-            pub fn sleepEyePosition(&self, partial: f32) -> Vec3 {
-                self.renderEyePosition(partial)
+            fn sleepEyePosition(&self, partial: f32) -> Vec3 {
+                self.sleep_eye_position(partial)
             }
 
-            pub fn moveDirection(&self, strafe: f32, forward: f32) -> [f32; 3] {
-                let yaw = self.yaw * std::f32::consts::PI / 180.0;
-                let sin = math_util::sin(yaw);
-                let cos = math_util::cos(yaw);
-                [strafe * cos - forward * sin, 0.0, forward * cos + strafe * sin]
+            fn moveDirection(&self, strafe: f32, forward: f32) -> [f32; 3] {
+                self.move_direction(strafe, forward)
             }
 
-            pub fn swingProgress(&self, _partial: f32) -> f32 {
-                0.0
+            fn swingProgress(&self, partial: f32) -> f32 {
+                self.swing_progress(partial)
             }
 
-            pub fn isSubmerged(&self, _world: &World) -> bool {
-                false
+            fn isSubmerged(&self, world_map: &World) -> bool {
+                self.is_submerged(world_map)
             }
 
-            pub fn isEyeInLava(&self, _world: &World) -> bool {
-                false
+            fn isEyeInLava(&self, world_map: &World) -> bool {
+                self.is_eye_in_lava(world_map)
             }
 
-            pub fn isInsideOpaqueBlock(&self, _world: &World) -> bool {
-                false
+            fn isInsideOpaqueBlock(&self, world_map: &World) -> bool {
+                self.is_inside_opaque_block(world_map)
             }
 
-            pub fn portalOverlay(&self, _partial: f32) -> f32 {
-                0.0
+            fn portalOverlay(&self, partial: f32) -> f32 {
+                self.portal_overlay(partial)
             }
 
-            pub fn digSpeedFactor(&self, _world: &World) -> f32 {
-                1.0
+            fn digSpeedFactor(&self, world_map: &World) -> f32 {
+                self.dig_speed_factor(world_map)
             }
 
-            pub fn anchorY(&self) -> f64 {
-                self.base.position.y + Player::eye_height
+            fn anchorY(&self) -> f64 {
+                self.anchor_y()
             }
 
-            pub fn swingItem(&mut self) {}
-
-            pub fn takeEarned(&mut self) -> std::vec::IntoIter<achievements::Id> {
-                std::mem::take(&mut self.earned).into_iter()
+            fn swingItem(&mut self) {
+                self.swing_item()
             }
 
-            pub fn tp(&mut self, position: Vec3) {
-                self.base.position = position;
-                self.base.prev_position = position;
-            }
-
-            pub fn turn(&mut self, dx: f32, dy: f32, sensitivity: f32, invert_mouse: bool) {
-                let scale = sensitivity * 0.6;
-                self.yaw -= dx * scale;
-                self.pitch += dy * scale * if invert_mouse { -1.0 } else { 1.0 };
-                self.pitch = self.pitch.clamp(-90.0, 90.0);
+            fn takeEarned(&mut self) -> std::vec::IntoIter<achievements::Id> {
+                // PORT-STUB: the real earned set is a fixed bit-set over the
+                // full `rosebed-achievements` id list (no iterator), while the
+                // client HUD/stats still key on the reduced local
+                // `achievements::Id` enum. Map the ids that exist in both by
+                // membership; the real player currently never records one.
+                let earned = self.take_earned();
+                let mut claimed = Vec::new();
+                if earned.contains(rosebed_player::shims::achievements::Id::OpenInventory) {
+                    claimed.push(achievements::Id::open_inventory);
+                }
+                if earned.contains(rosebed_player::shims::achievements::Id::MineWood) {
+                    claimed.push(achievements::Id::getting_wood);
+                }
+                if earned.contains(rosebed_player::shims::achievements::Id::BuildWorkBench) {
+                    claimed.push(achievements::Id::building_blocks);
+                }
+                if earned.contains(rosebed_player::shims::achievements::Id::OnARail) {
+                    claimed.push(achievements::Id::on_a_rail);
+                }
+                if earned.contains(rosebed_player::shims::achievements::Id::FlyPig) {
+                    claimed.push(achievements::Id::fly_pig);
+                }
+                if earned.contains(rosebed_player::shims::achievements::Id::KillEnemy) {
+                    claimed.push(achievements::Id::kill_enemy);
+                }
+                claimed.into_iter()
             }
         }
 
@@ -2550,389 +2465,145 @@ pub mod shim {
             }
         }
 
-        pub struct Level {
-            pub world_map: World,
-            pub generator: Generator,
-            pub entities: Entities,
-            pub tick_count: u64,
-            pub spawn: [i32; 3],
-        }
+        /// The real `rosebed-level` session hub.
+        ///
+        /// PORT-STUB: two of the hub's fields are the level crate's reduced
+        /// local stubs - its `entities` manager only lists items/falling
+        /// blocks/primed tnt/mobs/boats/minecarts/hooks, and its `generator`
+        /// wrapper does not implement `rosebed_world`'s
+        /// `generator_shim::Generator` which `stepDecorate`/`ensureDecorated`
+        /// require. The app therefore keeps the real `rosebed-entities`
+        /// manager and the terrain-generator adapter on `AppState` and drives
+        /// those directly, while the hub owns the world, spawn, tick count and
+        /// the session roster. Its occupants/roster are `Rc<RefCell<Player>>`
+        /// refs, while the app owns one concrete `Player`, so `enter`/`leave`
+        /// stay no-op adapters until that ownership is threaded through the
+        /// client.
+        pub use rosebed_level::level::Level;
 
-        impl Default for Level {
-            fn default() -> Level {
-                Level {
-                    world_map: World::default(),
-                    generator: Generator::default(),
-                    entities: Entities::default(),
-                    tick_count: 0,
-                    spawn: [0, 64, 0],
-                }
-            }
-        }
+        /// PORT-STUB: `Level.enter` takes `Rc<RefCell<Player>>` in the real
+        /// hub; the app's single owned player cannot be handed in.
+        pub fn enter_level(_level: &mut Level, _player: &mut Player) {}
 
-        impl Level {
-            pub fn deinit(&mut self, _gpa: Gpa) {}
+        /// PORT-STUB: `Level.leave` takes a `PlayerRef` in the real hub.
+        pub fn leave_level(_level: &mut Level, _player: &Player) {}
 
-            pub fn closeWorld(&mut self, _gpa: Gpa) {
-                self.entities = Entities::default();
-            }
-
-            pub fn reseed(&mut self, _gpa: Gpa, dimension: Dimension, seed: i64) -> Result<()> {
-                self.generator = Generator::init(Gpa, dimension, seed)?;
-                Ok(())
-            }
-
-            pub fn enter(&mut self, _gpa: Gpa, _player: &mut Player) -> Result<()> {
-                Ok(())
-            }
-
-            pub fn leave(&mut self, _player: &Player) {}
-
-            pub fn setOccupantActive(&mut self, _active: bool) {}
-
-            pub fn tick(&mut self, _gpa: Gpa, _frame: Gpa) -> Result<()> {
-                self.tick_count += 1;
-                self.world_map.tick();
-                Ok(())
-            }
-
-            pub fn standInPortals(&mut self) {}
-
-            pub fn applyBlockChanges(&mut self, _gpa: Gpa, _frame: Gpa) -> Result<()> {
-                Ok(())
-            }
-        }
-
+        /// The real `rosebed-mobs` registry, under the Zig-era lowercase ids.
         pub mod mob {
-            #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-            #[derive(Default)]
-            pub struct MobType(pub u8);
+            pub use rosebed_mobs::mob::Id;
 
-            pub const pig: MobType = MobType(1);
-            pub const cow: MobType = MobType(2);
-            pub const sheep: MobType = MobType(3);
-            pub const chicken: MobType = MobType(4);
-            pub const slime: MobType = MobType(5);
-            pub const wolf: MobType = MobType(6);
-            pub const ghast: MobType = MobType(7);
-            pub const creeper: MobType = MobType(8);
-            pub const skeleton: MobType = MobType(9);
-            pub const spider: MobType = MobType(10);
-            pub const zombie: MobType = MobType(11);
-            pub const pig_zombie: MobType = MobType(12);
-            pub const squid: MobType = MobType(13);
-            pub const giant: MobType = MobType(14);
+            /// `mob.zig`'s type id, spelled the way the app names it.
+            pub type MobType = Id;
+
+            pub const pig: Id = rosebed_mobs::mob::PIG;
+            pub const cow: Id = rosebed_mobs::mob::COW;
+            pub const sheep: Id = rosebed_mobs::mob::SHEEP;
+            pub const chicken: Id = rosebed_mobs::mob::CHICKEN;
+            pub const slime: Id = rosebed_mobs::mob::SLIME;
+            pub const wolf: Id = rosebed_mobs::mob::WOLF;
+            pub const ghast: Id = rosebed_mobs::mob::GHAST;
+            pub const creeper: Id = rosebed_mobs::mob::CREEPER;
+            pub const skeleton: Id = rosebed_mobs::mob::SKELETON;
+            pub const spider: Id = rosebed_mobs::mob::SPIDER;
+            pub const zombie: Id = rosebed_mobs::mob::ZOMBIE;
+            pub const pig_zombie: Id = rosebed_mobs::mob::PIG_ZOMBIE;
+            pub const squid: Id = rosebed_mobs::mob::SQUID;
+            pub const giant: Id = rosebed_mobs::mob::GIANT;
         }
 
-        #[derive(Clone, Copy, Default)]
-        pub struct Animal {
-            pub base: Entity,
-            pub last_fall: f32,
-            pub fire: i32,
+        /// The real `rosebed-entities` entity-manager types. The manager is
+        /// built on the real `rosebed-entity`, `rosebed-animal`,
+        /// `rosebed-vehicles`, `rosebed-projectiles` and `rosebed-entity-fx`
+        /// ports; these are its public per-kind handles.
+        pub use rosebed_entities::entities::shim::animal::Animal;
+        pub use rosebed_entities::entities::Mob;
+
+        /// Read-only access to a managed mob's heap-pinned body.
+        pub trait MobExt {
+            fn animal(&self) -> &Animal;
         }
 
-        #[derive(Clone, Copy, Default)]
-        pub struct Pig {
-            pub animal: Animal,
-            pub saddled: bool,
-        }
-
-        #[derive(Clone, Copy, Default)]
-        pub struct Cow {
-            pub animal: Animal,
-        }
-
-        impl Cow {
-            pub fn interact(held: Item) -> Option<Item> {
-                let _ = held;
-                None
+        impl MobExt for Mob {
+            fn animal(&self) -> &Animal {
+                // SAFETY: the manager owns the boxed body for as long as the
+                // entry stays in its list, and the app only reads it.
+                unsafe { &*self.animal }
             }
         }
 
-        #[derive(Clone, Copy, Default)]
-        pub struct Sheep {
-            pub animal: Animal,
-            pub sheared: bool,
+        // The per-kind entity handles of the real manager. Each is already the
+        // real workspace port re-exported by `rosebed-entities`.
+        pub use rosebed_entities::entities::shim::item_entity::ItemEntity;
+        pub use rosebed_entities::entities::shim::pickup_fx::PickupFx;
+        pub use rosebed_entities::entities::shim::falling_block::FallingBlock;
+        pub use rosebed_entities::entities::shim::primed_tnt::PrimedTnt;
+        pub use rosebed_entities::entities::shim::arrow::Arrow;
+        pub use rosebed_entities::entities::shim::thrown::Thrown;
+        pub use rosebed_entities::entities::shim::fireball::Fireball;
+        pub use rosebed_entities::entities::shim::painting::Painting;
+        pub use rosebed_entities::entities::shim::lightning::Lightning as LightningBolt;
+        pub use rosebed_entities::entities::shim::boat::Boat;
+        pub use rosebed_entities::entities::shim::minecart::Minecart;
+        pub use rosebed_entities::entities::shim::fish_hook::{Angler, FishHook};
+
+        /// The Zig-era `MinecartKind` names (`empty`/`chest`/`furnace`) are the
+        /// real `rosebed_item::item::MinecartKind` variants.
+        pub type MinecartKind = rosebed_item::item::MinecartKind;
+
+        /// Minecart display constants the app reads off `Minecart`.
+        ///
+        /// PORT-STUB: `coal_fuel` mirrors `rosebed_vehicles::minecart::COAL_FUEL`
+        /// (the vehicle crate is not a direct dependency here and
+        /// `rosebed-entities` does not re-export it); the other two are the
+        /// client-side window layout of the chest screen.
+        pub trait MinecartExt {
+            const inventory_name: &'static str;
+            const chest_rows: u8;
+            const coal_fuel: i32;
         }
 
-        #[derive(Clone, Copy, Default)]
-        pub struct Chicken {
-            pub animal: Animal,
+        impl MinecartExt for Minecart {
+            const inventory_name: &'static str = "Minecart";
+            const chest_rows: u8 = 3;
+            const coal_fuel: i32 = 1200;
         }
 
-        #[derive(Clone, Copy, Default)]
-        pub struct Slime {
-            pub animal: Animal,
+
+        pub use rosebed_entities::entities::shim::particle::Particle;
+        pub type ParticleKind = rosebed_entities::entities::shim::particle::Kind;
+
+        /// Zig-era constructor names over the real particle spawners.
+        pub trait ParticleExt {
+            fn spawnNote(at: Vec3, tone: f32, rand: &mut JavaRandom) -> Particle;
+            fn spawnSmoke(at: Vec3, velocity: Vec3, rand: &mut JavaRandom) -> Particle;
+            fn spawnRain(at: Vec3, rand: &mut JavaRandom) -> Particle;
+            fn spawnLava(at: Vec3, rand: &mut JavaRandom) -> Particle;
         }
 
-        #[derive(Clone, Copy, Default)]
-        pub struct Squid {
-            pub animal: Animal,
-        }
+        impl ParticleExt for Particle {
+            fn spawnNote(at: Vec3, tone: f32, rand: &mut JavaRandom) -> Particle {
+                rosebed_entities::entities::shim::particle::spawn_note(at, tone, rand)
+            }
 
-        #[derive(Clone, Copy, Default)]
-        pub struct Ghast {
-            pub animal: Animal,
-            pub attacking: bool,
-        }
+            fn spawnSmoke(at: Vec3, velocity: Vec3, rand: &mut JavaRandom) -> Particle {
+                rosebed_entities::entities::shim::particle::spawn_smoke(at, velocity, rand)
+            }
 
-        impl Ghast {
-            pub fn isAttacking(&self) -> bool {
-                self.attacking
+            fn spawnRain(at: Vec3, rand: &mut JavaRandom) -> Particle {
+                rosebed_entities::entities::shim::particle::spawn_rain(at, rand)
+            }
+
+            fn spawnLava(at: Vec3, rand: &mut JavaRandom) -> Particle {
+                rosebed_entities::entities::shim::particle::spawn_lava(at, rand)
             }
         }
 
-        #[derive(Clone, Copy, Default)]
-        pub struct Wolf {
-            pub animal: Animal,
-            pub tamed: bool,
-            pub angry: bool,
-        }
-
-        #[derive(Clone, Copy, Default)]
-        pub struct Spider {
-            pub animal: Animal,
-        }
-
-        #[derive(Clone, Copy, Default)]
-        pub struct Skeleton {
-            pub animal: Animal,
-        }
-
-        #[derive(Clone, Copy, Default)]
-        pub struct Creeper {
-            pub animal: Animal,
-        }
-
-        #[derive(Clone, Copy, Default)]
-        pub struct Zombie {
-            pub animal: Animal,
-        }
-
-        #[derive(Clone, Copy, Default)]
-        pub struct Giant {
-            pub animal: Animal,
-        }
-
-        #[derive(Clone, Copy, Default)]
-        pub struct PigZombie {
-            pub animal: Animal,
-        }
-
-        #[derive(Clone, Copy, Default)]
-        pub struct MobEntry {
-            pub type_id: mob::MobType,
-            pub animal: Animal,
-        }
-
-        #[derive(Clone, Copy)]
-        pub struct ItemEntity {
-            pub base: Entity,
-            pub stack: ItemStack,
-        }
-
-        impl Default for ItemEntity {
-            fn default() -> ItemEntity {
-                ItemEntity {
-                    base: Entity::default(),
-                    stack: Stack::new(StackId::Block(Block::air), 0),
-                }
-            }
-        }
-
-        #[derive(Clone, Copy)]
-        pub struct PickupFx {
-            pub base: Entity,
-            pub stack: ItemStack,
-        }
-
-        impl Default for PickupFx {
-            fn default() -> PickupFx {
-                PickupFx {
-                    base: Entity::default(),
-                    stack: Stack::new(StackId::Block(Block::air), 0),
-                }
-            }
-        }
-
-        impl PickupFx {
-            pub fn swallowed(&self, _player: &Player, _partial: f32) -> ItemEntity {
-                ItemEntity {
-                    base: self.base,
-                    stack: self.stack,
-                }
-            }
-        }
-
-        #[derive(Clone, Copy)]
-        pub struct FallingBlock {
-            pub base: Entity,
-            pub id: Block,
-        }
-
-        impl Default for FallingBlock {
-            fn default() -> FallingBlock {
-                FallingBlock {
-                    base: Entity::default(),
-                    id: Block::air,
-                }
-            }
-        }
-
-        #[derive(Clone, Copy, Default)]
-        pub struct PrimedTnt {
-            pub base: Entity,
-            pub fuse: i32,
-        }
-
-        #[derive(Clone, Copy, Default)]
-        pub struct Arrow {
-            pub base: Entity,
-        }
-
-        #[derive(Clone, Copy, Default)]
-        pub struct Thrown {
-            pub base: Entity,
-            pub dead: bool,
-        }
-
-        #[derive(Clone, Copy, Default)]
-        pub struct Fireball {
-            pub base: Entity,
-            pub dead: bool,
-        }
-
-        #[derive(Clone, Copy, Default)]
-        pub struct Painting {
-            pub base: Entity,
-        }
-
-        #[derive(Clone, Copy, Default)]
-        pub struct LightningBolt {
-            pub base: Entity,
-            pub seed: i64,
-            pub life: i32,
-        }
-
-        impl LightningBolt {
-            pub fn isVisible(&self) -> bool {
-                self.life > 0
-            }
-        }
-
-        #[derive(Clone, Copy, Default)]
-        pub struct Boat {
-            pub base: Entity,
-            pub dead: bool,
-        }
-
-        #[derive(Clone, Copy, PartialEq, Eq, Default)]
-        pub enum MinecartKind {
-            #[default]
-            empty,
-            chest,
-            furnace,
-        }
-
-        #[derive(Clone)]
-        pub struct Minecart {
-            pub base: Entity,
-            pub kind: MinecartKind,
-            pub items: Vec<Option<ItemStack>>,
-            pub fuel: i32,
-            pub push: Vec3,
-            pub dead: bool,
-        }
-
-        impl Default for Minecart {
-            fn default() -> Minecart {
-                Minecart {
-                    base: Entity::default(),
-                    kind: MinecartKind::empty,
-                    items: vec![None; 27],
-                    fuel: 0,
-                    push: Vec3::ZERO,
-                    dead: false,
-                }
-            }
-        }
-
-        impl Minecart {
-            pub const inventory_name: &str = "Minecart";
-            pub const chest_rows: u8 = 3;
-            pub const coal_fuel: i32 = 1200;
-        }
-
-        pub struct FishHook {
-            pub base: Entity,
-            pub dead: bool,
-            pub angler: EntityId,
-        }
-
-        impl Default for FishHook {
-            fn default() -> FishHook {
-                FishHook {
-                    base: Entity::default(),
-                    dead: false,
-                    angler: Entity::no_id,
-                }
-            }
-        }
-
-        #[derive(Clone, Copy)]
-        pub struct Angler {
-            pub eye: Vec3,
-            pub yaw: f32,
-            pub pitch: f32,
-            pub body_yaw: f32,
-            pub swing: f32,
-            pub third_person: bool,
-        }
-
-        impl Default for Angler {
-            fn default() -> Angler {
-                Angler { eye: Vec3::ZERO, yaw: 0.0, pitch: 0.0, body_yaw: 0.0, swing: 0.0, third_person: false }
-            }
-        }
-
-        #[derive(Clone, Copy, PartialEq, Eq)]
-        pub enum ParticleKind {
-            digging,
-            slime,
-            other,
-        }
-
-        #[derive(Clone, Copy)]
-        pub struct Particle {
-            pub kind: ParticleKind,
-        }
-
-        impl Particle {
-            pub fn spawnNote(_at: Vec3, _tone: f32, _rand: &mut JavaRandom) -> Particle {
-                Particle {
-                    kind: ParticleKind::other,
-                }
-            }
-
-            pub fn spawnSmoke(_at: Vec3, _velocity: Vec3, _rand: &mut JavaRandom) -> Particle {
-                Particle {
-                    kind: ParticleKind::other,
-                }
-            }
-
-            pub fn spawnRain(_at: Vec3, _rand: &mut JavaRandom) -> Particle {
-                Particle {
-                    kind: ParticleKind::other,
-                }
-            }
-
-            pub fn spawnLava(_at: Vec3, _rand: &mut JavaRandom) -> Particle {
-                Particle {
-                    kind: ParticleKind::other,
-                }
-            }
-        }
-
+        /// The app's reduced interaction target.
+        ///
+        /// PORT-STUB: `rosebed-entities`' `Target` also carries a `Player`
+        /// variant and is not `Copy`, while this one is copied through the
+        /// interact path (`target.id()` is read before the variant match).
+        /// [`EntitiesExt::mobAt`] converts it at the manager boundary.
         #[derive(Clone, Copy)]
         pub enum Target {
             Painting(EntityId),
@@ -2957,112 +2628,286 @@ pub mod shim {
             pub player: EntityId,
         }
 
-        #[derive(Default)]
-        pub struct Entities {
-            pub items: List<ItemEntity>,
-            pub mobs: List<MobEntry>,
-            pub particles: List<Particle>,
-            pub pickups: List<PickupFx>,
-            pub falling_blocks: List<FallingBlock>,
-            pub primed: List<PrimedTnt>,
-            pub hooks: List<FishHook>,
-            pub fireballs: List<Fireball>,
-            pub thrown: List<Thrown>,
-            pub minecarts: List<Minecart>,
-            pub boats: List<Boat>,
-            pub arrows: List<Arrow>,
-            pub paintings: List<Painting>,
-            pub bolts: List<LightningBolt>,
+        /// The real `rosebed-entities` port of `src/game/Entities.zig`.
+        pub use rosebed_entities::entities::Entities;
+
+        /// Zig-era names over the real entity manager.
+        ///
+        /// Every method that the real manager implements against types this
+        /// app also uses (world, stacks, entity ids, positions) forwards to
+        /// it. The methods whose real signature takes `rosebed-entities`'
+        /// local player shim cannot be called with the real `rosebed-player`
+        /// `Player`; those keep the app-facing signature as adapters, marked
+        /// `PORT-STUB`.
+        pub trait EntitiesExt {
+            fn minecartById(&mut self, id: EntityId) -> Option<&mut Minecart>;
+            fn boatById(&mut self, id: EntityId) -> Option<&mut Boat>;
+            fn mobById(&self, id: EntityId) -> Option<Mob>;
+            fn mobAt(&self, target: Target) -> Option<Mob>;
+            fn boardMinecart(&mut self, cart: EntityId, player: EntityId) -> bool;
+            fn hurtTarget(
+                &mut self,
+                world_map: &mut World,
+                target: Target,
+                damage: i32,
+                source: DamageSource,
+            ) -> bool;
+            fn spawnBlockHitParticle(
+                &mut self,
+                gpa: Gpa,
+                pos: BlockPos,
+                face: Side,
+                bounds: rosebed_core::math::Aabb,
+                tile: u32,
+                tint: [u8; 3],
+                rand: &mut JavaRandom,
+            ) -> Result<()>;
+            fn puffDispenserSmoke(
+                &mut self,
+                gpa: Gpa,
+                at: Vec3,
+                dx: f64,
+                dz: f64,
+                rand: &mut JavaRandom,
+            ) -> Result<()>;
+            fn spawnBlockDestroyParticles(
+                &mut self,
+                gpa: Gpa,
+                pos: BlockPos,
+                tile: u32,
+                tint: [u8; 3],
+                rand: &mut JavaRandom,
+            ) -> Result<()>;
+            fn ejectRecord(
+                &mut self,
+                gpa: Gpa,
+                pos: BlockPos,
+                stack: ItemStack,
+                rand: &mut JavaRandom,
+            ) -> Result<()>;
+            fn throwFromPlayer(
+                &mut self,
+                gpa: Gpa,
+                player: &mut Player,
+                stack: ItemStack,
+                rand: &mut JavaRandom,
+            ) -> Result<()>;
+            fn scatterFromPlayer(
+                &mut self,
+                gpa: Gpa,
+                player: &mut Player,
+                stack: ItemStack,
+                rand: &mut JavaRandom,
+            ) -> Result<()>;
+            fn reelHook(
+                &mut self,
+                gpa: Gpa,
+                player: &mut Player,
+                rand: &mut JavaRandom,
+            ) -> Result<Option<world::Item>>;
+            fn castHook(
+                &mut self,
+                gpa: Gpa,
+                player: &mut Player,
+                rand: &mut JavaRandom,
+            ) -> Result<()>;
+            fn spawnWaterSplash(
+                &mut self,
+                gpa: Gpa,
+                world_map: &mut World,
+                base: Entity,
+            ) -> Result<()>;
+            fn spawnDrowningBubbles(
+                &mut self,
+                gpa: Gpa,
+                eye: Vec3,
+                motion: Vec3,
+                rand: &mut JavaRandom,
+            ) -> Result<()>;
+            fn tickParticles(&mut self, gpa: Gpa, world_map: &mut World) -> Result<()>;
+            fn tickPickups(&mut self);
+            fn spawnPortalParticles(
+                &mut self,
+                gpa: Gpa,
+                pos: BlockPos,
+                spans_x: bool,
+                rand: &mut JavaRandom,
+            ) -> Result<()>;
+            fn spawnFireParticles(
+                &mut self,
+                gpa: Gpa,
+                world_map: &mut World,
+                pos: BlockPos,
+            ) -> Result<()>;
+            fn spawnTorchParticles(
+                &mut self,
+                gpa: Gpa,
+                pos: BlockPos,
+                meta: u8,
+                rand: &mut JavaRandom,
+            ) -> Result<()>;
+            fn spawnWireParticles(
+                &mut self,
+                gpa: Gpa,
+                pos: BlockPos,
+                meta: u8,
+                rand: &mut JavaRandom,
+            ) -> Result<()>;
+            fn spawnRedstoneTorchParticles(
+                &mut self,
+                gpa: Gpa,
+                pos: BlockPos,
+                meta: u8,
+                rand: &mut JavaRandom,
+            ) -> Result<()>;
+            fn spawnRepeaterParticles(
+                &mut self,
+                gpa: Gpa,
+                pos: BlockPos,
+                meta: u8,
+                rand: &mut JavaRandom,
+            ) -> Result<()>;
+            fn spawnRedstoneOreParticles(
+                &mut self,
+                gpa: Gpa,
+                world_map: &mut World,
+                pos: BlockPos,
+            ) -> Result<()>;
+            fn spawnFurnaceParticles(
+                &mut self,
+                gpa: Gpa,
+                pos: BlockPos,
+                meta: u8,
+                rand: &mut JavaRandom,
+            ) -> Result<()>;
+            fn spawnPig(&mut self, gpa: Gpa, position: Vec3) -> Result<()>;
+            fn spawnCow(&mut self, gpa: Gpa, position: Vec3) -> Result<()>;
+            fn spawnSheep(&mut self, gpa: Gpa, position: Vec3, rand: &mut JavaRandom) -> Result<()>;
+            fn spawnChicken(&mut self, gpa: Gpa, position: Vec3, rand: &mut JavaRandom) -> Result<()>;
+            fn spawnSlime(&mut self, gpa: Gpa, position: Vec3, rand: &mut JavaRandom) -> Result<()>;
+            fn spawnWolf(&mut self, gpa: Gpa, position: Vec3, rand: &mut JavaRandom) -> Result<()>;
+            fn spawnGhast(&mut self, gpa: Gpa, position: Vec3) -> Result<()>;
+            fn spawnCreeper(&mut self, gpa: Gpa, position: Vec3) -> Result<()>;
+            fn spawnSkeleton(&mut self, gpa: Gpa, position: Vec3) -> Result<()>;
+            fn spawnSpider(&mut self, gpa: Gpa, position: Vec3) -> Result<()>;
+            fn spawnZombie(&mut self, gpa: Gpa, position: Vec3) -> Result<()>;
+            fn spawnPigZombie(&mut self, gpa: Gpa, position: Vec3) -> Result<()>;
+            fn spawnSquid(&mut self, gpa: Gpa, position: Vec3, rand: &mut JavaRandom) -> Result<()>;
         }
 
-        impl Entities {
-            pub fn count(&self) -> usize {
-                self.mobs.items.len()
+        /// Convert the app's reduced target enum to the real one.
+        fn toRealTarget(target: Target) -> rosebed_entities::entities::Target {
+            match target {
+                Target::Painting(id) => rosebed_entities::entities::Target::Painting(id),
+                Target::Minecart(id) => rosebed_entities::entities::Target::Minecart(id),
+                Target::Boat(id) => rosebed_entities::entities::Target::Boat(id),
+                Target::Mob(id) => rosebed_entities::entities::Target::Mob(id),
+            }
+        }
+
+        impl EntitiesExt for Entities {
+            fn minecartById(&mut self, id: EntityId) -> Option<&mut Minecart> {
+                self.minecart_by_id(id)
             }
 
-            pub fn of<T: 'static>(&mut self, _mob: mob::MobType) -> std::iter::Empty<&mut T> {
-                std::iter::empty()
+            fn boatById(&mut self, id: EntityId) -> Option<&mut Boat> {
+                self.boat_by_id(id)
             }
 
-            pub fn minecartById(&mut self, id: EntityId) -> Option<&mut Minecart> {
-                self.minecarts.items.iter_mut().find(|cart| cart.base.id == id)
+            fn mobById(&self, id: EntityId) -> Option<Mob> {
+                self.mob_by_id(id)
             }
 
-            pub fn boatById(&mut self, id: EntityId) -> Option<&mut Boat> {
-                self.boats.items.iter_mut().find(|boat| boat.base.id == id)
+            fn mobAt(&self, target: Target) -> Option<Mob> {
+                self.mob_at(&toRealTarget(target))
             }
 
-            pub fn mobById(&mut self, id: EntityId) -> Option<&mut MobEntry> {
-                self.mobs.items.iter_mut().find(|entry| entry.animal.base.id == id)
+            fn boardMinecart(&mut self, cart: EntityId, player: EntityId) -> bool {
+                self.board_minecart(cart, player)
             }
 
-            pub fn mobAt(&mut self, target: Target) -> Option<&mut MobEntry> {
-                self.mobById(target.id())
-            }
-
-            pub fn boardMinecart(&mut self, _cart: EntityId, _player: EntityId) -> bool {
-                true
-            }
-
-            // PORT-STUB: the Zig version also takes
-            // and; the shim reads it
-            // from world.rand to stay borrowable from Rust.
-            pub fn hurtTarget(
+            fn hurtTarget(
                 &mut self,
-                _world: &mut World,
-                _target: Target,
-                _damage: i32,
-                _source: DamageSource,
+                world_map: &mut World,
+                target: Target,
+                damage: i32,
+                source: DamageSource,
             ) -> bool {
-                false
+                let mut rand = world_map.rand.clone();
+                let attacker = rosebed_entities::entities::shim::animal::Attacker {
+                    position: source.position,
+                    player: source.player,
+                    ..Default::default()
+                };
+                let hit = self.hurt_target(
+                    world_map,
+                    &toRealTarget(target),
+                    damage,
+                    Some(attacker),
+                    &mut rand,
+                );
+                world_map.rand = rand;
+                hit
             }
 
-            pub fn spawnBlockHitParticle(
+            fn spawnBlockHitParticle(
                 &mut self,
                 _gpa: Gpa,
-                _pos: BlockPos,
-                _face: Side,
-                _bounds: rosebed_core::math::Aabb,
-                _tile: u32,
-                _tint: [u8; 3],
-                _rand: &mut JavaRandom,
+                pos: BlockPos,
+                face: Side,
+                bounds: rosebed_core::math::Aabb,
+                tile: u32,
+                tint: [u8; 3],
+                rand: &mut JavaRandom,
             ) -> Result<()> {
+                let bounds = rosebed_block::block::Bounds::new(
+                    [bounds.min_x as f32, bounds.min_y as f32, bounds.min_z as f32],
+                    [bounds.max_x as f32, bounds.max_y as f32, bounds.max_z as f32],
+                );
+                self.spawn_block_hit_particle(pos, face, bounds, tile as u8, tint, rand);
                 Ok(())
             }
 
-            pub fn puffDispenserSmoke(
+            fn puffDispenserSmoke(
                 &mut self,
                 _gpa: Gpa,
-                _at: Vec3,
-                _dx: f64,
-                _dz: f64,
-                _rand: &mut JavaRandom,
+                at: Vec3,
+                dx: f64,
+                dz: f64,
+                rand: &mut JavaRandom,
             ) -> Result<()> {
+                self.puff_dispenser_smoke(at, dx, dz, rand);
                 Ok(())
             }
 
-            pub fn spawnBlockDestroyParticles(
+            fn spawnBlockDestroyParticles(
                 &mut self,
                 _gpa: Gpa,
-                _pos: BlockPos,
-                _tile: u32,
-                _tint: [u8; 3],
-                _rand: &mut JavaRandom,
+                pos: BlockPos,
+                tile: u32,
+                tint: [u8; 3],
+                rand: &mut JavaRandom,
             ) -> Result<()> {
+                self.spawn_block_destroy_particles(pos, tile as u8, tint, rand);
                 Ok(())
             }
 
-            pub fn ejectRecord(
+            fn ejectRecord(
                 &mut self,
                 _gpa: Gpa,
-                _pos: BlockPos,
-                _stack: ItemStack,
-                _rand: &mut JavaRandom,
+                pos: BlockPos,
+                stack: ItemStack,
+                rand: &mut JavaRandom,
             ) -> Result<()> {
+                self.eject_record(pos, stack, rand);
                 Ok(())
             }
 
-            pub fn throwFromPlayer(
+            // PORT-STUB: the real `throw_from_player`/`scatter_from_player`/
+            // `reel_hook`/`cast_hook` take `rosebed-entities`' reduced player
+            // shim, not the real `rosebed-player` `Player`. These were no-ops
+            // in the app shim before and stay no-ops.
+            fn throwFromPlayer(
                 &mut self,
                 _gpa: Gpa,
                 _player: &mut Player,
@@ -3072,7 +2917,7 @@ pub mod shim {
                 Ok(())
             }
 
-            pub fn scatterFromPlayer(
+            fn scatterFromPlayer(
                 &mut self,
                 _gpa: Gpa,
                 _player: &mut Player,
@@ -3082,7 +2927,7 @@ pub mod shim {
                 Ok(())
             }
 
-            pub fn reelHook(
+            fn reelHook(
                 &mut self,
                 _gpa: Gpa,
                 _player: &mut Player,
@@ -3091,7 +2936,7 @@ pub mod shim {
                 Ok(None)
             }
 
-            pub fn castHook(
+            fn castHook(
                 &mut self,
                 _gpa: Gpa,
                 _player: &mut Player,
@@ -3100,172 +2945,228 @@ pub mod shim {
                 Ok(())
             }
 
-            pub fn spawnWaterSplash(
+            fn spawnWaterSplash(
                 &mut self,
                 _gpa: Gpa,
-                _world: &mut World,
-                _base: Entity,
+                world_map: &mut World,
+                base: Entity,
             ) -> Result<()> {
+                let mut rand = world_map.rand.clone();
+                self.spawn_water_splash(world_map, &base, &mut rand);
+                world_map.rand = rand;
                 Ok(())
             }
 
-            pub fn spawnDrowningBubbles(
+            fn spawnDrowningBubbles(
                 &mut self,
                 _gpa: Gpa,
-                _eye: Vec3,
-                _motion: Vec3,
-                _rand: &mut JavaRandom,
+                eye: Vec3,
+                motion: Vec3,
+                rand: &mut JavaRandom,
             ) -> Result<()> {
+                self.spawn_drowning_bubbles(eye, motion, rand);
                 Ok(())
             }
 
-            pub fn tickParticles(&mut self, _gpa: Gpa, _world: &mut World) -> Result<()> {
+            fn tickParticles(&mut self, _gpa: Gpa, world_map: &mut World) -> Result<()> {
+                let mut rand = world_map.rand.clone();
+                self.tick_particles(world_map, &mut rand);
+                world_map.rand = rand;
                 Ok(())
             }
 
-            pub fn tickPickups(&mut self) {}
-
-            pub fn spawnPortalParticles(
-                &mut self,
-                _gpa: Gpa,
-                _pos: BlockPos,
-                _spans_x: bool,
-                _rand: &mut JavaRandom,
-            ) -> Result<()> {
-                Ok(())
+            fn tickPickups(&mut self) {
+                self.tick_pickups();
             }
 
-            pub fn spawnFireParticles(
+            fn spawnPortalParticles(
                 &mut self,
                 _gpa: Gpa,
-                _world: &mut World,
-                _pos: BlockPos,
+                pos: BlockPos,
+                spans_x: bool,
+                rand: &mut JavaRandom,
             ) -> Result<()> {
+                self.spawn_portal_particles(pos, spans_x, rand);
                 Ok(())
             }
 
-            pub fn spawnTorchParticles(
+            fn spawnFireParticles(
                 &mut self,
                 _gpa: Gpa,
-                _pos: BlockPos,
-                _meta: u8,
-                _rand: &mut JavaRandom,
+                world_map: &mut World,
+                pos: BlockPos,
             ) -> Result<()> {
+                let mut rand = world_map.rand.clone();
+                self.spawn_fire_particles(world_map, pos, &mut rand);
+                world_map.rand = rand;
                 Ok(())
             }
 
-            pub fn spawnWireParticles(
+            fn spawnTorchParticles(
                 &mut self,
                 _gpa: Gpa,
-                _pos: BlockPos,
-                _meta: u8,
-                _rand: &mut JavaRandom,
+                pos: BlockPos,
+                meta: u8,
+                rand: &mut JavaRandom,
             ) -> Result<()> {
+                self.spawn_torch_particles(pos, meta, rand);
                 Ok(())
             }
 
-            pub fn spawnRedstoneTorchParticles(
+            fn spawnWireParticles(
                 &mut self,
                 _gpa: Gpa,
-                _pos: BlockPos,
-                _meta: u8,
-                _rand: &mut JavaRandom,
+                pos: BlockPos,
+                meta: u8,
+                rand: &mut JavaRandom,
             ) -> Result<()> {
+                self.spawn_wire_particles(pos, meta, rand);
                 Ok(())
             }
 
-            pub fn spawnRepeaterParticles(
+            fn spawnRedstoneTorchParticles(
                 &mut self,
                 _gpa: Gpa,
-                _pos: BlockPos,
-                _meta: u8,
-                _rand: &mut JavaRandom,
+                pos: BlockPos,
+                meta: u8,
+                rand: &mut JavaRandom,
             ) -> Result<()> {
+                self.spawn_redstone_torch_particles(pos, meta, rand);
                 Ok(())
             }
 
-            pub fn spawnRedstoneOreParticles(
+            fn spawnRepeaterParticles(
                 &mut self,
                 _gpa: Gpa,
-                _world: &mut World,
-                _pos: BlockPos,
+                pos: BlockPos,
+                meta: u8,
+                rand: &mut JavaRandom,
             ) -> Result<()> {
+                self.spawn_repeater_particles(pos, meta, rand);
                 Ok(())
             }
 
-            pub fn spawnFurnaceParticles(
+            fn spawnRedstoneOreParticles(
                 &mut self,
                 _gpa: Gpa,
-                _pos: BlockPos,
-                _meta: u8,
-                _rand: &mut JavaRandom,
+                world_map: &mut World,
+                pos: BlockPos,
             ) -> Result<()> {
+                let mut rand = world_map.rand.clone();
+                self.spawn_redstone_ore_particles(world_map, pos, &mut rand);
+                world_map.rand = rand;
                 Ok(())
             }
 
-            pub fn spawnPig(&mut self, _gpa: Gpa, _position: Vec3) -> Result<()> {
-                Ok(())
-            }
-            pub fn spawnCow(&mut self, _gpa: Gpa, _position: Vec3) -> Result<()> {
-                Ok(())
-            }
-            pub fn spawnSheep(
+            fn spawnFurnaceParticles(
                 &mut self,
                 _gpa: Gpa,
-                _position: Vec3,
-                _rand: &mut JavaRandom,
+                pos: BlockPos,
+                meta: u8,
+                rand: &mut JavaRandom,
             ) -> Result<()> {
+                self.spawn_furnace_particles(pos, meta, rand);
                 Ok(())
             }
-            pub fn spawnChicken(
+
+            fn spawnPig(&mut self, _gpa: Gpa, position: Vec3) -> Result<()> {
+                self.spawn_pig(position);
+                Ok(())
+            }
+
+            fn spawnCow(&mut self, _gpa: Gpa, position: Vec3) -> Result<()> {
+                self.spawn_cow(position);
+                Ok(())
+            }
+
+            fn spawnSheep(
                 &mut self,
                 _gpa: Gpa,
-                _position: Vec3,
-                _rand: &mut JavaRandom,
+                position: Vec3,
+                rand: &mut JavaRandom,
             ) -> Result<()> {
+                self.spawn_sheep(position, rand);
                 Ok(())
             }
-            pub fn spawnSlime(
+
+            fn spawnChicken(
                 &mut self,
                 _gpa: Gpa,
-                _position: Vec3,
-                _rand: &mut JavaRandom,
+                position: Vec3,
+                rand: &mut JavaRandom,
             ) -> Result<()> {
+                self.spawn_chicken(position, rand);
                 Ok(())
             }
-            pub fn spawnWolf(
+
+            fn spawnSlime(
                 &mut self,
                 _gpa: Gpa,
-                _position: Vec3,
-                _rand: &mut JavaRandom,
+                position: Vec3,
+                rand: &mut JavaRandom,
             ) -> Result<()> {
+                self.spawn_slime(position, rand);
                 Ok(())
             }
-            pub fn spawnGhast(&mut self, _gpa: Gpa, _position: Vec3) -> Result<()> {
-                Ok(())
-            }
-            pub fn spawnCreeper(&mut self, _gpa: Gpa, _position: Vec3) -> Result<()> {
-                Ok(())
-            }
-            pub fn spawnSkeleton(&mut self, _gpa: Gpa, _position: Vec3) -> Result<()> {
-                Ok(())
-            }
-            pub fn spawnSpider(&mut self, _gpa: Gpa, _position: Vec3) -> Result<()> {
-                Ok(())
-            }
-            pub fn spawnZombie(&mut self, _gpa: Gpa, _position: Vec3) -> Result<()> {
-                Ok(())
-            }
-            pub fn spawnPigZombie(&mut self, _gpa: Gpa, _position: Vec3) -> Result<()> {
-                Ok(())
-            }
-            pub fn spawnSquid(
+
+            fn spawnWolf(
                 &mut self,
                 _gpa: Gpa,
-                _position: Vec3,
-                _rand: &mut JavaRandom,
+                position: Vec3,
+                rand: &mut JavaRandom,
             ) -> Result<()> {
+                self.spawn_wolf(position, rand);
                 Ok(())
+            }
+
+            fn spawnGhast(&mut self, _gpa: Gpa, position: Vec3) -> Result<()> {
+                self.spawn_ghast(position);
+                Ok(())
+            }
+
+            fn spawnCreeper(&mut self, _gpa: Gpa, position: Vec3) -> Result<()> {
+                self.spawn_creeper(position);
+                Ok(())
+            }
+
+            fn spawnSkeleton(&mut self, _gpa: Gpa, position: Vec3) -> Result<()> {
+                self.spawn_skeleton(position);
+                Ok(())
+            }
+
+            fn spawnSpider(&mut self, _gpa: Gpa, position: Vec3) -> Result<()> {
+                self.spawn_spider(position);
+                Ok(())
+            }
+
+            fn spawnZombie(&mut self, _gpa: Gpa, position: Vec3) -> Result<()> {
+                self.spawn_zombie(position);
+                Ok(())
+            }
+
+            fn spawnPigZombie(&mut self, _gpa: Gpa, position: Vec3) -> Result<()> {
+                self.spawn_pig_zombie(position);
+                Ok(())
+            }
+
+            fn spawnSquid(
+                &mut self,
+                _gpa: Gpa,
+                position: Vec3,
+                rand: &mut JavaRandom,
+            ) -> Result<()> {
+                self.spawn_squid(position, rand);
+                Ok(())
+            }
+        }
+
+        /// PORT-STUB: the typed `Cow` body lives in `rosebed-animals`, which
+        /// this hub does not depend on yet; milking stays the reduced helper
+        /// the old shim had (it never produced a bucket here).
+        pub mod cow {
+            pub fn interact(held: super::world::Item) -> Option<super::world::Item> {
+                let _ = held;
+                None
             }
         }
 
@@ -3892,7 +3793,8 @@ pub mod shim {
                 }
 
                 pub fn applyBlockChanges(&mut self) -> Result<()> {
-                    self.level.applyBlockChanges(self.gpa, self.frame)
+                    self.level.apply_block_changes();
+                    Ok(())
                 }
 
                 pub fn consumeSelectedStack(&mut self) {
@@ -3938,7 +3840,7 @@ pub mod shim {
 
             pub fn interactWithPig(
                 _context: Context,
-                _animal: Animal,
+                _animal: &Animal,
                 _held: Option<world::Item>,
             ) -> Result<bool> {
                 Ok(false)
@@ -3946,7 +3848,7 @@ pub mod shim {
 
             pub fn interactWithWolf(
                 _context: Context,
-                _animal: Animal,
+                _animal: &Animal,
                 _held: Option<world::Item>,
             ) -> Result<bool> {
                 Ok(false)
@@ -3954,7 +3856,7 @@ pub mod shim {
 
             pub fn interactWithSheep(
                 _context: Context,
-                _animal: Animal,
+                _animal: &Animal,
                 _held: Option<world::Item>,
             ) -> Result<bool> {
                 Ok(false)
@@ -5417,7 +5319,7 @@ pub mod shim {
                 _mesh: &mut MeshBuilder,
                 _frame: Gpa,
                 _world: &World,
-                _pig: &game::Pig,
+                _pig: &game::Mob,
                 _partial: f32,
             ) -> Result<()> {
                 Ok(())
@@ -5427,7 +5329,7 @@ pub mod shim {
                 _mesh: &mut MeshBuilder,
                 _frame: Gpa,
                 _world: &World,
-                _pig: &game::Pig,
+                _pig: &game::Mob,
                 _partial: f32,
             ) -> Result<()> {
                 Ok(())
@@ -5437,7 +5339,7 @@ pub mod shim {
                 _mesh: &mut MeshBuilder,
                 _frame: Gpa,
                 _world: &World,
-                _cow: &game::Cow,
+                _cow: &game::Mob,
                 _partial: f32,
             ) -> Result<()> {
                 Ok(())
@@ -5447,7 +5349,7 @@ pub mod shim {
                 _mesh: &mut MeshBuilder,
                 _frame: Gpa,
                 _world: &World,
-                _chicken: &game::Chicken,
+                _chicken: &game::Mob,
                 _partial: f32,
             ) -> Result<()> {
                 Ok(())
@@ -5457,7 +5359,7 @@ pub mod shim {
                 _mesh: &mut MeshBuilder,
                 _frame: Gpa,
                 _world: &World,
-                _sheep: &game::Sheep,
+                _sheep: &game::Mob,
                 _partial: f32,
             ) -> Result<()> {
                 Ok(())
@@ -5467,7 +5369,7 @@ pub mod shim {
                 _mesh: &mut MeshBuilder,
                 _frame: Gpa,
                 _world: &World,
-                _sheep: &game::Sheep,
+                _sheep: &game::Mob,
                 _partial: f32,
             ) -> Result<()> {
                 Ok(())
@@ -5477,7 +5379,7 @@ pub mod shim {
                 _mesh: &mut MeshBuilder,
                 _frame: Gpa,
                 _world: &World,
-                _slime: &game::Slime,
+                _slime: &game::Mob,
                 _partial: f32,
             ) -> Result<()> {
                 Ok(())
@@ -5487,7 +5389,7 @@ pub mod shim {
                 _mesh: &mut MeshBuilder,
                 _frame: Gpa,
                 _world: &World,
-                _slime: &game::Slime,
+                _slime: &game::Mob,
                 _partial: f32,
             ) -> Result<()> {
                 Ok(())
@@ -5497,7 +5399,7 @@ pub mod shim {
                 _mesh: &mut MeshBuilder,
                 _frame: Gpa,
                 _world: &World,
-                _squid: &game::Squid,
+                _squid: &game::Mob,
                 _partial: f32,
             ) -> Result<()> {
                 Ok(())
@@ -5507,7 +5409,7 @@ pub mod shim {
                 _mesh: &mut MeshBuilder,
                 _frame: Gpa,
                 _world: &World,
-                _ghast: &game::Ghast,
+                _ghast: &game::Mob,
                 _partial: f32,
             ) -> Result<()> {
                 Ok(())
@@ -5517,7 +5419,7 @@ pub mod shim {
                 _mesh: &mut MeshBuilder,
                 _frame: Gpa,
                 _world: &World,
-                _wolf: &game::Wolf,
+                _wolf: &game::Mob,
                 _partial: f32,
             ) -> Result<()> {
                 Ok(())
@@ -5527,7 +5429,7 @@ pub mod shim {
                 _mesh: &mut MeshBuilder,
                 _frame: Gpa,
                 _world: &World,
-                _spider: &game::Spider,
+                _spider: &game::Mob,
                 _partial: f32,
             ) -> Result<()> {
                 Ok(())
@@ -5537,7 +5439,7 @@ pub mod shim {
                 _mesh: &mut MeshBuilder,
                 _frame: Gpa,
                 _world: &World,
-                _spider: &game::Spider,
+                _spider: &game::Mob,
                 _partial: f32,
             ) -> Result<()> {
                 Ok(())
@@ -5547,7 +5449,7 @@ pub mod shim {
                 _mesh: &mut MeshBuilder,
                 _frame: Gpa,
                 _world: &World,
-                _skeleton: &game::Skeleton,
+                _skeleton: &game::Mob,
                 _partial: f32,
             ) -> Result<()> {
                 Ok(())
@@ -5557,7 +5459,7 @@ pub mod shim {
                 _mesh: &mut MeshBuilder,
                 _frame: Gpa,
                 _world: &World,
-                _skeleton: &game::Skeleton,
+                _skeleton: &game::Mob,
                 _partial: f32,
             ) -> Result<()> {
                 Ok(())
@@ -5567,7 +5469,7 @@ pub mod shim {
                 _mesh: &mut MeshBuilder,
                 _frame: Gpa,
                 _world: &World,
-                _creeper: &game::Creeper,
+                _creeper: &game::Mob,
                 _partial: f32,
             ) -> Result<()> {
                 Ok(())
@@ -5577,7 +5479,7 @@ pub mod shim {
                 _mesh: &mut MeshBuilder,
                 _frame: Gpa,
                 _world: &World,
-                _zombie: &game::Zombie,
+                _zombie: &game::Mob,
                 _partial: f32,
             ) -> Result<()> {
                 Ok(())
@@ -5587,7 +5489,7 @@ pub mod shim {
                 _mesh: &mut MeshBuilder,
                 _frame: Gpa,
                 _world: &World,
-                _giant: &game::Giant,
+                _giant: &game::Mob,
                 _partial: f32,
             ) -> Result<()> {
                 Ok(())
@@ -5597,7 +5499,7 @@ pub mod shim {
                 _mesh: &mut MeshBuilder,
                 _frame: Gpa,
                 _world: &World,
-                _pig_zombie: &game::PigZombie,
+                _pig_zombie: &game::Mob,
                 _partial: f32,
             ) -> Result<()> {
                 Ok(())
@@ -7415,6 +7317,12 @@ pub struct AppState {
     font: render::Font,
     shader: render::Shader,
     level: game::Level,
+    /// Terrain generator the world decoration pipeline drives (the hub's own
+    /// generator is a reduced stub; see `game::Level`).
+    generator: world::Generator,
+    /// The real entity manager (the hub's own list is a reduced stub; see
+    /// `game::Level`).
+    entities: game::Entities,
     chunks: render::ChunkRenderer,
     timer: Timer,
     frame_started_ns: u64,
@@ -7527,7 +7435,7 @@ fn starter_inventory() -> game::Inventory {
 
 fn debug_stats(app_state: &AppState) -> render::debug_overlay::Stats {
     let loaded: u32 = app_state.chunks.loadedCount() as u32;
-    let entities: u32 = app_state.level.entities.count() as u32;
+    let entities: u32 = app_state.entities.count() as u32;
     let memory = core::process::sample();
     render::debug_overlay::Stats {
         fps: app_state.debug_fps,
@@ -7536,8 +7444,8 @@ fn debug_stats(app_state: &AppState) -> render::debug_overlay::Stats {
         renderers_loaded: loaded,
         entities_rendered: entities,
         entities_total: entities,
-        particles: (app_state.level.entities.particles.items.len()
-            + app_state.level.entities.pickups.items.len()) as u32,
+        particles: (app_state.entities.particles.len()
+            + app_state.entities.pickups.len()) as u32,
         chunk_cache: app_state.level.world_map.chunks.len() as u32,
         x: app_state.player.base.position.x,
         y: app_state.player.base.position.y,
@@ -7633,7 +7541,7 @@ fn ensure_chunks_around_player(app_state: &mut AppState) -> Result<()> {
             }
 
             let step = app_state.level.world_map.stepDecorate(
-                &mut app_state.level.generator,
+                &mut app_state.generator,
                 entry.coord.x,
                 entry.coord.z,
             );
@@ -7793,10 +7701,12 @@ pub fn init(_init_data: sdl3::Init) -> Result<(AppState, sdl3::AppResult)> {
         sky: render::SkyRenderer,
         font: render::Font,
         shader: render::Shader,
-        level: game::Level {
-            world_map: world::World::init(),
-            ..Default::default()
-        },
+        level: game::Level::init(rosebed_level::level::world::Generator::init(
+            world::Dimension::Overworld,
+            0,
+        )),
+        generator: world::Generator::default(),
+        entities: game::Entities::default(),
         chunks: render::ChunkRenderer,
         timer: Timer::new(ticks_per_second, sdl3::timer::get_nanoseconds_since_init()),
         frame_started_ns: 0,
@@ -7963,7 +7873,7 @@ pub fn init(_init_data: sdl3::Init) -> Result<(AppState, sdl3::AppResult)> {
         sound.setVolumes(app_state.settings.sound_volume, app_state.settings.music_volume)?;
     }
 
-    app_state.level.generator =
+    app_state.generator =
         world::Generator::init(gpa, world::Dimension::Overworld, 0)?;
 
     Ok((app_state, sdl3::AppResult::Run))
@@ -7995,7 +7905,7 @@ fn attack_entity(app_state: &mut AppState, target: game::Target) -> Result<()> {
         return game::interact::breakPainting(interact_context(app_state), painting);
     }
 
-    let _ = app_state.level.entities.hurtTarget(
+    let _ = app_state.entities.hurtTarget(
         &mut app_state.level.world_map,
         target,
         damage,
@@ -8120,7 +8030,7 @@ fn dig_step(app_state: &mut AppState) -> Result<()> {
     let bounds = block_id.selectionBounds(app_state.level.world_map.getBlockMetadata(hit.pos));
     let tile = block_id.particleTile(app_state.level.world_map.getBlockMetadata(hit.pos));
     let tint = particle_tint(app_state, block_id, hit.pos);
-    app_state.level.entities.spawnBlockHitParticle(
+    app_state.entities.spawnBlockHitParticle(
         app_state.gpa,
         hit.pos,
         hit.face,
@@ -8182,7 +8092,7 @@ fn play_note(
     );
     let tone = pitch as f32 / note_tone_span;
     let particle = game::Particle::spawnNote(at, tone, &mut app_state.level.world_map.rand);
-    let _ = app_state.level.entities.particles.append(app_state.gpa, particle);
+    app_state.entities.particles.push(particle);
 }
 
 const note_particle_lift: f64 = 1.2;
@@ -8243,7 +8153,7 @@ fn play_aux_sfx(app_state: &mut AppState, effect: world::AuxSfx, pos: BlockPos, 
                 pos.y as f64 + 0.5,
                 pos.z as f64 + dz * 0.6 + 0.5,
             );
-            let _ = app_state.level.entities.puffDispenserSmoke(
+            let _ = app_state.entities.puffDispenserSmoke(
                 app_state.gpa,
                 muzzle,
                 dx,
@@ -8272,7 +8182,7 @@ fn break_effect(app_state: &mut AppState, pos: BlockPos, data: i32) -> Result<()
         step_sound.pitch() * 0.8,
     );
     let tint = particle_tint(app_state, broken, pos);
-    app_state.level.entities.spawnBlockDestroyParticles(
+    app_state.entities.spawnBlockDestroyParticles(
         app_state.gpa,
         pos,
         broken.particleTile(meta),
@@ -8473,7 +8383,7 @@ fn eject_broken_jukebox(app_state: &mut AppState, pos: BlockPos) -> Result<()> {
         Some(record) => record,
         None => return Ok(()),
     };
-    app_state.level.entities.ejectRecord(
+    app_state.entities.ejectRecord(
         app_state.gpa,
         pos,
         game::ItemStack::new(world::StackId::Item(record), 1),
@@ -8502,7 +8412,7 @@ fn drop_selected_item(app_state: &mut AppState) -> Result<()> {
         Some(stack) => stack,
         None => return Ok(()),
     };
-    app_state.level.entities.throwFromPlayer(
+    app_state.entities.throwFromPlayer(
         app_state.gpa,
         &mut app_state.player,
         game::ItemStack::withMeta(stack.id, 1, stack.meta),
@@ -8526,7 +8436,7 @@ fn drop_held_stack(app_state: &mut AppState, click_type: game::Click) -> Result<
         Some(thrown) => thrown,
         None => return Ok(()),
     };
-    app_state.level.entities.throwFromPlayer(
+    app_state.entities.throwFromPlayer(
         app_state.gpa,
         &mut app_state.player,
         thrown,
@@ -8540,6 +8450,29 @@ fn drop_held_stack(app_state: &mut AppState, click_type: game::Click) -> Result<
         )?;
     }
     Ok(())
+}
+
+/// The minecart's chest contents as the app's carried-stack type.
+///
+/// `rosebed-vehicles` stores `rosebed-block`'s stack pair; the inventory
+/// window and the app carry `rosebed-inventory`'s. Both name the same real
+/// block/item ids, so only the id enum is rebuilt.
+fn minecart_store(cart: &game::Minecart) -> Vec<Option<game::ItemStack>> {
+    cart.items
+        .iter()
+        .map(|entry| {
+            entry.map(|stack| game::ItemStack {
+                id: match stack.id {
+                    rosebed_block::block::Id::Block(block) => world::StackId::Block(block),
+                    rosebed_block::block::Id::Item(item) => {
+                        world::StackId::Item(world::Item::from_raw(item.numeric()))
+                    }
+                },
+                count: stack.count,
+                meta: stack.meta as u16,
+            })
+        })
+        .collect()
 }
 
 fn current_window(app_state: &mut AppState) -> game::Window {
@@ -8561,7 +8494,7 @@ fn current_window(app_state: &mut AppState) -> game::Window {
     } else if let Some(trap) = opened_dispenser(app_state) {
         window.addStore(&world::toAppStacks(&trap.items), world::Block::CHEST);
     } else if let Some(cart) = opened_minecart(app_state) {
-        window.addStore(&cart.items, world::Block::CHEST);
+        window.addStore(&minecart_store(&cart), world::Block::CHEST);
     } else if app_state.workbench_open {
         window.addGrid(&mut app_state.workbench_grid, game::Window::workbench_side);
     } else {
@@ -8626,7 +8559,7 @@ fn container_click_at(
     let outcome = window.click(aimed, click_type, shift, &mut app_state.held_stack);
 
     if let Some(stack) = outcome.thrown {
-        app_state.level.entities.throwFromPlayer(
+        app_state.entities.throwFromPlayer(
             app_state.gpa,
             &mut app_state.player,
             stack,
@@ -8771,7 +8704,7 @@ fn drop_grid(app_state: &mut AppState, grid: &mut [Option<game::ItemStack>]) -> 
             Some(stack) => stack,
             None => continue,
         };
-        app_state.level.entities.throwFromPlayer(
+        app_state.entities.throwFromPlayer(
             app_state.gpa,
             &mut app_state.player,
             stack,
@@ -8896,7 +8829,7 @@ fn opened_minecart(app_state: &mut AppState) -> Option<game::Minecart> {
     if app_state.minecart_open == game::Entity::no_id {
         return None;
     }
-    app_state.level.entities.minecartById(app_state.minecart_open).cloned()
+    app_state.entities.minecartById(app_state.minecart_open).cloned()
 }
 
 fn open_dispenser(app_state: &mut AppState, pos: BlockPos) -> Result<()> {
@@ -9005,7 +8938,7 @@ fn step_pause_save(app_state: &mut AppState) -> Result<()> {
 
 fn kill_player(app_state: &mut AppState) -> Result<()> {
     app_state.dead = true;
-    app_state.level.setOccupantActive(false);
+    app_state.level.set_occupant_active(false);
     if container_open(app_state) {
         close_container(app_state)?;
     }
@@ -9046,7 +8979,7 @@ fn scatter_slot_on_death(
         Some(stack) => stack,
         None => return Ok(None),
     };
-    app_state.level.entities.scatterFromPlayer(
+    app_state.entities.scatterFromPlayer(
         app_state.gpa,
         &mut app_state.player,
         stack,
@@ -9061,7 +8994,7 @@ fn respawn_player(app_state: &mut AppState) -> Result<()> {
             link.connection.reportRespawn(app_state.gpa)?;
         }
         app_state.dead = false;
-        app_state.level.setOccupantActive(true);
+        app_state.level.set_occupant_active(true);
         return update_mouse_mode(app_state);
     }
 
@@ -9074,7 +9007,7 @@ fn respawn_player(app_state: &mut AppState) -> Result<()> {
             let placement = spawn_placement(&app_state.level.world_map, spot);
             app_state.player.respawn(placement);
             app_state.dead = false;
-            app_state.level.setOccupantActive(true);
+            app_state.level.set_occupant_active(true);
             return update_mouse_mode(app_state);
         }
         app_state.chat.addMessage(app_state.font, bed_not_valid_line);
@@ -9085,7 +9018,7 @@ fn respawn_player(app_state: &mut AppState) -> Result<()> {
     let placement = spawn_placement(&app_state.level.world_map, app_state.level.spawn);
     app_state.player.respawn(placement);
     app_state.dead = false;
-    app_state.level.setOccupantActive(true);
+    app_state.level.set_occupant_active(true);
     update_mouse_mode(app_state)
 }
 
@@ -9303,7 +9236,7 @@ fn run_command(app_state: &mut AppState, line: &[u8]) -> Result<()> {
             );
         }
         game::commands::Command::seed(seed) => {
-            let world_seed = app_state.level.generator.worldSeed().to_string();
+            let world_seed = app_state.generator.worldSeed().to_string();
             let copy_msg = if seed.copy { " (Copied to clipboard)" } else { "" };
 
             if seed.copy {
@@ -9315,7 +9248,7 @@ fn run_command(app_state: &mut AppState, line: &[u8]) -> Result<()> {
             let stack: world::Stack = world::Stack::new(give.id, give.count);
             let leftover = app_state.player.inventory.addStack(stack);
             if leftover > 0 {
-                app_state.level.entities.throwFromPlayer(
+                app_state.entities.throwFromPlayer(
                     app_state.gpa,
                     &mut app_state.player,
                     game::ItemStack::new(give.id, leftover),
@@ -9332,50 +9265,50 @@ fn run_command(app_state: &mut AppState, line: &[u8]) -> Result<()> {
             for _ in 0..spawn.count {
                 match spawn.mob {
                     game::commands::Mob::pig => {
-                        app_state.level.entities.spawnPig(app_state.gpa, position)?
+                        app_state.entities.spawnPig(app_state.gpa, position)?
                     }
                     game::commands::Mob::cow => {
-                        app_state.level.entities.spawnCow(app_state.gpa, position)?
+                        app_state.entities.spawnCow(app_state.gpa, position)?
                     }
-                    game::commands::Mob::sheep => app_state.level.entities.spawnSheep(
+                    game::commands::Mob::sheep => app_state.entities.spawnSheep(
                         app_state.gpa,
                         position,
                         &mut app_state.level.world_map.rand,
                     )?,
-                    game::commands::Mob::chicken => app_state.level.entities.spawnChicken(
+                    game::commands::Mob::chicken => app_state.entities.spawnChicken(
                         app_state.gpa,
                         position,
                         &mut app_state.level.world_map.rand,
                     )?,
-                    game::commands::Mob::slime => app_state.level.entities.spawnSlime(
+                    game::commands::Mob::slime => app_state.entities.spawnSlime(
                         app_state.gpa,
                         position,
                         &mut app_state.level.world_map.rand,
                     )?,
-                    game::commands::Mob::wolf => app_state.level.entities.spawnWolf(
+                    game::commands::Mob::wolf => app_state.entities.spawnWolf(
                         app_state.gpa,
                         position,
                         &mut app_state.level.world_map.rand,
                     )?,
                     game::commands::Mob::ghast => {
-                        app_state.level.entities.spawnGhast(app_state.gpa, position)?
+                        app_state.entities.spawnGhast(app_state.gpa, position)?
                     }
                     game::commands::Mob::creeper => {
-                        app_state.level.entities.spawnCreeper(app_state.gpa, position)?
+                        app_state.entities.spawnCreeper(app_state.gpa, position)?
                     }
                     game::commands::Mob::skeleton => {
-                        app_state.level.entities.spawnSkeleton(app_state.gpa, position)?
+                        app_state.entities.spawnSkeleton(app_state.gpa, position)?
                     }
                     game::commands::Mob::spider => {
-                        app_state.level.entities.spawnSpider(app_state.gpa, position)?
+                        app_state.entities.spawnSpider(app_state.gpa, position)?
                     }
                     game::commands::Mob::zombie => {
-                        app_state.level.entities.spawnZombie(app_state.gpa, position)?
+                        app_state.entities.spawnZombie(app_state.gpa, position)?
                     }
                     game::commands::Mob::pigzombie => {
-                        app_state.level.entities.spawnPigZombie(app_state.gpa, position)?
+                        app_state.entities.spawnPigZombie(app_state.gpa, position)?
                     }
-                    game::commands::Mob::squid => app_state.level.entities.spawnSquid(
+                    game::commands::Mob::squid => app_state.entities.spawnSquid(
                         app_state.gpa,
                         position,
                         &mut app_state.level.world_map.rand,
@@ -9480,7 +9413,7 @@ fn quit_to_title(app_state: &mut AppState) -> Result<()> {
     app_state.screen = Screen::title;
     app_state.paused = false;
     app_state.dead = false;
-    app_state.level.setOccupantActive(true);
+    app_state.level.set_occupant_active(true);
     app_state.splash = pick_splash(&mut app_state.level.world_map.rand);
     update_mouse_mode(app_state)
 }
@@ -9549,9 +9482,7 @@ fn connect_to_server(app_state: &mut AppState) -> Result<()> {
     // unset (the app's sound and mesh updates run from its own tick code).
 
     app_state.player = player_at_spawn();
-    app_state
-        .level
-        .enter(app_state.gpa, &mut app_state.player)?;
+    game::enter_level(&mut app_state.level, &mut app_state.player);
 
     app_state.link = match Link::connect(
         app_state.gpa,
@@ -9839,11 +9770,11 @@ fn apply_player_state(app_state: &mut AppState, state: world::save::PlayerState)
     if state.sleeping {
         app_state.player.sleeping = true;
         app_state.player.wake_pending = true;
-        app_state.player.bed = [
+        app_state.player.bed = Some([
             math_util::floor_double(app_state.player.base.position.x),
             math_util::floor_double(app_state.player.anchorY()),
             math_util::floor_double(app_state.player.base.position.z),
-        ];
+        ]);
     }
 
     app_state.player.inventory.loadSaveEntries(&state.inventory);
@@ -9875,7 +9806,7 @@ fn save_level(app_state: &mut AppState) -> Result<()> {
         .map(|handle| handle.disk_size() as i64)
         .unwrap_or(0);
     let info: world::save::LevelInfo = world::save::LevelInfo {
-        seed: app_state.level.generator.worldSeed(),
+        seed: app_state.generator.worldSeed(),
         spawn: app_state.level.spawn,
         time: app_state.level.world_map.time,
         raining: app_state.level.world_map.weather.raining,
@@ -9911,7 +9842,7 @@ fn close_world(app_state: &mut AppState) {
         handle.close();
     }
     app_state.save_handle = None;
-    app_state.level.closeWorld(app_state.gpa);
+    app_state.entities = game::Entities::default();
     app_state.chunks.deinit(app_state.gpa);
     app_state.chunks = render::ChunkRenderer;
 }
@@ -9944,9 +9875,11 @@ fn start_world(
         },
     };
 
+    app_state.generator =
+        world::Generator::init(app_state.gpa, world::Dimension::Overworld, level_seed)?;
     app_state
         .level
-        .reseed(app_state.gpa, world::Dimension::Overworld, level_seed)?;
+        .reseed(world::Dimension::Overworld, level_seed);
 
     // PORT-STUB: `rosebed-world`'s persistence handle is a raw `*mut Save` owned
     // by the world; the app's save UI still uses its own `world::save` shim, so
@@ -9958,9 +9891,7 @@ fn start_world(
     // unset (the app's sound and mesh updates run from its own tick code).
 
     app_state.player = player_at_spawn();
-    app_state
-        .level
-        .enter(app_state.gpa, &mut app_state.player)?;
+    game::enter_level(&mut app_state.level, &mut app_state.player);
 
     app_state.stats.add(
         app_state.gpa,
@@ -10030,9 +9961,10 @@ fn start_world(
 }
 
 fn enter_saved_dimension(app_state: &mut AppState, target: world::Dimension) -> Result<()> {
-    app_state.level.leave(&app_state.player);
-    let seed = app_state.level.generator.worldSeed();
-    app_state.level.reseed(app_state.gpa, target, seed)?;
+    game::leave_level(&mut app_state.level, &app_state.player);
+    let seed = app_state.generator.worldSeed();
+    app_state.generator = world::Generator::init(app_state.gpa, target, seed)?;
+    app_state.level.reseed(target, seed);
     app_state.dimension = target;
 
     if app_state.save_handle.is_some() {
@@ -10046,9 +9978,8 @@ fn enter_saved_dimension(app_state: &mut AppState, target: world::Dimension) -> 
     }
     app_state.level.world_map.brightness = world::light::brightnessTable(target.ambientLight());
     app_state.level.world_map.has_sky = target.hasSky();
-    app_state
-        .level
-        .enter(app_state.gpa, &mut app_state.player)
+    game::enter_level(&mut app_state.level, &mut app_state.player);
+    Ok(())
 }
 
 fn loading_chunk_coord(app_state: &AppState, index: i32) -> world::ChunkCoord {
@@ -10069,7 +10000,7 @@ fn step_loading(app_state: &mut AppState) -> Result<()> {
         app_state
             .level
             .world_map
-            .ensureDecorated(&mut app_state.level.generator, coord.x, coord.z);
+            .ensureDecorated(&mut app_state.generator, coord.x, coord.z);
         app_state.loading.next += 1;
         app_state.loading.done += 1;
         if sdl3::timer::get_nanoseconds_since_init().wrapping_sub(started) >= chunk_load_budget_ns {
@@ -10083,7 +10014,7 @@ fn step_loading(app_state: &mut AppState) -> Result<()> {
 fn first_uncovered_block(app_state: &mut AppState, x: i32, z: i32) -> Result<world::Block> {
     let width = world::chunk::width;
     app_state.level.world_map.ensureDecorated(
-        &mut app_state.level.generator,
+        &mut app_state.generator,
         x.div_euclid(width),
         z.div_euclid(width),
     );
@@ -10185,12 +10116,13 @@ fn switch_dimension(
 ) -> Result<()> {
     save_world(app_state)?;
 
-    app_state.level.closeWorld(app_state.gpa);
+    app_state.entities = game::Entities::default();
     app_state.chunks.deinit(app_state.gpa);
     app_state.chunks = render::ChunkRenderer;
 
-    let seed = app_state.level.generator.worldSeed();
-    app_state.level.reseed(app_state.gpa, target, seed)?;
+    let seed = app_state.generator.worldSeed();
+    app_state.generator = world::Generator::init(app_state.gpa, target, seed)?;
+    app_state.level.reseed(target, seed);
     app_state.dimension = target;
 
     if app_state.save_handle.is_some() {
@@ -10211,9 +10143,7 @@ fn switch_dimension(
     app_state.level.world_map.has_sky = target.hasSky();
 
     place_player_at(app_state, x, y, z);
-    app_state
-        .level
-        .enter(app_state.gpa, &mut app_state.player)?;
+    game::enter_level(&mut app_state.level, &mut app_state.player);
 
     app_state.pending_portal = true;
     app_state.needs_spawn = false;
@@ -10830,7 +10760,7 @@ fn sleep_in_bed(app_state: &mut AppState, pos: BlockPos) -> Result<()> {
     }
 
     if world::block::bedIsOccupied(found.metadata) {
-        if app_state.player.sleeping && app_state.player.bed == pillow {
+        if app_state.player.sleeping && app_state.player.bed == Some(pillow) {
             app_state
                 .chat
                 .addMessage(app_state.font, game::bed::occupied_line);
@@ -10880,7 +10810,7 @@ fn interact_with_entity(app_state: &mut AppState, target: game::Target) -> Resul
         return Ok(true);
     }
     if let game::Target::Boat(boat_id) = target {
-        let boat = match app_state.level.entities.boatById(boat_id) {
+        let boat = match app_state.entities.boatById(boat_id) {
             Some(boat) => boat,
             None => return Ok(false),
         };
@@ -10890,8 +10820,8 @@ fn interact_with_entity(app_state: &mut AppState, target: game::Target) -> Resul
     if let game::Target::Minecart(id) = target {
         return interact_with_minecart(app_state, id);
     }
-    let entry = match app_state.level.entities.mobAt(target) {
-        Some(entry) => *entry,
+    let entry = match app_state.entities.mobAt(target) {
+        Some(entry) => entry.clone(),
         None => return Ok(false),
     };
     let held: Option<world::Item> = match app_state.player.inventory.selectedStack() {
@@ -10903,13 +10833,13 @@ fn interact_with_entity(app_state: &mut AppState, target: game::Target) -> Resul
     };
 
     if entry.type_id == game::mob::pig {
-        return game::interact::interactWithPig(interact_context(app_state), entry.animal, held);
+        return game::interact::interactWithPig(interact_context(app_state), entry.animal(), held);
     }
     if entry.type_id == game::mob::wolf {
-        return game::interact::interactWithWolf(interact_context(app_state), entry.animal, held);
+        return game::interact::interactWithWolf(interact_context(app_state), entry.animal(), held);
     }
     if entry.type_id == game::mob::sheep {
-        return game::interact::interactWithSheep(interact_context(app_state), entry.animal, held);
+        return game::interact::interactWithSheep(interact_context(app_state), entry.animal(), held);
     }
     if entry.type_id != game::mob::cow {
         return Ok(false);
@@ -10919,7 +10849,7 @@ fn interact_with_entity(app_state: &mut AppState, target: game::Target) -> Resul
         Some(held) => held,
         None => return Ok(false),
     };
-    let milked = match game::Cow::interact(held_item) {
+    let milked = match game::cow::interact(held_item) {
         Some(milked) => milked,
         None => return Ok(false),
     };
@@ -10931,31 +10861,31 @@ fn interact_with_entity(app_state: &mut AppState, target: game::Target) -> Resul
 }
 
 fn interact_with_minecart(app_state: &mut AppState, id: game::EntityId) -> Result<bool> {
-    let kind = match app_state.level.entities.minecartById(id) {
+    let kind = match app_state.entities.minecartById(id) {
         Some(cart) => cart.kind,
         None => return Ok(false),
     };
     match kind {
-        game::MinecartKind::empty => {
-            let cart_id = match app_state.level.entities.minecartById(id) {
+        game::MinecartKind::Empty => {
+            let cart_id = match app_state.entities.minecartById(id) {
                 Some(cart) => cart.base.id,
                 None => return Ok(false),
             };
             let player_id = app_state.player.base.id;
-            if !app_state.level.entities.boardMinecart(cart_id, player_id) {
+            if !app_state.entities.boardMinecart(cart_id, player_id) {
                 return Ok(true);
             }
             app_state.player.riding = cart_id;
         }
-        game::MinecartKind::chest => {
-            let cart_id = match app_state.level.entities.minecartById(id) {
+        game::MinecartKind::Chest => {
+            let cart_id = match app_state.entities.minecartById(id) {
                 Some(cart) => cart.base.id,
                 None => return Ok(false),
             };
             app_state.minecart_open = cart_id;
             update_mouse_mode(app_state)?;
         }
-        game::MinecartKind::furnace => {
+        game::MinecartKind::Furnace => {
             let held = app_state.player.inventory.selectedStack();
             let mut add_fuel = false;
             if let Some(stack) = held {
@@ -10965,7 +10895,7 @@ fn interact_with_minecart(app_state: &mut AppState, id: game::EntityId) -> Resul
                 }
             }
             let player_position = app_state.player.base.position;
-            if let Some(cart) = app_state.level.entities.minecartById(id) {
+            if let Some(cart) = app_state.entities.minecartById(id) {
                 if add_fuel {
                     cart.fuel += game::Minecart::coal_fuel;
                 }
@@ -11037,7 +10967,7 @@ fn place_sign_at_target(app_state: &mut AppState) -> Result<bool> {
 }
 
 fn use_fishing_rod(app_state: &mut AppState) -> Result<bool> {
-    let caught = app_state.level.entities.reelHook(
+    let caught = app_state.entities.reelHook(
         app_state.gpa,
         &mut app_state.player,
         &mut app_state.level.world_map.rand,
@@ -11056,7 +10986,7 @@ fn use_fishing_rod(app_state: &mut AppState) -> Result<bool> {
         return Ok(true);
     }
 
-    app_state.level.entities.castHook(
+    app_state.entities.castHook(
         app_state.gpa,
         &mut app_state.player,
         &mut app_state.level.world_map.rand,
@@ -11098,12 +11028,13 @@ fn use_block_remote(app_state: &mut AppState) -> Result<bool> {
 }
 
 fn enter_server_dimension(app_state: &mut AppState, target: world::Dimension) -> Result<()> {
-    app_state.level.closeWorld(app_state.gpa);
+    app_state.entities = game::Entities::default();
     app_state.chunks.deinit(app_state.gpa);
     app_state.chunks = render::ChunkRenderer;
 
-    let seed = app_state.level.generator.worldSeed();
-    app_state.level.reseed(app_state.gpa, target, seed)?;
+    let seed = app_state.generator.worldSeed();
+    app_state.generator = world::Generator::init(app_state.gpa, target, seed)?;
+    app_state.level.reseed(target, seed);
     app_state.dimension = target;
     // PORT-STUB: the real world's `access`/`sound_sink`/`note_sink`/`aux_sfx_sink`
     // are raw function-pointer hooks; storing callbacks that capture
@@ -11113,9 +11044,7 @@ fn enter_server_dimension(app_state: &mut AppState, target: world::Dimension) ->
     app_state.level.world_map.brightness = world::light::brightnessTable(target.ambientLight());
     app_state.level.world_map.has_sky = target.hasSky();
 
-    app_state
-        .level
-        .enter(app_state.gpa, &mut app_state.player)?;
+    game::enter_level(&mut app_state.level, &mut app_state.player);
     app_state.held_stack = None;
     close_container(app_state)
 }
@@ -11474,7 +11403,7 @@ fn record_mounted_movement(
     }
 
     let mount = app_state.player.riding;
-    if app_state.level.entities.minecartById(mount).is_some() {
+    if app_state.entities.minecartById(mount).is_some() {
         app_state.stats.add(
             gpa,
             game::stats::Stat::General(game::stats::General::distance_by_minecart),
@@ -11492,13 +11421,13 @@ fn record_mounted_movement(
         } else {
             app_state.player.minecart_start = Some(at);
         }
-    } else if app_state.level.entities.boatById(mount).is_some() {
+    } else if app_state.entities.boatById(mount).is_some() {
         app_state.stats.add(
             gpa,
             game::stats::Stat::General(game::stats::General::distance_by_boat),
             travelled,
         )?;
-    } else if let Some(entry) = app_state.level.entities.mobById(mount) {
+    } else if let Some(entry) = app_state.entities.mobById(mount) {
         if entry.type_id == game::mob::pig {
             app_state.stats.add(
                 gpa,
@@ -11608,14 +11537,14 @@ fn record_player_tick(app_state: &mut AppState, before: Vec3) -> Result<()> {
 }
 
 fn record_flying_pig(app_state: &mut AppState) -> Result<()> {
-    let entry = match app_state.level.entities.mobById(app_state.player.riding) {
-        Some(entry) => *entry,
+    let entry = match app_state.entities.mobById(app_state.player.riding) {
+        Some(entry) => entry.clone(),
         None => return Ok(()),
     };
     if entry.type_id != game::mob::pig {
         return Ok(());
     }
-    if entry.animal.last_fall <= pig_flight_drop {
+    if entry.animal().last_fall <= pig_flight_drop {
         return Ok(());
     }
     award_achievement(app_state, game::achievements::Id::fly_pig)
@@ -11684,9 +11613,7 @@ fn tick_remote(app_state: &mut AppState) -> Result<()> {
         };
         app_state.level.tick_count += 1;
         link.connection.tickBodies(app_state.gpa, &mut app_state.level)?;
-        app_state
-            .level
-            .applyBlockChanges(app_state.gpa, app_state.frame)?;
+        app_state.level.apply_block_changes();
 
         link.connection
             .reportSneak(app_state.gpa, app_state.player.base.sneaking)?;
@@ -11872,14 +11799,14 @@ fn tick(app_state: &mut AppState) -> Result<()> {
         kill_player(app_state)?;
     }
     if !was_in_water && app_state.player.base.in_water && app_state.level.tick_count > 0 {
-        app_state.level.entities.spawnWaterSplash(
+        app_state.entities.spawnWaterSplash(
             app_state.gpa,
             &mut app_state.level.world_map,
-            app_state.player.base,
+            app_state.player.base.clone(),
         )?;
     }
     if app_state.player.drowned {
-        app_state.level.entities.spawnDrowningBubbles(
+        app_state.entities.spawnDrowningBubbles(
             app_state.gpa,
             app_state.player.eyePosition(),
             app_state.player.base.motion,
@@ -11907,13 +11834,14 @@ fn tick(app_state: &mut AppState) -> Result<()> {
     };
 
     if app_state.link.is_some() {
-        app_state.level.standInPortals();
+        app_state.level.stand_in_portals();
         if app_state.player.tickPortal() == game::PortalTick::trigger {
             portal_sound(app_state, assets::sounds::portal::trigger);
         }
         tick_remote(app_state)?;
     } else {
-        app_state.level.tick(app_state.gpa, app_state.frame)?;
+        app_state.level.tick_count += 1;
+        app_state.level.world_map.tick();
         match app_state.player.tickPortal() {
             game::PortalTick::none => {}
             game::PortalTick::trigger => portal_sound(app_state, assets::sounds::portal::trigger),
@@ -11927,11 +11855,11 @@ fn tick(app_state: &mut AppState) -> Result<()> {
 
     app_state.cloud_offset += 1;
 
-    app_state.level.entities.tickParticles(
+    app_state.entities.tickParticles(
         app_state.gpa,
         &mut app_state.level.world_map,
     )?;
-    app_state.level.entities.tickPickups();
+    app_state.entities.tickPickups();
     spawn_display_particles(app_state)?;
     spawn_rain_particles(app_state)?;
     ensure_chunks_around_player(app_state)?;
@@ -12015,7 +11943,7 @@ fn spawn_rain_particles(app_state: &mut AppState) -> Result<()> {
                 Vec3::new(0.0, 0.0, 0.0),
                 &mut app_state.level.world_map.rand,
             );
-            app_state.level.entities.particles.append(app_state.gpa, smoke)?;
+            app_state.entities.particles.push(smoke);
             continue;
         }
 
@@ -12024,7 +11952,7 @@ fn spawn_rain_particles(app_state: &mut AppState) -> Result<()> {
             loudest = at;
         }
         let rain = game::Particle::spawnRain(at, &mut app_state.level.world_map.rand);
-        app_state.level.entities.particles.append(app_state.gpa, rain)?;
+        app_state.entities.particles.push(rain);
     }
 
     if heard == 0 {
@@ -12090,7 +12018,7 @@ fn spawn_display_particles(app_state: &mut AppState) -> Result<()> {
                     position,
                     &mut app_state.level.world_map.rand,
                 );
-                app_state.level.entities.particles.append(app_state.gpa, lava)?;
+                app_state.entities.particles.push(lava);
             }
             Block::PORTAL => {
                 if app_state.level.world_map.rand.next_int_bound(portal_sound_chance) == 0 {
@@ -12103,7 +12031,7 @@ fn spawn_display_particles(app_state: &mut AppState) -> Result<()> {
                     );
                 }
                 let spans_x = world::portal::spansX(&app_state.level.world_map, BlockPos::new(x, y, z));
-                app_state.level.entities.spawnPortalParticles(
+                app_state.entities.spawnPortalParticles(
                     app_state.gpa,
                     BlockPos::new(x, y, z),
                     spans_x,
@@ -12141,13 +12069,13 @@ fn spawn_display_particles(app_state: &mut AppState) -> Result<()> {
                         pitch,
                     );
                 }
-                app_state.level.entities.spawnFireParticles(
+                app_state.entities.spawnFireParticles(
                     app_state.gpa,
                     &mut app_state.level.world_map,
                     BlockPos::new(x, y, z),
                 )?;
             }
-            Block::TORCH => app_state.level.entities.spawnTorchParticles(
+            Block::TORCH => app_state.entities.spawnTorchParticles(
                 app_state.gpa,
                 BlockPos::new(x, y, z),
                 app_state
@@ -12156,7 +12084,7 @@ fn spawn_display_particles(app_state: &mut AppState) -> Result<()> {
                     .getBlockMetadata(BlockPos::new(x, y, z)),
                 &mut app_state.level.world_map.rand,
             )?,
-            Block::REDSTONE_WIRE => app_state.level.entities.spawnWireParticles(
+            Block::REDSTONE_WIRE => app_state.entities.spawnWireParticles(
                 app_state.gpa,
                 BlockPos::new(x, y, z),
                 app_state
@@ -12165,7 +12093,7 @@ fn spawn_display_particles(app_state: &mut AppState) -> Result<()> {
                     .getBlockMetadata(BlockPos::new(x, y, z)),
                 &mut app_state.level.world_map.rand,
             )?,
-            Block::TORCH_REDSTONE_ON => app_state.level.entities.spawnRedstoneTorchParticles(
+            Block::TORCH_REDSTONE_ON => app_state.entities.spawnRedstoneTorchParticles(
                 app_state.gpa,
                 BlockPos::new(x, y, z),
                 app_state
@@ -12174,7 +12102,7 @@ fn spawn_display_particles(app_state: &mut AppState) -> Result<()> {
                     .getBlockMetadata(BlockPos::new(x, y, z)),
                 &mut app_state.level.world_map.rand,
             )?,
-            Block::REPEATER_ON => app_state.level.entities.spawnRepeaterParticles(
+            Block::REPEATER_ON => app_state.entities.spawnRepeaterParticles(
                 app_state.gpa,
                 BlockPos::new(x, y, z),
                 app_state
@@ -12183,12 +12111,12 @@ fn spawn_display_particles(app_state: &mut AppState) -> Result<()> {
                     .getBlockMetadata(BlockPos::new(x, y, z)),
                 &mut app_state.level.world_map.rand,
             )?,
-            Block::ORE_REDSTONE_GLOWING => app_state.level.entities.spawnRedstoneOreParticles(
+            Block::ORE_REDSTONE_GLOWING => app_state.entities.spawnRedstoneOreParticles(
                 app_state.gpa,
                 &mut app_state.level.world_map,
                 BlockPos::new(x, y, z),
             )?,
-            Block::BURNING_FURNACE => app_state.level.entities.spawnFurnaceParticles(
+            Block::BURNING_FURNACE => app_state.entities.spawnFurnaceParticles(
                 app_state.gpa,
                 BlockPos::new(x, y, z),
                 app_state
@@ -12353,7 +12281,7 @@ fn horizon_color(app_state: &AppState) -> render::sky::Color {
     } else if !app_state.dimension.hasSky() {
         app_state.dimension.fogColor()
     } else {
-        let temperature: f32 = app_state.level.generator.temperatureAt(
+        let temperature: f32 = app_state.generator.temperatureAt(
             math_util::floor_double(app_state.player.base.position.x),
             math_util::floor_double(app_state.player.base.position.z),
         ) as f32;
@@ -12548,7 +12476,7 @@ fn render_world(app_state: &mut AppState, horizon: render::sky::Color) -> Result
 
     let mut atlas_mesh: render::MeshBuilder = render::MeshBuilder::at(camera_eye);
     let mut shadow_mesh: render::MeshBuilder = render::MeshBuilder::at(camera_eye);
-    for item in &app_state.level.entities.items.items {
+    for item in &app_state.entities.items {
         render::entity_render::appendItem(
             &mut atlas_mesh,
             app_state.frame,
@@ -12568,12 +12496,12 @@ fn render_world(app_state: &mut AppState, horizon: render::sky::Color) -> Result
         }
     }
     if app_state.settings.fancy_graphics {
-        for mob in &app_state.level.entities.mobs.items {
+        for mob in &app_state.entities.mobs {
             render::entity_render::appendEntityShadow(
                 &mut shadow_mesh,
                 app_state.frame,
                 &app_state.level.world_map,
-                &mob.animal.base,
+                &mob.animal().base,
                 render::entity_render::mobShadowSize(mob.type_id),
                 render::entity_render::shadow_opacity,
                 camera_eye,
@@ -12581,17 +12509,24 @@ fn render_world(app_state: &mut AppState, horizon: render::sky::Color) -> Result
             )?;
         }
     }
-    for fx in &app_state.level.entities.pickups.items {
+    for fx in &app_state.entities.pickups {
         let swallowed = fx.swallowed(&app_state.player, partial);
+        // The pickup effect yields `rosebed-entity-fx`'s reduced item
+        // snapshot; lift it back onto the manager's item entity.
+        let item = game::ItemEntity {
+            base: swallowed.base,
+            stack: swallowed.stack,
+            ..Default::default()
+        };
         render::entity_render::appendItem(
             &mut atlas_mesh,
             app_state.frame,
             &app_state.level.world_map,
-            &swallowed,
+            &item,
             partial,
         )?;
     }
-    for block in &app_state.level.entities.falling_blocks.items {
+    for block in &app_state.entities.falling_blocks {
         render::entity_render::appendFallingBlock(
             &mut atlas_mesh,
             app_state.frame,
@@ -12600,7 +12535,7 @@ fn render_world(app_state: &mut AppState, horizon: render::sky::Color) -> Result
             partial,
         )?;
     }
-    for lit in &app_state.level.entities.primed.items {
+    for lit in &app_state.entities.primed {
         render::entity_render::appendPrimedTnt(
             &mut atlas_mesh,
             app_state.frame,
@@ -12626,10 +12561,10 @@ fn render_world(app_state: &mut AppState, horizon: render::sky::Color) -> Result
     );
     let mut particle_mesh: render::MeshBuilder = render::MeshBuilder::at(camera_eye);
     let mut item_particle_mesh: render::MeshBuilder = render::MeshBuilder::at(camera_eye);
-    for particle in &app_state.level.entities.particles.items {
+    for particle in &app_state.entities.particles {
         let target = match particle.kind {
-            game::ParticleKind::digging => &mut atlas_mesh,
-            game::ParticleKind::slime => &mut item_particle_mesh,
+            game::ParticleKind::Digging => &mut atlas_mesh,
+            game::ParticleKind::Slime => &mut item_particle_mesh,
             _ => &mut particle_mesh,
         };
         render::entity_render::appendParticle(
@@ -12641,7 +12576,7 @@ fn render_world(app_state: &mut AppState, horizon: render::sky::Color) -> Result
             partial,
         )?;
     }
-    for hook in &app_state.level.entities.hooks.items {
+    for hook in &app_state.entities.hooks {
         if hook.dead {
             continue;
         }
@@ -12655,7 +12590,7 @@ fn render_world(app_state: &mut AppState, horizon: render::sky::Color) -> Result
         )?;
     }
     let mut item_billboard_mesh: render::MeshBuilder = render::MeshBuilder::at(camera_eye);
-    for fireball in &app_state.level.entities.fireballs.items {
+    for fireball in &app_state.entities.fireballs {
         if fireball.dead {
             continue;
         }
@@ -12674,7 +12609,7 @@ fn render_world(app_state: &mut AppState, horizon: render::sky::Color) -> Result
             partial,
         )?;
     }
-    for projectile in &app_state.level.entities.thrown.items {
+    for projectile in &app_state.entities.thrown {
         if projectile.dead {
             continue;
         }
@@ -12686,14 +12621,14 @@ fn render_world(app_state: &mut AppState, horizon: render::sky::Color) -> Result
             partial,
         )?;
     }
-    for mob in &app_state.level.entities.mobs.items {
-        if mob.animal.fire <= 0 {
+    for mob in &app_state.entities.mobs {
+        if mob.animal().fire <= 0 {
             continue;
         }
         render::entity_render::appendEntityFire(
             &mut atlas_mesh,
             app_state.frame,
-            &mob.animal.base,
+            &mob.animal().base,
             basis,
             partial,
         )?;
@@ -12728,7 +12663,7 @@ fn render_world(app_state: &mut AppState, horizon: render::sky::Color) -> Result
 
     let mut cart_mesh: render::MeshBuilder = render::MeshBuilder::at(camera_eye);
     let mut cargo_mesh: render::MeshBuilder = render::MeshBuilder::at(camera_eye);
-    for cart in &app_state.level.entities.minecarts.items {
+    for cart in &app_state.entities.minecarts {
         if cart.dead {
             continue;
         }
@@ -12749,7 +12684,7 @@ fn render_world(app_state: &mut AppState, horizon: render::sky::Color) -> Result
     }
 
     let mut boat_mesh: render::MeshBuilder = render::MeshBuilder::at(camera_eye);
-    for boat in &app_state.level.entities.boats.items {
+    for boat in &app_state.entities.boats {
         if boat.dead {
             continue;
         }
@@ -12763,222 +12698,199 @@ fn render_world(app_state: &mut AppState, horizon: render::sky::Color) -> Result
     }
 
     let mut pig_mesh: render::MeshBuilder = render::MeshBuilder::at(camera_eye);
-    let mut saddle_mesh: render::MeshBuilder = render::MeshBuilder::at(camera_eye);
-    let mut pigs = app_state.level.entities.of::<game::Pig>(game::mob::pig);
+    let mut pigs = app_state.entities.of(game::mob::pig);
     while let Some(pig) = pigs.next() {
         render::entity_render::appendPig(
             &mut pig_mesh,
             app_state.frame,
             &app_state.level.world_map,
-            pig,
+            &pig,
             partial,
         )?;
-        if pig.saddled {
-            render::entity_render::appendPigSaddle(
-                &mut saddle_mesh,
-                app_state.frame,
-                &app_state.level.world_map,
-                pig,
-                partial,
-            )?;
-        }
+        // PORT-STUB: `saddled` lives on `rosebed-animals`' typed Pig body,
+        // which this hub does not depend on yet; the saddle pass stays out.
     }
     let mut cow_mesh: render::MeshBuilder = render::MeshBuilder::at(camera_eye);
-    let mut cows = app_state.level.entities.of::<game::Cow>(game::mob::cow);
+    let mut cows = app_state.entities.of(game::mob::cow);
     while let Some(cow) = cows.next() {
         render::entity_render::appendCow(
             &mut cow_mesh,
             app_state.frame,
             &app_state.level.world_map,
-            cow,
+            &cow,
             partial,
         )?;
     }
     let mut chicken_mesh: render::MeshBuilder = render::MeshBuilder::at(camera_eye);
-    let mut chickens = app_state.level.entities.of::<game::Chicken>(game::mob::chicken);
+    let mut chickens = app_state.entities.of(game::mob::chicken);
     while let Some(chicken) = chickens.next() {
         render::entity_render::appendChicken(
             &mut chicken_mesh,
             app_state.frame,
             &app_state.level.world_map,
-            chicken,
+            &chicken,
             partial,
         )?;
     }
     let mut sheep_mesh: render::MeshBuilder = render::MeshBuilder::at(camera_eye);
     let mut fleece_mesh: render::MeshBuilder = render::MeshBuilder::at(camera_eye);
-    let mut flock = app_state.level.entities.of::<game::Sheep>(game::mob::sheep);
+    let mut flock = app_state.entities.of(game::mob::sheep);
     while let Some(sheep) = flock.next() {
         render::entity_render::appendSheep(
             &mut sheep_mesh,
             app_state.frame,
             &app_state.level.world_map,
-            sheep,
+            &sheep,
             partial,
         )?;
-        if !sheep.sheared {
-            render::entity_render::appendSheepFur(
-                &mut fleece_mesh,
-                app_state.frame,
-                &app_state.level.world_map,
-                sheep,
-                partial,
-            )?;
-        }
+        // PORT-STUB: `sheared` lives on `rosebed-animals`' typed Sheep body,
+        // so the fleece pass always runs.
+        render::entity_render::appendSheepFur(
+            &mut fleece_mesh,
+            app_state.frame,
+            &app_state.level.world_map,
+            &sheep,
+            partial,
+        )?;
     }
     let mut slime_mesh: render::MeshBuilder = render::MeshBuilder::at(camera_eye);
     let mut slime_shell_mesh: render::MeshBuilder = render::MeshBuilder::at(camera_eye);
-    let mut slimes = app_state.level.entities.of::<game::Slime>(game::mob::slime);
+    let mut slimes = app_state.entities.of(game::mob::slime);
     while let Some(slime) = slimes.next() {
         render::entity_render::appendSlime(
             &mut slime_mesh,
             app_state.frame,
             &app_state.level.world_map,
-            slime,
+            &slime,
             partial,
         )?;
         render::entity_render::appendSlimeShell(
             &mut slime_shell_mesh,
             app_state.frame,
             &app_state.level.world_map,
-            slime,
+            &slime,
             partial,
         )?;
     }
     let mut squid_mesh: render::MeshBuilder = render::MeshBuilder::at(camera_eye);
-    let mut shoal = app_state.level.entities.of::<game::Squid>(game::mob::squid);
+    let mut shoal = app_state.entities.of(game::mob::squid);
     while let Some(squid) = shoal.next() {
         render::entity_render::appendSquid(
             &mut squid_mesh,
             app_state.frame,
             &app_state.level.world_map,
-            squid,
+            &squid,
             partial,
         )?;
     }
     let mut ghast_mesh: render::MeshBuilder = render::MeshBuilder::at(camera_eye);
-    let mut ghast_fire_mesh: render::MeshBuilder = render::MeshBuilder::at(camera_eye);
-    let mut ghasts = app_state.level.entities.of::<game::Ghast>(game::mob::ghast);
+    let mut ghasts = app_state.entities.of(game::mob::ghast);
     while let Some(ghast) = ghasts.next() {
-        let face = if ghast.isAttacking() {
-            &mut ghast_fire_mesh
-        } else {
-            &mut ghast_mesh
-        };
+        // PORT-STUB: the charging face is typed Ghast state, not on `Animal`.
         render::entity_render::appendGhast(
-            face,
+            &mut ghast_mesh,
             app_state.frame,
             &app_state.level.world_map,
-            ghast,
+            &ghast,
             partial,
         )?;
     }
     let mut wolf_mesh: render::MeshBuilder = render::MeshBuilder::at(camera_eye);
-    let mut wolf_tame_mesh: render::MeshBuilder = render::MeshBuilder::at(camera_eye);
-    let mut wolf_angry_mesh: render::MeshBuilder = render::MeshBuilder::at(camera_eye);
-    let mut pack = app_state.level.entities.of::<game::Wolf>(game::mob::wolf);
+    let mut pack = app_state.entities.of(game::mob::wolf);
     while let Some(wolf) = pack.next() {
-        let coat = if wolf.tamed {
-            &mut wolf_tame_mesh
-        } else if wolf.angry {
-            &mut wolf_angry_mesh
-        } else {
-            &mut wolf_mesh
-        };
+        // PORT-STUB: tamed/angry coats are typed Wolf state, not on `Animal`.
         render::entity_render::appendWolf(
-            coat,
+            &mut wolf_mesh,
             app_state.frame,
             &app_state.level.world_map,
-            wolf,
+            &wolf,
             partial,
         )?;
     }
     let mut spider_mesh: render::MeshBuilder = render::MeshBuilder::at(camera_eye);
     let mut spider_eyes_mesh: render::MeshBuilder = render::MeshBuilder::at(camera_eye);
-    let mut spiders = app_state.level.entities.of::<game::Spider>(game::mob::spider);
+    let mut spiders = app_state.entities.of(game::mob::spider);
     while let Some(spider) = spiders.next() {
         render::entity_render::appendSpider(
             &mut spider_mesh,
             app_state.frame,
             &app_state.level.world_map,
-            spider,
+            &spider,
             partial,
         )?;
         render::entity_render::appendSpiderEyes(
             &mut spider_eyes_mesh,
             app_state.frame,
             &app_state.level.world_map,
-            spider,
+            &spider,
             partial,
         )?;
     }
     let mut skeleton_mesh: render::MeshBuilder = render::MeshBuilder::at(camera_eye);
     let mut bow_mesh: render::MeshBuilder = render::MeshBuilder::at(camera_eye);
-    let mut skeletons = app_state.level.entities.of::<game::Skeleton>(game::mob::skeleton);
+    let mut skeletons = app_state.entities.of(game::mob::skeleton);
     while let Some(skeleton) = skeletons.next() {
         render::entity_render::appendSkeleton(
             &mut skeleton_mesh,
             app_state.frame,
             &app_state.level.world_map,
-            skeleton,
+            &skeleton,
             partial,
         )?;
         render::entity_render::appendSkeletonBow(
             &mut bow_mesh,
             app_state.frame,
             &app_state.level.world_map,
-            skeleton,
+            &skeleton,
             partial,
         )?;
     }
     let mut creeper_mesh: render::MeshBuilder = render::MeshBuilder::at(camera_eye);
-    let mut creepers = app_state.level.entities.of::<game::Creeper>(game::mob::creeper);
+    let mut creepers = app_state.entities.of(game::mob::creeper);
     while let Some(creeper) = creepers.next() {
         render::entity_render::appendCreeper(
             &mut creeper_mesh,
             app_state.frame,
             &app_state.level.world_map,
-            creeper,
+            &creeper,
             partial,
         )?;
     }
     let mut zombie_mesh: render::MeshBuilder = render::MeshBuilder::at(camera_eye);
-    let mut shamblers = app_state.level.entities.of::<game::Zombie>(game::mob::zombie);
+    let mut shamblers = app_state.entities.of(game::mob::zombie);
     while let Some(zombie) = shamblers.next() {
         render::entity_render::appendZombie(
             &mut zombie_mesh,
             app_state.frame,
             &app_state.level.world_map,
-            zombie,
+            &zombie,
             partial,
         )?;
     }
-    let mut giants = app_state.level.entities.of::<game::Giant>(game::mob::giant);
+    let mut giants = app_state.entities.of(game::mob::giant);
     while let Some(giant) = giants.next() {
         render::entity_render::appendGiant(
             &mut zombie_mesh,
             app_state.frame,
             &app_state.level.world_map,
-            giant,
+            &giant,
             partial,
         )?;
     }
     let mut pig_zombie_mesh: render::MeshBuilder = render::MeshBuilder::at(camera_eye);
-    let mut horde = app_state
-        .level
-        .entities
-        .of::<game::PigZombie>(game::mob::pig_zombie);
+    let mut horde = app_state.entities
+        .of(game::mob::pig_zombie);
     while let Some(pig_zombie) = horde.next() {
         render::entity_render::appendPigZombie(
             &mut pig_zombie_mesh,
             app_state.frame,
             &app_state.level.world_map,
-            pig_zombie,
+            &pig_zombie,
             partial,
         )?;
     }
     let mut painting_mesh: render::MeshBuilder = render::MeshBuilder::at(camera_eye);
-    for painting in &app_state.level.entities.paintings.items {
+    for painting in &app_state.entities.paintings {
         render::entity_render::appendPainting(
             &mut painting_mesh,
             app_state.frame,
@@ -12993,7 +12905,7 @@ fn render_world(app_state: &mut AppState, horizon: render::sky::Color) -> Result
     }
 
     let mut arrow_mesh: render::MeshBuilder = render::MeshBuilder::at(camera_eye);
-    for arrow in &app_state.level.entities.arrows.items {
+    for arrow in &app_state.entities.arrows {
         render::entity_render::appendArrow(
             &mut arrow_mesh,
             app_state.frame,
@@ -13051,7 +12963,7 @@ fn render_world(app_state: &mut AppState, horizon: render::sky::Color) -> Result
     }
 
     let mut icon_mesh: render::MeshBuilder = render::MeshBuilder::at(camera_eye);
-    for item in &app_state.level.entities.items.items {
+    for item in &app_state.entities.items {
         render::entity_render::appendItemIcon(
             &mut icon_mesh,
             app_state.frame,
@@ -13061,13 +12973,18 @@ fn render_world(app_state: &mut AppState, horizon: render::sky::Color) -> Result
             partial,
         )?;
     }
-    for fx in &app_state.level.entities.pickups.items {
+    for fx in &app_state.entities.pickups {
         let swallowed = fx.swallowed(&app_state.player, partial);
+        let item = game::ItemEntity {
+            base: swallowed.base,
+            stack: swallowed.stack,
+            ..Default::default()
+        };
         render::entity_render::appendItemIcon(
             &mut icon_mesh,
             app_state.frame,
             &app_state.level.world_map,
-            &swallowed,
+            &item,
             app_state.player.yaw,
             partial,
         )?;
@@ -13098,12 +13015,6 @@ fn render_world(app_state: &mut AppState, horizon: render::sky::Color) -> Result
         app_state.textures.terrain.bind();
     }
 
-    if !saddle_mesh.vertices.is_empty() {
-        app_state.textures.saddle.bind();
-        draw_entity_mesh(&saddle_mesh);
-        app_state.textures.terrain.bind();
-    }
-
     if !sheep_mesh.vertices.is_empty() {
         app_state.textures.sheep.bind();
         draw_entity_mesh(&sheep_mesh);
@@ -13128,16 +13039,10 @@ fn render_world(app_state: &mut AppState, horizon: render::sky::Color) -> Result
         app_state.textures.terrain.bind();
     }
 
-    for (mesh, name) in [
-        (&wolf_mesh, "wolf"),
-        (&wolf_tame_mesh, "wolf_tame"),
-        (&wolf_angry_mesh, "wolf_angry"),
-    ] {
-        if !mesh.vertices.is_empty() {
-            app_state.textures.byName(name).bind();
-            draw_entity_mesh(mesh);
-            app_state.textures.terrain.bind();
-        }
+    if !wolf_mesh.vertices.is_empty() {
+        app_state.textures.byName("wolf").bind();
+        draw_entity_mesh(&wolf_mesh);
+        app_state.textures.terrain.bind();
     }
 
     if !squid_mesh.vertices.is_empty() {
@@ -13146,12 +13051,10 @@ fn render_world(app_state: &mut AppState, horizon: render::sky::Color) -> Result
         app_state.textures.terrain.bind();
     }
 
-    for (mesh, name) in [(&ghast_mesh, "ghast"), (&ghast_fire_mesh, "ghast_fire")] {
-        if !mesh.vertices.is_empty() {
-            app_state.textures.byName(name).bind();
-            draw_entity_mesh(mesh);
-            app_state.textures.terrain.bind();
-        }
+    if !ghast_mesh.vertices.is_empty() {
+        app_state.textures.byName("ghast").bind();
+        draw_entity_mesh(&ghast_mesh);
+        app_state.textures.terrain.bind();
     }
 
     if !spider_mesh.vertices.is_empty() {
@@ -13664,12 +13567,12 @@ fn draw_held_item(app_state: &mut AppState, proj: Mat4, partial: f32) -> Result<
 }
 
 fn draw_primed_tnt_flash(app_state: &mut AppState, origin: Vec3, partial: f32) -> Result<()> {
-    if app_state.level.entities.primed.items.is_empty() {
+    if app_state.entities.primed.is_empty() {
         return Ok(());
     }
 
     let mut mesh: render::MeshBuilder = render::MeshBuilder::at(origin);
-    for lit in &app_state.level.entities.primed.items {
+    for lit in &app_state.entities.primed {
         render::entity_render::appendPrimedTntFlash(&mut mesh, app_state.frame, lit, partial)?;
     }
     if mesh.vertices.is_empty() {
@@ -13693,17 +13596,17 @@ fn draw_primed_tnt_flash(app_state: &mut AppState, origin: Vec3, partial: f32) -
 }
 
 fn draw_lightning(app_state: &mut AppState, view_proj: Mat4, origin: Vec3) -> Result<()> {
-    if app_state.level.entities.bolts.items.is_empty() {
+    if app_state.entities.bolts.is_empty() {
         return Ok(());
     }
 
     let mut mesh: render::MeshBuilder = render::MeshBuilder::at(origin);
 
-    for bolt in &app_state.level.entities.bolts.items {
-        if !bolt.isVisible() {
+    for bolt in &app_state.entities.bolts {
+        if !bolt.is_visible() {
             continue;
         }
-        render::lightning::append(&mut mesh, app_state.frame, bolt.base.position, bolt.seed)?;
+        render::lightning::append(&mut mesh, app_state.frame, bolt.base.position, 0)?;
     }
     if mesh.vertices.is_empty() {
         return Ok(());
@@ -13898,7 +13801,7 @@ fn draw_sky(
     }
 
     let angle = app_state.level.world_map.celestialAngle(partial);
-    let temperature: f32 = app_state.level.generator.temperatureAt(
+    let temperature: f32 = app_state.generator.temperatureAt(
         math_util::floor_double(app_state.player.base.position.x),
         math_util::floor_double(app_state.player.base.position.z),
     ) as f32;
@@ -13976,7 +13879,7 @@ fn draw_breaking_crack(app_state: &mut AppState, origin: Vec3) -> Result<()> {
 }
 
 fn draw_fish_lines(app_state: &mut AppState, origin: Vec3, partial: f32) -> Result<()> {
-    if app_state.level.entities.hooks.items.is_empty() {
+    if app_state.entities.hooks.is_empty() {
         return Ok(());
     }
 
@@ -13993,7 +13896,7 @@ fn draw_fish_lines(app_state: &mut AppState, origin: Vec3, partial: f32) -> Resu
         third_person: app_state.third_person,
     };
 
-    for hook in &app_state.level.entities.hooks.items {
+    for hook in &app_state.entities.hooks {
         if hook.dead || hook.angler != player.base.id {
             continue;
         }
@@ -14387,7 +14290,7 @@ pub fn iterate(app_state: &mut AppState) -> Result<sdl3::AppResult> {
         render::screen::chest::drawCargo(
             ui,
             &app_state.player.inventory,
-            &cart.items,
+            &minecart_store(&cart),
             game::Minecart::inventory_name,
             app_state.held_stack,
         )?;
@@ -15858,7 +15761,7 @@ pub fn quit(app_state: Option<&mut AppState>, _result: sdl3::AppResult) {
         state.packs_dir.close(state.io);
         state.base_dir.close(state.io);
         state.chunks.deinit(state.gpa);
-        state.level.deinit(state.gpa);
+        state.level.deinit();
         if let Some(sound) = &mut state.sound {
             sound.deinit(state.gpa);
         }
