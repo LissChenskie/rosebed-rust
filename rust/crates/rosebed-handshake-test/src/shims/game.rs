@@ -7,7 +7,7 @@
 //! test drives one `World` container for both the server and client halves.
 //! Everything kept is marked with a `PORT-STUB:` reason.
 
-use rosebed_core::math::Vec3;
+use rosebed_core::math::{Aabb, Vec3};
 
 use crate::shims::{
     Ptr, Result,
@@ -174,7 +174,6 @@ impl Player {
     }
 
     pub fn look_vector(&self) -> [f32; 3] {
-        // PORT-STUB: the full pitch/yaw trigonometry lives in the renderer.
         let yaw = (self.yaw as f64).to_radians();
         let pitch = (self.pitch as f64).to_radians();
         [
@@ -234,6 +233,11 @@ impl Target {
 }
 
 /// PORT-STUB: flattened `Animal` + per-species payload.
+///
+/// `rosebed-animal` is the real port of `Animal.zig`, but its `Animal` is
+/// typed over `rosebed-world`'s `World`, `rosebed-entities`' shim family and
+/// pointer-based mobs, while this test drives the reduced `Animal` its
+/// handshake flows need (hurt flash, metadata adoption, sounds).
 #[derive(Clone, Debug)]
 pub struct Animal {
     pub type_id: mob::Id,
@@ -319,7 +323,8 @@ impl Animal {
     }
 
     /// PORT-STUB: the full hurt pipeline (knockback, drops, AI reactions) is
-    /// not ported. The test observes the health change, the flash and which
+    /// not ported; `rosebed-animal`'s real `hurt` is typed over its own world
+    /// and mob shims. The test observes the health change, the flash and which
     /// sound is played.
     pub fn hurt(
         &mut self,
@@ -467,6 +472,14 @@ impl ItemEntity {
             pickup_delay: 0,
         }
     }
+
+    /// Freeze this item into the pickup animation the client shows.
+    pub fn into_pickup(self) -> Pickup {
+        rosebed_entity_fx::pickup_fx::spawn(rosebed_entity_fx::shims::item_entity::ItemEntity {
+            base: self.base,
+            stack: self.stack,
+        })
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -495,15 +508,20 @@ pub struct Collected {
     pub by: EntityId,
 }
 
-/// PORT-STUB: the pickup particle entity.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Pickup;
+/// The real pickup animation entity from `PickupFx.zig`, ported in
+/// `rosebed-entity-fx`.
+pub type Pickup = rosebed_entity_fx::pickup_fx::PickupFx;
 
 // ---------------------------------------------------------------------------
 // The entity list
 // ---------------------------------------------------------------------------
 
 /// PORT-STUB: `Entities` reduced to the lists and operations the test uses.
+///
+/// `rosebed-entities` is the real manager, but it is typed over its own shim
+/// family (`shim::world::World`, `shim::animal::Animal`, pointer-based player
+/// and mob views), while this test drives the reduced `Level` shared by its
+/// server and client halves.
 #[derive(Default)]
 pub struct Entities {
     pub mobs: Vec<Ptr<Animal>>,
@@ -633,7 +651,10 @@ impl Entities {
     }
 
     /// PORT-STUB: item physics and pickup rules are reduced to "an item with
-    /// no pickup delay next to a player is collected".
+    /// no pickup delay next to a player is collected". The real
+    /// `Entities.tickItems` in `rosebed-entities` is typed over its shim world
+    /// and player pointers; this shim keeps only what the handshake observes
+    /// (the item leaves the world and a pickup is recorded).
     pub fn tick_items(&mut self, _world: &mut World, roster: &[Ptr<Player>]) {
         let mut index = 0;
         while index < self.items.len() {
@@ -664,9 +685,10 @@ impl Entities {
         }
     }
 
-    /// PORT-STUB: the real pick raycasts against every entity's boxes. This
-    /// reduced version returns the nearest roster player in front of the
-    /// origin within reach, which is all the handshake test asserts.
+    /// `Entities.pick`, ported from `Entities.zig` for the entity kinds this
+    /// shim keeps: a ray/box test against roster players and mobs. The real
+    /// pick also covers paintings, minecarts and boats, which the reduced
+    /// `Entities` here does not model.
     pub fn pick(
         &self,
         origin: Vec3,
@@ -674,54 +696,79 @@ impl Entities {
         reach: f64,
         roster: &[Ptr<Player>],
     ) -> Option<Target> {
-        let look = Vec3::new(look[0] as f64, look[1] as f64, look[2] as f64);
-        let mut best: Option<(f64, Target)> = None;
+        let along = Vec3::new(look[0] as f64, look[1] as f64, look[2] as f64);
+        let mut found: Option<Target> = None;
+        let mut nearest: f64 = 0.0;
+
+        let mut consider = |box_: Aabb, target: Target| {
+            if box_holds(box_, origin) {
+                found = Some(target);
+                nearest = 0.0;
+            } else if let Some(distance) = box_ray_distance(box_, origin, along, reach) {
+                if distance < nearest || nearest == 0.0 {
+                    found = Some(target);
+                    nearest = distance;
+                }
+            }
+        };
+
         for player in roster {
-            let centre = Vec3::new(
-                player.base.position.x,
-                player.base.position.y + Player::HEIGHT / 2.0,
-                player.base.position.z,
-            );
-            let to = centre.sub(origin);
-            let along = to.dot(look);
-            if along <= 0.0 {
-                continue;
-            }
-            let distance = to.length();
-            if distance > reach + Player::HEIGHT {
-                continue;
-            }
-            if best
-                .as_ref()
-                .is_none_or(|(best_distance, _)| distance < *best_distance)
-            {
-                best = Some((distance, Target::Player(player.base.id)));
-            }
+            let box_ = player
+                .base
+                .bounding_box()
+                .expand(COLLISION_BORDER, COLLISION_BORDER, COLLISION_BORDER);
+            consider(box_, Target::Player(player.base.id));
         }
         for animal in &self.mobs {
-            let centre = Vec3::new(
-                animal.base.position.x,
-                animal.base.position.y + animal.base.height / 2.0,
-                animal.base.position.z,
-            );
-            let to = centre.sub(origin);
-            let along = to.dot(look);
-            if along <= 0.0 {
-                continue;
-            }
-            let distance = to.length();
-            if distance > reach + animal.base.height {
-                continue;
-            }
-            if best
-                .as_ref()
-                .is_none_or(|(best_distance, _)| distance < *best_distance)
-            {
-                best = Some((distance, Target::Mob(animal.base.id)));
-            }
+            let box_ = animal
+                .base
+                .bounding_box()
+                .expand(COLLISION_BORDER, COLLISION_BORDER, COLLISION_BORDER);
+            consider(box_, Target::Mob(animal.base.id));
         }
-        best.map(|(_, target)| target)
+        found
     }
+}
+
+const COLLISION_BORDER: f64 = 0.1;
+
+/// `box_ray_distance` from `Entities.zig`: the slab method over the box.
+fn box_ray_distance(box_: Aabb, from: Vec3, direction: Vec3, reach: f64) -> Option<f64> {
+    let mut entry: f64 = 0.0;
+    let mut exit = reach;
+
+    let origin = [from.x, from.y, from.z];
+    let along = [direction.x, direction.y, direction.z];
+
+    let low = [box_.min_x, box_.min_y, box_.min_z];
+    let high = [box_.max_x, box_.max_y, box_.max_z];
+
+    for axis in 0..3 {
+        if along[axis] == 0.0 {
+            if origin[axis] < low[axis] || origin[axis] > high[axis] {
+                return None;
+            }
+            continue;
+        }
+        let to_low = (low[axis] - origin[axis]) / along[axis];
+        let to_high = (high[axis] - origin[axis]) / along[axis];
+        entry = entry.max(to_low.min(to_high));
+        exit = exit.min(to_low.max(to_high));
+    }
+
+    if entry > exit {
+        return None;
+    }
+    Some(entry)
+}
+
+fn box_holds(box_: Aabb, point: Vec3) -> bool {
+    point.x >= box_.min_x
+        && point.x <= box_.max_x
+        && point.y >= box_.min_y
+        && point.y <= box_.max_y
+        && point.z >= box_.min_z
+        && point.z <= box_.max_z
 }
 
 // ---------------------------------------------------------------------------
@@ -729,7 +776,10 @@ impl Entities {
 // ---------------------------------------------------------------------------
 
 /// PORT-STUB: `game.Level` reduced to the world, entity list, roster and the
-/// attach/enter lifecycle the handshake test drives.
+/// attach/enter lifecycle the handshake test drives. `rosebed-level` is the
+/// real port, but it is typed over `rosebed-world`'s `World`, its generator
+/// trait, `rosebed-entities`' manager and `Rc<RefCell<Player>>` views, while
+/// this test drives one reduced `Level` shared by its server and client halves.
 pub struct Level {
     pub world_map: World,
     pub entities: Entities,

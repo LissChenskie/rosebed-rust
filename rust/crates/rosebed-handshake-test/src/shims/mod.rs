@@ -2,11 +2,12 @@
 //! single real crate composes into the shape the test drives.
 //!
 //! `world` is built on the real `rosebed-block`, `rosebed-item`,
-//! `rosebed-inventory`, `rosebed-chunk`, `rosebed-map` and `rosebed-core`
-//! types and keeps only the test's `World` container, flat generator, tile
-//! records and callback sinks. `game`, `remote` and `session` are the local
-//! adapters for the client/server pair. Every item that is a stand-in rather
-//! than a faithful port carries a `PORT-STUB:` marker.
+//! `rosebed-inventory`, `rosebed-chunk`, `rosebed-map`, `rosebed-core`,
+//! `rosebed-tiles` and `rosebed-world` types and keeps only the test's `World`
+//! container, flat generator, chest/furnace records and callback sinks. `game`,
+//! `remote` and `session` are the local adapters for the client/server pair.
+//! Every item that is a stand-in rather than a faithful port carries a
+//! `PORT-STUB:` marker.
 
 pub mod game;
 pub mod remote;

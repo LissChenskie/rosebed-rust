@@ -8,12 +8,13 @@
 //! The real workspace crates are used where they provide the type directly:
 //! `rosebed-core` (math, `BlockPos`, `JavaRandom`, `Weather`), `rosebed-net`
 //! (packet codec), `rosebed-block` / `rosebed-item` / `rosebed-inventory` /
-//! `rosebed-chunk` / `rosebed-map` (world element types) and `rosebed-entity`
-//! (the entity base). The `shims` module keeps the adapters that no single
-//! real crate composes into the shape this test drives: the test-level
-//! `World`/`Level` containers, the flat deterministic generator, and the
-//! paired server `Session` / client `Connection` drivers. See each shim's
-//! `PORT-STUB:` markers and the crate report for what is and is not faithful.
+//! `rosebed-chunk` / `rosebed-map` / `rosebed-tiles` / `rosebed-world`
+//! (world element types), `rosebed-entity` (the entity base) and
+//! `rosebed-entity-fx` (the pickup animation). The `shims` module keeps the
+//! adapters that no single real crate composes into the shape this test
+//! drives: the test-level `World`/`Level` containers, the flat deterministic
+//! generator, and the paired server `Session` / client `Connection` drivers.
+//! See each shim's `PORT-STUB:` markers for what is and is not faithful.
 
 pub mod handshake_test;
 pub mod shims;

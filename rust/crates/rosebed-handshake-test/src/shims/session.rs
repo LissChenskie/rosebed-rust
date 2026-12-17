@@ -462,7 +462,7 @@ impl Session {
                 let pos = BlockPos::new(x, y as i32, z);
                 let mut post = world::sign::Sign::default();
                 for (index, line) in lines.iter().enumerate() {
-                    post.set_line(index, line);
+                    post.set_line(index, line.as_bytes());
                 }
                 level.world_map.signs.insert(pos, post);
                 self.pending_sign = Some(pos);
@@ -480,7 +480,11 @@ impl Session {
                     Some(note) => *note,
                     None => world::note::Note::default(),
                 };
-                self.send_note(pos, note.instrument, note.note)?;
+                self.send_note(
+                    pos,
+                    level.world_map.instrument_under(pos),
+                    note.note,
+                )?;
                 Ok(())
             }
             _ if status == packet::Dig::FINISHED => {
@@ -525,17 +529,9 @@ impl Session {
                 return Ok(());
             }
             world::Block::NOTE_BLOCK => {
-                let below = level
-                    .world_map
-                    .get_block(BlockPos::new(pos.x, pos.y - 1, pos.z));
-                let instrument = if below == world::Block::GLASS {
-                    world::note::Instrument::Click
-                } else {
-                    world::note::Instrument::Harp
-                };
+                let instrument = level.world_map.instrument_under(pos);
                 let note = level.world_map.notes.entry(pos).or_default();
-                note.instrument = instrument;
-                note.note = (note.note + 1) % 25;
+                note.note = (note.note + 1) % world::note::pitch_count;
                 let pitch = note.note;
                 self.send_note(pos, instrument, pitch)?;
                 return Ok(());
@@ -863,14 +859,7 @@ impl Session {
             if let Some(result) = craft_workbench(&self.workbench) {
                 if self.carried.is_none() {
                     self.carried = Some(result);
-                    for item in self.workbench.iter_mut() {
-                        if let Some(stack) = item {
-                            stack.count = stack.count.saturating_sub(1);
-                            if stack.count == 0 {
-                                *item = None;
-                            }
-                        }
-                    }
+                    rosebed_inventory::crafting::consume(&mut self.workbench);
                     self.send(packet::Packet::Transaction {
                         window_id: self.window_id,
                         action,
@@ -1037,7 +1026,7 @@ impl Session {
             x: pos.x,
             y: pos.y as i16,
             z: pos.z,
-            instrument: instrument.raw(),
+            instrument: world::note::instrument_raw(instrument),
             pitch,
         })
     }
@@ -1100,7 +1089,9 @@ impl Session {
             x: pos.x,
             y: pos.y as i16,
             z: pos.z,
-            lines: post.lines.clone(),
+            lines: std::array::from_fn(|index| {
+                String::from_utf8_lossy(post.line(index)).into_owned()
+            }),
         })
     }
 
@@ -1606,9 +1597,10 @@ impl Session {
     // Travel
     // -----------------------------------------------------------------------
 
-    /// PORT-STUB: the real version searches the destination for a portal (or
-    /// builds one) via `world.portal.placeInto`. This stand-in keeps the
-    /// roster move, the dimension switch and the bookkeeping reset.
+    /// `Session.travel`: hand the player over to the other dimension. The
+    /// destination is searched for an existing portal (or one is built) by the
+    /// real `rosebed-nether::portal::place_into`, bridged through its shim
+    /// `World` because that crate cannot depend on this test's container.
     pub fn travel(
         &mut self,
         from: &mut Level,
@@ -1622,13 +1614,42 @@ impl Session {
             Some(player) => player.clone(),
             None => return Ok(()),
         };
+
+        let stale: Vec<EntityId> = self.tracked.keys().copied().collect();
+        for id in stale {
+            self.send(packet::Packet::DestroyEntity {
+                entity_id: id as i32,
+            })?;
+        }
+        self.tracked.clear();
+        self.sent_chunks.clear();
+
         let id = player.base.id;
         from.roster.retain(|other| other.base.id != id);
-        player.base.position = Vec3::new(x, y, z);
-        to.roster.push(player.clone());
+
+        // The portal search reads and writes blocks around the landing spot,
+        // so make sure those chunks exist first (the Zig `ensureDecorated`).
+        let centre_x = world::floor_div(x.floor() as i32, world::CHUNK_WIDTH as i32);
+        let centre_z = world::floor_div(z.floor() as i32, world::CHUNK_WIDTH as i32);
+        for dx in -1..=1 {
+            for dz in -1..=1 {
+                let _ = to.world_map.create_chunk(centre_x + dx, centre_z + dz);
+            }
+        }
+
+        let landed = place_into_portal(&mut to.world_map, Vec3::new(x, y, z));
+
+        let keep_id = player.base.id;
+        player.base.position = landed;
+        player.base.prev_position = landed;
+        player.base.motion = Vec3::new(0.0, 0.0, 0.0);
+        to.enter(player.clone())?;
+        player.base.id = keep_id;
+
         self.dimension = dimension;
-        self.sent_chunks.clear();
-        self.tracked.clear();
+        self.open = Open::Player;
+        self.window_id = PLAYER_WINDOW;
+        self.progress = [-1; 3];
 
         self.send(packet::Packet::Respawn {
             dimension: if dimension == Dimension::Nether {
@@ -1638,6 +1659,10 @@ impl Session {
             },
         })?;
         self.send_position()?;
+        self.send(packet::Packet::UpdateTime {
+            time: to.world_map.time,
+        })?;
+        self.send_window_contents(to)?;
         Ok(())
     }
 
@@ -1666,6 +1691,24 @@ impl Session {
 
 fn chat_allowed(c: u8) -> bool {
     (0x20..=0x7e).contains(&c) || c == b'\t'
+}
+
+/// Run the real `world.portal.placeInto` over a mirror of this test's chunks.
+/// `rosebed-nether` is below `rosebed-world`, so it carries its own minimal
+/// `World`; its chunk type is the same `rosebed_chunk::chunk::Chunk` used here,
+/// which makes the bridge a plain clone in and out.
+fn place_into_portal(world_map: &mut world::World, from: Vec3) -> Vec3 {
+    let mut mirror = rosebed_nether::shim::world::World::new();
+    for (coord, chunk) in &world_map.chunks {
+        mirror.chunks.insert((coord.x, coord.z), chunk.clone());
+    }
+
+    let landed = rosebed_nether::portal::place_into(&mut mirror, &mut world_map.rand, from);
+
+    for ((x, z), chunk) in mirror.chunks {
+        world_map.chunks.insert(world::ChunkCoord { x, z }, chunk);
+    }
+    landed
 }
 
 fn held_damage(player: &Player) -> i32 {
@@ -1715,21 +1758,12 @@ fn give_stack(mut player: Ptr<Player>, stack: Stack) {
 }
 
 fn craft_workbench(grid: &[Option<Stack>; WORKBENCH_GRID]) -> Option<Stack> {
-    // PORT-STUB: the real recipe table (`game.crafting`) is not ported; the
-    // wooden pickaxe the test builds is recognised directly.
-    let planks = grid[0..3]
-        .iter()
-        .all(|slot| matches!(slot, Some(stack) if stack.id == Id::Block(world::Block::PLANKS)));
-    let sticks = matches!(grid[4], Some(stack) if stack.id == Id::Item(world::Item::STICK))
-        && matches!(grid[7], Some(stack) if stack.id == Id::Item(world::Item::STICK));
-    if planks && sticks {
-        return Some(Stack {
-            id: Id::Item(world::Item::PICKAXE_WOOD),
-            count: 1,
-            meta: 0,
-        });
-    }
-    None
+    // The real recipe table from `src/game/crafting.zig`, ported in
+    // `rosebed-inventory::crafting`.
+    rosebed_inventory::crafting::find_match(
+        grid,
+        rosebed_inventory::crafting::workbench_grid_size,
+    )
 }
 
 pub fn player_inventory_stacks(player: &Player) -> Vec<Option<packet::Stack>> {

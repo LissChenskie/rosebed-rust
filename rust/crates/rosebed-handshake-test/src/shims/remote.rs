@@ -1,13 +1,14 @@
 //! Client half adapter for `src/remote/Connection.zig`.
 //!
-//! The real port lives in `rosebed-remote`, but its `shims` module is
-//! `pub(crate)`: `Connection::handle` takes `&mut crate::shims::game::Level`,
-//! a type external crates cannot name or construct. This adapter therefore
-//! keeps the public shape (states, fields, report methods) and implements the
-//! packet flows the handshake test drives end to end over the real packet
-//! codec. Entity easing, window mirroring and world application are reduced
-//! but working; anything from a large unported subsystem is marked
-//! `PORT-STUB:`.
+//! The real port lives in `rosebed-remote`, whose `shims` module is public but
+//! whose `Connection::handle` is typed over `rosebed_remote::shims::game::Level`
+//! (or `rosebed_level::level::Level` through `handle_with_level`), not the
+//! reduced `Level` this handshake test shares with its server half. This
+//! adapter therefore keeps the public shape (states, fields, report methods)
+//! and implements the packet flows the handshake test drives end to end over
+//! the real packet codec. Entity easing, window mirroring and world application
+//! are reduced but working; the reductions are described where they are
+//! implemented.
 
 use rosebed_core::math::Vec3;
 use rosebed_net::packet;
@@ -559,8 +560,17 @@ impl Connection {
                 collector_id: _,
             } => {
                 let id = collected_id as EntityId;
-                level.entities.items.retain(|item| item.base.id != id);
-                level.entities.pickups.push(game::Pickup);
+                if let Some(index) = level
+                    .entities
+                    .items
+                    .iter()
+                    .position(|item| item.base.id == id)
+                {
+                    let item = level.entities.items.remove(index);
+                    level.entities.pickups.push(item.into_pickup());
+                } else {
+                    level.entities.items.retain(|item| item.base.id != id);
+                }
                 Ok(())
             }
             packet::Packet::VehicleSpawn {
@@ -644,9 +654,9 @@ impl Connection {
                 z,
                 data,
             } => {
-                if effect == world::AuxSfx::RecordPlay.raw() as i32 {
+                if let Some(effect) = world::AuxSfx::from_id(effect) {
                     level.world_map.play_aux_sfx(
-                        world::AuxSfx::RecordPlay,
+                        effect,
                         BlockPos::new(x, y as i32, z),
                         data,
                     );
@@ -662,7 +672,7 @@ impl Connection {
             } => {
                 level.world_map.play_note(
                     BlockPos::new(x, y as i32, z),
-                    world::note::Instrument::from_raw(instrument),
+                    world::note::instrument_from_raw(instrument),
                     pitch,
                 );
                 Ok(())
@@ -758,7 +768,7 @@ impl Connection {
                 let pos = BlockPos::new(x, y as i32, z);
                 let mut sign = world::sign::Sign::default();
                 for (index, line) in lines.iter().enumerate() {
-                    sign.set_line(index, line);
+                    sign.set_line(index, line.as_bytes());
                 }
                 level.world_map.signs.insert(pos, sign);
                 Ok(())
@@ -1062,7 +1072,9 @@ impl Connection {
             x: pos.x,
             y: pos.y as i16,
             z: pos.z,
-            lines: post.lines.clone(),
+            lines: std::array::from_fn(|index| {
+                String::from_utf8_lossy(post.line(index)).into_owned()
+            }),
         })
     }
 

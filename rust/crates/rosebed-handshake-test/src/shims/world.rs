@@ -2,12 +2,12 @@
 //!
 //! The element types come from the real ports: `Block` (`rosebed-block`),
 //! `Item` (`rosebed-item`), `Id`/`Stack` (`rosebed-inventory`), `Chunk`
-//! (`rosebed-chunk`), `Dimension` (`rosebed-map`) and `BlockPos`/`JavaRandom`/
-//! `Weather`/`Vec3` (`rosebed-core`). The `World` container, the flat
-//! deterministic generator, the note/sign/chest/furnace records and the
-//! callback sinks stay local because they compose several crates for the
-//! test's client+server pair; each kept piece is marked `PORT-STUB:` with its
-//! reason.
+//! (`rosebed-chunk`), `Dimension` (`rosebed-map`), `BlockPos`/`JavaRandom`/
+//! `Weather`/`Vec3` (`rosebed-core`), the note and sign tiles (`rosebed-tiles`)
+//! and `AuxSfx` (`rosebed-world`). The `World` container, the flat
+//! deterministic generator, the chest/furnace records and the callback sinks
+//! stay local because they compose several crates for the test's client+server
+//! pair; each kept piece is marked `PORT-STUB:` with its reason.
 
 use std::collections::HashMap;
 
@@ -124,11 +124,12 @@ pub struct ChunkCoord {
 ///
 /// The real terrain generator is ported in `rosebed-terrain`
 /// (`Generator::new`, `generate_shape(&mut self, chunk)`, `decorate_chunk`).
-/// It is not a drop-in for this test: it mutates a real chunk through shape and
-/// decoration passes and has no per-height `block_at` fallback for chunks that
-/// were never generated. This adapter makes a flat, deterministic test world
-/// so the handshake tests have solid ground under the spawn point; the seed is
-/// kept because the join handshake reports it to the client.
+/// It is not a drop-in for this test: it is typed to `rosebed-terrain`'s own
+/// `shim::chunk::Chunk`/`shim::world::World` pair and has no per-height
+/// `block_at` fallback for chunks that were never generated. This adapter
+/// makes a flat, deterministic test world so the handshake tests have solid
+/// ground under the spawn point; the seed is kept because the join handshake
+/// reports it to the client.
 #[derive(Clone, Debug)]
 pub struct Generator {
     dimension: Dimension,
@@ -188,73 +189,34 @@ impl Generator {
 // ---------------------------------------------------------------------------
 
 pub mod note {
-    // PORT-STUB: `rosebed-tiles`' `Note` stores only `note`/`powered` and its
-    // `Instrument` has five variants with no `raw()`. The handshake test keeps
-    // the instrument alongside the pitch and round-trips a four-variant wire
-    // value, so the record stays local.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-    pub enum Instrument {
-        #[default]
-        Harp,
-        Bass,
-        Snare,
-        Click,
+    // The real note-block tile from `src/world/note.zig`, ported in
+    // `rosebed-tiles`: the stored state is just pitch + powered bit, and the
+    // instrument is derived from the block underneath when the note plays.
+    pub use rosebed_tiles::note::{pitch_count, Instrument, Note};
+
+    /// `@backingInt(instrument)` from `Session.zig`'s `sendNote`.
+    pub fn instrument_raw(instrument: Instrument) -> u8 {
+        instrument as u8
     }
 
-    impl Instrument {
-        pub fn raw(self) -> u8 {
-            match self {
-                Instrument::Harp => 0,
-                Instrument::Bass => 1,
-                Instrument::Snare => 2,
-                Instrument::Click => 3,
-            }
+    /// `@fromBackingInt` from `Connection.zig`'s `play_note_block` handler.
+    /// Out-of-range wire values fall back to `harp` instead of trapping.
+    pub fn instrument_from_raw(raw: u8) -> Instrument {
+        match raw {
+            0 => Instrument::Harp,
+            1 => Instrument::BassDrum,
+            2 => Instrument::Snare,
+            3 => Instrument::Click,
+            4 => Instrument::Bass,
+            _ => Instrument::Harp,
         }
-
-        pub fn from_raw(raw: u8) -> Instrument {
-            match raw & 0x03 {
-                0 => Instrument::Harp,
-                1 => Instrument::Bass,
-                2 => Instrument::Snare,
-                _ => Instrument::Click,
-            }
-        }
-    }
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-    pub struct Note {
-        pub instrument: Instrument,
-        pub note: u8,
     }
 }
 
 pub mod sign {
-    // PORT-STUB: `rosebed-tiles`' `Sign` stores fixed byte arrays; the test
-    // reads and writes `&str` lines, so the String-backed record stays local.
-    #[derive(Clone, Debug, PartialEq, Eq)]
-    pub struct Sign {
-        pub lines: [String; 4],
-    }
-
-    impl Default for Sign {
-        fn default() -> Sign {
-            Sign {
-                lines: std::array::from_fn(|_| String::new()),
-            }
-        }
-    }
-
-    impl Sign {
-        pub fn set_line(&mut self, index: usize, text: &str) {
-            if let Some(line) = self.lines.get_mut(index) {
-                *line = text.to_string();
-            }
-        }
-
-        pub fn line(&self, index: usize) -> &str {
-            self.lines.get(index).map(String::as_str).unwrap_or("")
-        }
-    }
+    // The real sign tile from `src/world/sign.zig`, ported in `rosebed-tiles`:
+    // four fixed 15-byte lines, exactly what the wire format carries.
+    pub use rosebed_tiles::sign::Sign;
 }
 
 pub mod chest {
@@ -307,20 +269,9 @@ pub struct Sound {
     pub key: &'static str,
 }
 
-/// PORT-STUB: stand-in for `world.World.AuxSfx`; only the record effect is
-/// needed by the test.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AuxSfx {
-    RecordPlay,
-}
-
-impl AuxSfx {
-    pub fn raw(self) -> i32 {
-        match self {
-            AuxSfx::RecordPlay => 1005,
-        }
-    }
-}
+/// The real aux sound effect registry from `rosebed-world` (`World.zig`'s
+/// `AuxSfx`), re-exported so the shim's sinks speak the same type.
+pub use rosebed_world::world::AuxSfx;
 
 #[derive(Clone, Copy)]
 pub struct SoundSink {
@@ -394,11 +345,14 @@ impl Default for Access {
 
 // PORT-STUB: the test-level world container.
 //
-// No real crate composes the chunk map with the client mirror flag
-// (`remote`), the generator fallback and the test's callback sinks.
-// `rosebed-world`'s `World` is the server-side container (tile stores,
-// lighting, ticking) and has no client mirror or sink fields; the element
-// types it stores are the real ones used here.
+// `rosebed-world::world::World` is the real container (it even carries the
+// client-mirror flag and the sound/note/aux sinks), but it is built on
+// `rosebed_world::stack_shim::{Id, Stack}` and the `generator_shim::Generator`
+// trait, while this test shares one `Level` between the server and client
+// halves, drives `rosebed_inventory::inventory::Stack` through the packet
+// codec and needs a flat per-height generator fallback for chunks that were
+// never generated. The element types stored here (chunks, blocks, dimension,
+// weather, RNG) are the real ones.
 pub struct World {
     pub chunks: HashMap<ChunkCoord, Chunk>,
     pub rand: JavaRandom,
@@ -586,6 +540,19 @@ impl World {
 
     pub fn note_at(&self, pos: BlockPos) -> Option<&note::Note> {
         self.notes.get(&pos)
+    }
+
+    /// `world.note.instrumentUnder`: the material of the block below picks
+    /// the instrument.
+    pub fn instrument_under(&self, pos: BlockPos) -> note::Instrument {
+        use rosebed_block::block::Material;
+        match self.get_block(pos.offset(0, -1, 0)).material() {
+            Material::Rock => note::Instrument::BassDrum,
+            Material::Sand => note::Instrument::Snare,
+            Material::Glass => note::Instrument::Click,
+            Material::Wood => note::Instrument::Bass,
+            _ => note::Instrument::Harp,
+        }
     }
 
     pub fn play_note(&self, pos: BlockPos, instrument: note::Instrument, pitch: u8) {

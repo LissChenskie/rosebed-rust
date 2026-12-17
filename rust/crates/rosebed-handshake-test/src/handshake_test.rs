@@ -1770,8 +1770,8 @@ fn a_sign_one_player_writes_is_readable_by_the_other() -> Result<()> {
     pair.settle(2)?;
 
     let mut post = world::sign::Sign::default();
-    post.set_line(0, "hello");
-    post.set_line(2, "rosebed");
+    post.set_line(0, b"hello");
+    post.set_line(2, b"rosebed");
     pair.connection
         .report_sign(BlockPos::new(x, y + 1, z), &post)?;
     pair.pump_to_server()?;
@@ -1782,8 +1782,8 @@ fn a_sign_one_player_writes_is_readable_by_the_other() -> Result<()> {
         .sign_at(BlockPos::new(x, y + 1, z))
         .unwrap()
         .clone();
-    assert_eq!("hello", stored.line(0));
-    assert_eq!("rosebed", stored.line(2));
+    assert_eq!(b"hello".as_slice(), stored.line(0));
+    assert_eq!(b"rosebed".as_slice(), stored.line(2));
     assert!(pair.session.take_sign().is_some());
 
     pair.session
@@ -1796,8 +1796,8 @@ fn a_sign_one_player_writes_is_readable_by_the_other() -> Result<()> {
         .sign_at(BlockPos::new(x, y + 1, z))
         .unwrap()
         .clone();
-    assert_eq!("hello", mirrored.line(0));
-    assert_eq!("rosebed", mirrored.line(2));
+    assert_eq!(b"hello".as_slice(), mirrored.line(0));
+    assert_eq!(b"rosebed".as_slice(), mirrored.line(2));
 
     pair.deinit();
     Ok(())
@@ -2355,7 +2355,10 @@ fn the_block_below_the_note_block_picks_the_instrument_sent_down_the_wire() -> R
             instrument = Some(*body);
         }
     }
-    assert_eq!(world::note::Instrument::Click.raw(), instrument.unwrap());
+    assert_eq!(
+        world::note::instrument_raw(world::note::Instrument::Click),
+        instrument.unwrap()
+    );
 
     pair.deinit();
     Ok(())
@@ -2404,7 +2407,7 @@ fn a_record_the_server_starts_reaches_the_client_as_an_aux_sound_effect() -> Res
     };
 
     pair.session.send(packet::Packet::DoorChange {
-        effect: backing_int(world::AuxSfx::RecordPlay.raw()),
+        effect: world::AuxSfx::RecordPlay as i32,
         x: 8,
         y: 70,
         z: 8,
