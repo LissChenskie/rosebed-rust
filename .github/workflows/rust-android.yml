@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: rust-android-${{ github.ref }}
@@ -90,3 +90,15 @@ jobs:
           name: rosebed-rust-android
           path: dist/*.apk
           if-no-files-found: error
+      - name: publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="rust-nightly"
+          notes="Rust Android build of ${GITHUB_SHA:0:7}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release delete "$tag" --yes --cleanup-tag
+          fi
+          gh release create "$tag" dist/*.apk \
+            --target "$GITHUB_SHA" --prerelease \
+            --title "Rust nightly" --notes "$notes"
