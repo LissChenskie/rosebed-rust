@@ -9,6 +9,7 @@
 use rosebed_core::math::util;
 use rosebed_core::math::Vec3;
 use rosebed_core::world::JavaRandom;
+use rosebed_render_core::mesh_builder::MeshBuilder;
 
 pub type Color = [f32; 3];
 
@@ -24,63 +25,6 @@ const PLANE_STEP: i32 = 64;
 const PLANE_REACH: i32 = PLANE_STEP * (256 / PLANE_STEP + 2);
 
 const WHITE: [u8; 4] = [255, 255, 255, 255];
-
-// PORT-STUB: `src/render/MeshBuilder.zig` (already ported as
-// `rosebed-render-core::mesh_builder`) is not a dependency of this crate, so
-// the subset `sky.zig` uses is mirrored here: vertices with positions, UVs and
-// colors, plus the two triangles of every appended quad.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Vertex {
-    pub x: f32,
-    pub y: f32,
-    pub z: f32,
-    pub u: f32,
-    pub v: f32,
-    pub color: [u8; 4],
-}
-
-#[derive(Debug, Default)]
-pub struct MeshBuilder {
-    pub vertices: Vec<Vertex>,
-    pub indices: Vec<u32>,
-}
-
-impl MeshBuilder {
-    /// Frees the vertex and index buffers. Rust would also just drop the
-    /// builder; this mirrors the original's explicit teardown.
-    pub fn deinit(&mut self) {
-        self.vertices = Vec::new();
-        self.indices = Vec::new();
-    }
-
-    pub fn quad_shaded(
-        &mut self,
-        positions: [[f32; 3]; 4],
-        uvs: [[f32; 2]; 4],
-        colors: [[u8; 4]; 4],
-    ) {
-        self.vertices.reserve(4);
-        self.indices.reserve(6);
-        let base = u32::try_from(self.vertices.len()).expect("vertex count exceeds u32");
-        for ((p, uv), color) in positions.into_iter().zip(uvs).zip(colors) {
-            self.vertices.push(Vertex {
-                x: p[0],
-                y: p[1],
-                z: p[2],
-                u: uv[0],
-                v: uv[1],
-                color,
-            });
-        }
-        self.indices
-            .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
-    }
-
-    pub fn quad(&mut self, positions: [[f32; 3]; 4], uvs: [[f32; 2]; 4], color: [u8; 4]) {
-        self.quad_shaded(positions, uvs, [color; 4]);
-    }
-}
 
 fn append_plane(mesh: &mut MeshBuilder, height: f32, facing_up: bool) {
     let mut x: i32 = -PLANE_REACH;

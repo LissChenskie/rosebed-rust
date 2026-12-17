@@ -610,6 +610,7 @@ version = "0.1.0"
 dependencies = [
  "rosebed-core",
  "rosebed-render-core",
+ "rosebed-tiles",
 ]
 
 [[package]]
@@ -678,7 +679,9 @@ version = "0.1.0"
 dependencies = [
  "rosebed-block",
  "rosebed-core",
+ "rosebed-font",
  "rosebed-map",
+ "rosebed-render-core",
 ]
 
 [[package]]
@@ -892,11 +895,16 @@ dependencies = [
 name = "rosebed-screens-menu"
 version = "0.1.0"
 dependencies = [
+ "rosebed-achievements",
  "rosebed-atlas",
+ "rosebed-block",
  "rosebed-core",
  "rosebed-font",
+ "rosebed-inventory",
  "rosebed-render-core",
+ "rosebed-render-gl",
  "rosebed-settings",
+ "rosebed-stats",
 ]
 
 [[package]]
@@ -973,7 +981,6 @@ dependencies = [
 name = "rosebed-sky"
 version = "0.1.0"
 dependencies = [
- "rosebed-atlas",
  "rosebed-chunk-renderer",
  "rosebed-core",
  "rosebed-gl",

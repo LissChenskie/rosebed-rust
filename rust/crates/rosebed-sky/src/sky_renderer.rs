@@ -1,231 +1,39 @@
 //! Port of `src/render/SkyRenderer.zig`.
 //!
 //! Draws the sky dome, sunrise glow, sun/moon, stars, void plane and the cloud
-//! layer. The original talks to the generated `gl` bindings and the
-//! `GpuMesh`/`Shader`/`Textures`/`anaglyph` helpers; none of those are
-//! dependencies of this crate, so they sit behind the local shims below,
-//! marked `PORT-STUB:`.
+//! layer on the workspace ports: `MeshBuilder` from `rosebed-render-core`, the
+//! GL interface from `rosebed-gl`, `Textures` from `rosebed-textures`, the
+//! anaglyph helpers from `rosebed-weather-render`, `Shader` from
+//! `rosebed-render-gl` and `GpuMesh` from `rosebed-chunk-renderer`.
 
+use rosebed_chunk_renderer::gpu_mesh::GpuMesh;
 use rosebed_core::math::{Mat4, Vec3};
+use rosebed_gl::constants::{BLEND, FALSE, ONE, ONE_MINUS_SRC_ALPHA, SRC_ALPHA, TEXTURE0, TRUE};
+use rosebed_gl::Gl;
+use rosebed_render_core::mesh_builder::MeshBuilder;
+use rosebed_render_gl::shader::{Shader, Uniform};
+use rosebed_textures::textures::Textures;
+use rosebed_weather_render::anaglyph;
 
 use crate::sky;
-use crate::sky::MeshBuilder;
 
 /// `std.math.pi / 180.0`.
 const DEGREES: f32 = std::f32::consts::PI / 180.0;
 const OPAQUE_WHITE: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 
-// PORT-STUB: the `gl` module is zigglgen's generated OpenGL binding and is not
-// ported. Only the constants SkyRenderer.zig touches are mirrored here, with
-// their OpenGL header values.
-pub mod gl {
-    pub type Enum = u32;
-    pub type Boolean = u8;
-
-    pub const FALSE: Boolean = 0;
-    pub const TRUE: Boolean = 1;
-    pub const BLEND: Enum = 0x0BE2;
-    pub const SRC_ALPHA: Enum = 0x0302;
-    pub const ONE_MINUS_SRC_ALPHA: Enum = 0x0303;
-    pub const ONE: Enum = 0x0001;
-    pub const TEXTURE0: Enum = 0x84C0;
-    pub const TEXTURE_2D: Enum = 0x0DE1;
-}
-
-// PORT-STUB: the entry points of the `gl` bindings SkyRenderer.zig calls,
-// behind a trait until a real Rust OpenGL binding exists. Method names are the
-// original GL names in snake_case.
-pub trait Gl {
-    fn depth_mask(&mut self, flag: gl::Boolean);
-    fn enable(&mut self, cap: gl::Enum);
-    fn disable(&mut self, cap: gl::Enum);
-    fn blend_func(&mut self, sfactor: gl::Enum, dfactor: gl::Enum);
-    fn active_texture(&mut self, texture: gl::Enum);
-    fn color_mask(
-        &mut self,
-        red: gl::Boolean,
-        green: gl::Boolean,
-        blue: gl::Boolean,
-        alpha: gl::Boolean,
-    );
-    fn bind_texture(&mut self, target: gl::Enum, texture: u32);
-    fn use_program(&mut self, program: u32);
-    fn uniform_1i(&mut self, location: i32, value: i32);
-    fn uniform_1f(&mut self, location: i32, value: f32);
-    fn uniform_3f(&mut self, location: i32, x: f32, y: f32, z: f32);
-    fn uniform_4f(&mut self, location: i32, x: f32, y: f32, z: f32, w: f32);
-    fn uniform_matrix_4fv(&mut self, location: i32, transpose: gl::Boolean, value: &[f32; 16]);
-}
-
-// PORT-STUB: `Textures.zig` and `Atlas.zig` are not ported. SkyRenderer only
-// binds four atlases, so each is modelled as a plain texture handle.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Atlas {
-    pub id: u32,
-}
-
-impl Atlas {
-    pub fn bind(&self, gl: &mut dyn Gl) {
-        gl.bind_texture(gl::TEXTURE_2D, self.id);
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Textures {
-    pub sun: Atlas,
-    pub moon: Atlas,
-    pub terrain: Atlas,
-    pub clouds: Atlas,
-}
-
-// PORT-STUB: `anaglyph.zig` is not ported; only the two helpers SkyRenderer
-// uses are extracted here.
-pub mod anaglyph {
-    use super::{Gl, gl};
-
-    /// `anaglyph.Pass`: `?u1`, the eye of a red/cyan pass that is being drawn.
-    pub type Pass = Option<u8>;
-
-    pub fn color(enabled: bool, rgb: [f32; 3]) -> [f32; 3] {
-        if !enabled {
-            return rgb;
-        }
-        [
-            (rgb[0] * 30.0 + rgb[1] * 59.0 + rgb[2] * 11.0) / 100.0,
-            (rgb[0] * 30.0 + rgb[1] * 70.0) / 100.0,
-            (rgb[0] * 30.0 + rgb[2] * 70.0) / 100.0,
-        ]
-    }
-
-    pub fn restore_mask(pass: Pass, gl: &mut dyn Gl) {
-        let Some(eye) = pass else {
-            gl.color_mask(gl::TRUE, gl::TRUE, gl::TRUE, gl::TRUE);
-            return;
-        };
-        if eye == 0 {
-            gl.color_mask(gl::FALSE, gl::TRUE, gl::TRUE, gl::TRUE);
-        } else {
-            gl.color_mask(gl::TRUE, gl::FALSE, gl::FALSE, gl::TRUE);
-        }
-    }
-}
-
-// PORT-STUB: `Shader.zig` is ported in rosebed-render-gl, which this crate does
-// not depend on. The uniform setters SkyRenderer.zig calls are mirrored here
-// over the local `Gl` trait.
-pub const DEFAULT_ALPHA_CUTOFF: f32 = 0.1;
-
-/// Uniform names, in declaration order: the variant's index is its backing
-/// integer, exactly like the Zig enum.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(usize)]
-pub enum Uniform {
-    UAlphaCutoff,
-    UAlphaTest,
-    UAtlas,
-    UFogColor,
-    UFogDensity,
-    UFogEnabled,
-    UFogEnd,
-    UFogExponential,
-    UFogStart,
-    UModelOffset,
-    UTextured,
-    UTint,
-    UViewProj,
-}
-
-impl Uniform {
-    pub const ALL: [Uniform; 13] = [
-        Uniform::UAlphaCutoff,
-        Uniform::UAlphaTest,
-        Uniform::UAtlas,
-        Uniform::UFogColor,
-        Uniform::UFogDensity,
-        Uniform::UFogEnabled,
-        Uniform::UFogEnd,
-        Uniform::UFogExponential,
-        Uniform::UFogStart,
-        Uniform::UModelOffset,
-        Uniform::UTextured,
-        Uniform::UTint,
-        Uniform::UViewProj,
-    ];
-}
-
-pub const UNIFORM_COUNT: usize = Uniform::ALL.len();
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Shader {
-    pub program: u32,
-    locations: [i32; UNIFORM_COUNT],
-}
-
-impl Shader {
-    pub fn new(program: u32, locations: [i32; UNIFORM_COUNT]) -> Shader {
-        Shader {
-            program,
-            locations,
-        }
-    }
-
-    fn location_of(&self, name: Uniform) -> i32 {
-        self.locations[name as usize]
-    }
-
-    /// `Shader.use`: binds the program and resets the alpha cutoff.
-    pub fn use_program(&self, gl: &mut dyn Gl) {
-        gl.use_program(self.program);
-        self.set_float(gl, Uniform::UAlphaCutoff, DEFAULT_ALPHA_CUTOFF);
-    }
-
-    pub fn set_mat4(&self, gl: &mut dyn Gl, name: Uniform, value: [f32; 16]) {
-        let location = self.location_of(name);
-        gl.uniform_matrix_4fv(location, gl::FALSE, &value);
-    }
-
-    pub fn set_int(&self, gl: &mut dyn Gl, name: Uniform, value: i32) {
-        let location = self.location_of(name);
-        gl.uniform_1i(location, value);
-    }
-
-    pub fn set_float(&self, gl: &mut dyn Gl, name: Uniform, value: f32) {
-        let location = self.location_of(name);
-        gl.uniform_1f(location, value);
-    }
-
-    pub fn set_vec3(&self, gl: &mut dyn Gl, name: Uniform, value: [f32; 3]) {
-        let location = self.location_of(name);
-        gl.uniform_3f(location, value[0], value[1], value[2]);
-    }
-
-    pub fn set_vec4(&self, gl: &mut dyn Gl, name: Uniform, value: [f32; 4]) {
-        let location = self.location_of(name);
-        gl.uniform_4f(location, value[0], value[1], value[2], value[3]);
-    }
-}
-
-// PORT-STUB: `GpuMesh.zig` is not ported; the upload/draw/deinit interface
-// SkyRenderer.zig uses is extracted here.
-pub trait GpuMesh: Sized {
-    fn upload(gl: &mut dyn Gl, mesh: &MeshBuilder) -> Self;
-    fn draw(&self, gl: &mut dyn Gl);
-    fn deinit(self, gl: &mut dyn Gl);
-}
-
 #[derive(Debug)]
-pub struct SkyRenderer<M: GpuMesh> {
-    pub dome: M,
-    pub void_plane: M,
-    pub stars: M,
-    pub sun: M,
-    pub moon: M,
+pub struct SkyRenderer {
+    pub dome: GpuMesh,
+    pub void_plane: GpuMesh,
+    pub stars: GpuMesh,
+    pub sun: GpuMesh,
+    pub moon: GpuMesh,
 }
 
-fn upload_once<M: GpuMesh>(gl: &mut dyn Gl, build: fn(&mut MeshBuilder)) -> M {
+fn upload_once(gl: &mut dyn Gl, build: fn(&mut MeshBuilder)) -> GpuMesh {
     let mut mesh = MeshBuilder::default();
     build(&mut mesh);
-    let uploaded = M::upload(gl, &mesh);
+    let uploaded = GpuMesh::upload(gl, &mesh);
     mesh.deinit();
     uploaded
 }
@@ -250,8 +58,8 @@ fn build_stars(mesh: &mut MeshBuilder) {
     sky::append_stars(mesh);
 }
 
-impl<M: GpuMesh> SkyRenderer<M> {
-    pub fn init(gl: &mut dyn Gl) -> SkyRenderer<M> {
+impl SkyRenderer {
+    pub fn init(gl: &mut dyn Gl) -> SkyRenderer {
         SkyRenderer {
             dome: upload_once(gl, build_dome),
             void_plane: upload_once(gl, build_void),
@@ -327,12 +135,12 @@ pub fn void_plane_color(sky_color: sky::Color) -> [f32; 4] {
     ]
 }
 
-impl<M: GpuMesh> SkyRenderer<M> {
+impl SkyRenderer {
     pub fn draw(&self, gl: &mut dyn Gl, frame: &Frame) {
         let view_proj = frame.projection.mul(frame.view_rotation);
         let sky_color = anaglyph::color(frame.pass.is_some(), frame.sky_color);
 
-        gl.depth_mask(gl::FALSE);
+        gl.depth_mask(FALSE);
         frame.shader.use_program(gl);
         frame
             .shader
@@ -366,8 +174,8 @@ impl<M: GpuMesh> SkyRenderer<M> {
         frame.shader.set_int(gl, Uniform::UFogEnabled, 0);
 
         if let Some(sunrise) = sky::sunrise_colors(frame.celestial_angle) {
-            gl.enable(gl::BLEND);
-            gl.blend_func(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA);
+            gl.enable(BLEND);
+            gl.blend_func(SRC_ALPHA, ONE_MINUS_SRC_ALPHA);
 
             let glow_color = anaglyph::color(
                 frame.pass.is_some(),
@@ -389,20 +197,20 @@ impl<M: GpuMesh> SkyRenderer<M> {
             frame.shader.set_mat4(gl, Uniform::UViewProj, oriented.m);
             frame.shader.set_vec4(gl, Uniform::UTint, OPAQUE_WHITE);
 
-            let gpu = M::upload(gl, &glow);
+            let gpu = GpuMesh::upload(gl, &glow);
             gpu.draw(gl);
             gpu.deinit(gl);
             glow.deinit();
         }
 
-        gl.enable(gl::BLEND);
-        gl.blend_func(gl::SRC_ALPHA, gl::ONE);
+        gl.enable(BLEND);
+        gl.blend_func(SRC_ALPHA, ONE);
 
         let spun = view_proj.mul(Mat4::rotation_x(frame.celestial_angle * 360.0 * DEGREES));
         frame.shader.set_mat4(gl, Uniform::UViewProj, spun.m);
         frame.shader.set_vec4(gl, Uniform::UTint, OPAQUE_WHITE);
         frame.shader.set_int(gl, Uniform::UTextured, 1);
-        gl.active_texture(gl::TEXTURE0);
+        gl.active_texture(TEXTURE0);
         frame.shader.set_int(gl, Uniform::UAtlas, 0);
         frame.textures.sun.bind(gl);
         self.sun.draw(gl);
@@ -420,7 +228,7 @@ impl<M: GpuMesh> SkyRenderer<M> {
             self.stars.draw(gl);
         }
 
-        gl.disable(gl::BLEND);
+        gl.disable(BLEND);
 
         frame
             .shader
@@ -436,7 +244,7 @@ impl<M: GpuMesh> SkyRenderer<M> {
         frame.shader.set_int(gl, Uniform::UTextured, 1);
         frame.shader.set_vec4(gl, Uniform::UTint, OPAQUE_WHITE);
         frame.textures.terrain.bind(gl);
-        gl.depth_mask(gl::TRUE);
+        gl.depth_mask(TRUE);
     }
 }
 
@@ -449,7 +257,7 @@ pub struct Clouds<'a> {
     pub color: sky::Color,
 }
 
-pub fn draw_clouds<M: GpuMesh>(
+pub fn draw_clouds(
     gl: &mut dyn Gl,
     frame: &Clouds,
     fancy: bool,
@@ -463,8 +271,8 @@ pub fn draw_clouds<M: GpuMesh>(
         sky::append_clouds(&mut mesh, frame.eye, frame.scroll, color);
     }
 
-    gl.enable(gl::BLEND);
-    gl.blend_func(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA);
+    gl.enable(BLEND);
+    gl.blend_func(SRC_ALPHA, ONE_MINUS_SRC_ALPHA);
 
     frame
         .shader
@@ -475,23 +283,23 @@ pub fn draw_clouds<M: GpuMesh>(
     frame.shader.set_int(gl, Uniform::UAlphaTest, 1);
     frame.shader.set_int(gl, Uniform::UTextured, 1);
     frame.shader.set_vec4(gl, Uniform::UTint, OPAQUE_WHITE);
-    gl.active_texture(gl::TEXTURE0);
+    gl.active_texture(TEXTURE0);
     frame.shader.set_int(gl, Uniform::UAtlas, 0);
     frame.textures.clouds.bind(gl);
 
-    let gpu = M::upload(gl, &mesh);
+    let gpu = GpuMesh::upload(gl, &mesh);
 
     if fancy {
-        gl.color_mask(gl::FALSE, gl::FALSE, gl::FALSE, gl::FALSE);
+        gl.color_mask(FALSE, FALSE, FALSE, FALSE);
         gpu.draw(gl);
-        anaglyph::restore_mask(pass, gl);
+        anaglyph::restore_mask(gl, pass);
         gpu.draw(gl);
     } else {
         gpu.draw(gl);
     }
 
     frame.textures.terrain.bind(gl);
-    gl.disable(gl::BLEND);
+    gl.disable(BLEND);
 
     gpu.deinit(gl);
     mesh.deinit();
