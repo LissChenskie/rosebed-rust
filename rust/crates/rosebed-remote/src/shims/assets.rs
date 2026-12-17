@@ -21,6 +21,17 @@ pub mod sounds {
         pub const POP: Sound = Sound::from_asset(rosebed_assets::sounds::random::pop);
         pub const EXPLODE: Sound = Sound::from_asset(rosebed_assets::sounds::random::explode);
         pub const HURT: Sound = Sound::from_asset(rosebed_assets::sounds::random::hurt);
+        pub const FIZZ: Sound = Sound::from_asset(rosebed_assets::sounds::random::fizz);
+        pub const DRR: Sound = Sound::from_asset(rosebed_assets::sounds::random::drr);
+    }
+
+    pub mod ambient {
+        pub mod weather {
+            use rosebed_world::assets_shim::Sound;
+
+            pub const THUNDER: Sound =
+                Sound::from_asset(rosebed_assets::sounds::ambient::weather::thunder);
+        }
     }
 }
 

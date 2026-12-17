@@ -334,11 +334,14 @@ impl Connection {
     /// Callers that hold a `rosebed_level::level::Level` should prefer this
     /// over [`Connection::handle`] plus a hand-built wire level.
     ///
-    /// PORT-STUB: the two hubs carry different entity models (the wire hub has
-    /// arrows/fireballs/thrown/paintings/pickups/particles and value mobs; the
-    /// workspace hub has its own reduced lists), so entities spawned by the
-    /// connection live in [`Connection::wire_level`] rather than being merged
-    /// into the caller's level.
+    /// PORT-STUB: the two hubs carry different entity models. The workspace
+    /// hub's manager stores heap-pinned shim animals and shared
+    /// `Rc<RefCell<Player>>` occupants, while this wire hub drives value
+    /// `rosebed-animal::Animal` bodies and value `rosebed_player::Player`
+    /// occupants. The entity types (and their owners) are not
+    /// interchangeable, so entities spawned by the connection live in
+    /// [`Connection::wire_level`] rather than being merged into the caller's
+    /// level.
     pub fn handle_with_level(
         &mut self,
         level: &mut rosebed_level::level::Level,
@@ -922,8 +925,9 @@ impl Connection {
 
         if status == packet::EntityStatus::WOLF_SHAKE {
             if entities.mob_by_id(id).is_some_and(|entry| entry.type_id == game::mob::WOLF) {
-                // PORT-STUB: `Wolf` is not ported as its own type, so the shake
-                // animation state is kept beside the base `Animal`.
+                // PORT-STUB: the real `Wolf` lives in `rosebed-monsters-rare`
+                // over that crate's shim animal, so the shake animation state
+                // is kept beside this connection's base `Animal`.
                 entities.wolf_shake.insert(
                     id,
                     game::WolfShake { shaking: true, running: false, time: 0.0, prev_time: 0.0 },
@@ -998,7 +1002,7 @@ impl Connection {
             return;
         };
         let dropped = level.entities.items[index].clone();
-        level.entities.pickups.push(game::PickupFx::spawn(&dropped));
+        level.entities.pickups.push(game::spawn_pickup(&dropped));
         level.entities.items.remove(index);
         let pitch = game::ItemEntity::pickup_pitch(&mut level.world_map.rand);
         level.world_map.play_sound_effect(
@@ -1712,6 +1716,11 @@ fn spawn_item(
             count: count.max(0) as u8,
             meta: damage as u16,
         },
+        age: 0,
+        health: game::ItemEntity::MAX_HEALTH,
+        fire: 0,
+        pickup_delay: 10,
+        hover: 0.0,
     };
     dropped.base.id = id;
 

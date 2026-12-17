@@ -18,7 +18,7 @@ pub use rosebed_world::stack_shim::{Id, Stack};
 // `rosebed-tiles`), and dependency crates may not be modified here. The
 // connection therefore uses the types `World` actually exposes.
 pub use rosebed_world::tile_shims::{chest, note, sign};
-pub use rosebed_world::world::{AuxSfx, AuxSfxSink, ChunkCoord, World};
+pub use rosebed_world::world::{AuxSfx, AuxSfxSink, ChunkCoord, EntityIo, EntityProbe, World};
 
 /// The `Dimension` helper `generator.zig` exposes.
 pub trait DimensionExt {
