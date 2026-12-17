@@ -14,7 +14,9 @@ fn main() {
     }
 
     let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
+    // rust/crates/rosebed-client -> repository root
     let sdl_lib = std::path::Path::new(&manifest_dir)
+        .join("..")
         .join("..")
         .join("..")
         .join("android")
