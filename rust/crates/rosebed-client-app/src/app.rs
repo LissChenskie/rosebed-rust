@@ -7033,6 +7033,15 @@ pub fn init(_init_data: sdl3::Init) -> Result<(AppState, sdl3::AppResult)> {
         app_state.settings.anaglyph,
     )?;
     apply_texture_filtering(&mut app_state);
+    log_line(&format!(
+        "rosebed: textures terrain={} gui={} dirt={} logo={} mojang={} particles={}",
+        app_state.textures.terrain.texture,
+        app_state.textures.gui.texture,
+        app_state.textures.dirt.texture,
+        app_state.textures.logo.texture,
+        app_state.textures.mojang.texture,
+        app_state.textures.particles.texture,
+    ));
     log_line("rosebed: phase textures ok");
     app_state.map_surface =
         gl::with(rosebed_map_render::map_render::Surface::init).unwrap_or_default();
@@ -7059,6 +7068,15 @@ pub fn init(_init_data: sdl3::Init) -> Result<(AppState, sdl3::AppResult)> {
         assets::font::default_png::bytes,
         app_state.settings.anaglyph,
     )?;
+    log_line(&format!(
+        "rosebed: font tex={} widths A={} a={} i={} space={} W={}",
+        app_state.font.texture,
+        app_state.font.char_width[b'A' as usize],
+        app_state.font.char_width[b'a' as usize],
+        app_state.font.char_width[b'i' as usize],
+        app_state.font.char_width[b' ' as usize],
+        app_state.font.char_width[b'W' as usize],
+    ));
 
     // PORT-STUB: sprite decoding goes through the atlas PNG surface, which
     // needs rosebed-sdl3's `runtime` feature; in the no-link build the
@@ -7071,7 +7089,20 @@ pub fn init(_init_data: sdl3::Init) -> Result<(AppState, sdl3::AppResult)> {
     }
 
     app_state.shader = render::terrain_shader::init()?;
+    log_line(&format!(
+        "rosebed: shader program={}",
+        app_state.shader.real().map(|shader| shader.program).unwrap_or(0)
+    ));
     log_line("rosebed: phase shader ok");
+
+    {
+        let px = drawable_size(&app_state);
+        let gui = gui_size(&app_state);
+        log_line(&format!(
+            "rosebed: window px={}x{} gui={}x{} factor={}",
+            px.w, px.h, gui.width, gui.height, gui.factor
+        ));
+    }
 
     gl::with(|gl| render::screen::mojang::draw(gl, ui_context(&app_state, gui_size(&app_state))));
     sdl3::video::gl::swap_window(&mut app_state.window)?;

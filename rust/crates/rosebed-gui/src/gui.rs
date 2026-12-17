@@ -31,17 +31,30 @@ pub use rosebed_render_core::mesh_builder::Vertex;
 /// Anything `draw_textured_mesh` can bind: an atlas or the font.
 pub trait Texture {
     fn bind(&self, gl: &mut dyn Gl);
+
+    /// The underlying GL texture name, for instrumentation and tests.
+    fn debug_id(&self) -> u32 {
+        0
+    }
 }
 
 impl Texture for Atlas {
     fn bind(&self, gl: &mut dyn Gl) {
         Atlas::bind(self, gl);
     }
+
+    fn debug_id(&self) -> u32 {
+        self.texture
+    }
 }
 
 impl Texture for Font {
     fn bind(&self, gl: &mut dyn Gl) {
         Font::bind(self, gl);
+    }
+
+    fn debug_id(&self) -> u32 {
+        self.texture
     }
 }
 
@@ -564,6 +577,7 @@ pub fn draw_textured_mesh(
     if mesh.vertices.is_empty() {
         return;
     }
+    log_draw(mesh, texture);
     let gpu = GpuMesh::upload(gl, mesh);
     shader.use_program(gl);
     gl.active_texture(TEXTURE0);
@@ -576,6 +590,59 @@ pub fn draw_textured_mesh(
     shader.set_mat4(gl, Uniform::UViewProj, IDENTITY);
     gpu.draw(gl);
     gpu.deinit(gl);
+}
+
+/// Temporary instrumentation: logs the first draws of a process with their
+/// mesh size, texture name and NDC bounds.
+fn log_draw(mesh: &MeshBuilder, texture: &dyn Texture) {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static DRAWS: AtomicU32 = AtomicU32::new(0);
+    let call = DRAWS.fetch_add(1, Ordering::Relaxed);
+    if call >= 120 {
+        return;
+    }
+    let mut min = [f32::INFINITY; 2];
+    let mut max = [f32::NEG_INFINITY; 2];
+    for vertex in &mesh.vertices {
+        min[0] = min[0].min(vertex.x);
+        min[1] = min[1].min(vertex.y);
+        max[0] = max[0].max(vertex.x);
+        max[1] = max[1].max(vertex.y);
+    }
+    log_line(&format!(
+        "rosebed: draw#{call} tex={} verts={} idx={} ndc=({:.2},{:.2})-({:.2},{:.2})",
+        texture.debug_id(),
+        mesh.vertices.len(),
+        mesh.indices.len(),
+        min[0],
+        min[1],
+        max[0],
+        max[1],
+    ));
+}
+
+fn log_line(message: &str) {
+    #[cfg(target_os = "android")]
+    {
+        use std::ffi::{CString, c_char, c_int};
+        unsafe extern "C" {
+            fn __android_log_print(
+                prio: c_int,
+                tag: *const c_char,
+                fmt: *const c_char,
+                ...
+            ) -> c_int;
+        }
+        const ANDROID_LOG_INFO: c_int = 4;
+        let tag = c"rosebed";
+        let fmt = c"%s";
+        let msg = CString::new(message).unwrap_or_default();
+        unsafe {
+            __android_log_print(ANDROID_LOG_INFO, tag.as_ptr(), fmt.as_ptr(), msg.as_ptr());
+        }
+    }
+    #[cfg(not(target_os = "android"))]
+    eprintln!("{message}");
 }
 
 pub fn draw_color_mesh(gl: &mut dyn Gl, mesh: &MeshBuilder, shader: &Shader) {
