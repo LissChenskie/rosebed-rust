@@ -3,6 +3,10 @@ name: rust-android
 # block the normal CI. ci.yml keeps building the APK from the Zig sources.
 on:
   workflow_dispatch:
+  # Push-triggered builds: the API dispatch needs actions:write, which is not
+  # always available; pushing this branch runs the same job.
+  push:
+    branches: [rust-apk]
 
 permissions:
   contents: write
