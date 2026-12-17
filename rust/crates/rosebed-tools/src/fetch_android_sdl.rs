@@ -10,15 +10,12 @@ use crate::shim::hash::sha256_hex;
 use crate::shim::http::{self, Client};
 use crate::shim::zip;
 
-// PORT-STUB note: the Zig file composes this into `archive_url`/`aar_name` at
-// comptime; Rust const strings cannot concatenate, so the URL and AAR name
-// below spell the version out and this stays as their source of truth.
-#[allow(dead_code)]
+// The Zig file composes these at comptime; Rust const strings cannot
+// concatenate, so they are composed at runtime with `VERSION` as the single
+// source of truth.
 const VERSION: &str = "3.4.18";
-const ARCHIVE_URL: &str = "https://github.com/libsdl-org/SDL/releases/download/release-3.4.18/SDL3-devel-3.4.18-android.zip";
 const ARCHIVE_SHA256: &str =
     "e09e4d6593335d089ba124375e8b8abd0fd75173dffcd2c17012b45af121d4e9";
-const AAR_NAME: &str = "SDL3-3.4.18.aar";
 const TMP_DIR_NAME: &str = ".zig-cache/tmp";
 const STAGING_NAME: &str = ".zig-cache/tmp/sdl-android";
 const HEADER_PREFIX: &str = "prefab/modules/SDL3-Headers/include";
@@ -26,6 +23,16 @@ const LIB_PREFIX: &str = "prefab/modules/SDL3-shared/libs/android.";
 const LIB_NAME: &str = "libSDL3.so";
 const LINK_NAME: &str = "libsdl3.so";
 const ABIS: [&str; 4] = ["arm64-v8a", "armeabi-v7a", "x86_64", "x86"];
+
+fn archive_url() -> String {
+    format!(
+        "https://github.com/libsdl-org/SDL/releases/download/release-{VERSION}/SDL3-devel-{VERSION}-android.zip"
+    )
+}
+
+fn aar_name() -> String {
+    format!("SDL3-{VERSION}.aar")
+}
 
 #[derive(Debug)]
 pub enum Error {
@@ -107,7 +114,8 @@ pub fn main(args: &[String]) -> Result<(), Error> {
 
     let mut client = Client::init();
 
-    let archive_bytes = http::fetch_alloc(&mut client, ARCHIVE_URL)?;
+    let url = archive_url();
+    let archive_bytes = http::fetch_alloc(&mut client, &url)?;
 
     let mut actual_hex = [0u8; 64];
     sha256_hex(&archive_bytes, &mut actual_hex);
@@ -132,7 +140,7 @@ pub fn main(args: &[String]) -> Result<(), Error> {
     fs::remove_file(tmp_dir.join(archive_name))?;
 
     {
-        let mut aar = File::open(staging.join(AAR_NAME))?;
+        let mut aar = File::open(staging.join(aar_name()))?;
         extract_into(&mut aar, staging, Some(wanted))?;
     }
 
@@ -183,8 +191,8 @@ mod tests {
 
     #[test]
     fn version_constants_are_consistent() {
-        assert_eq!(AAR_NAME, format!("SDL3-{VERSION}.aar"));
-        assert!(ARCHIVE_URL.contains(VERSION));
+        assert_eq!(aar_name(), format!("SDL3-{VERSION}.aar"));
+        assert!(archive_url().contains(VERSION));
         assert_eq!(ARCHIVE_SHA256.len(), 64);
     }
 }

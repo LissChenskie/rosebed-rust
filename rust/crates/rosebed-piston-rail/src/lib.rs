@@ -7,7 +7,9 @@
 //! `rosebed-tiles` crates. [`world_shim`], [`redstone_shim`] and
 //! [`testing_shim`] are local extractions of the pieces of `World.zig`,
 //! `redstone.zig` and `testing.zig` these modules drive, because the full
-//! ports of those bind to their own `World` representations.
+//! ports elsewhere are typed to their own `World` representations
+//! (`rosebed-redstone` drives a wrapper over `rosebed-world::World`, and
+//! `rosebed-world` itself depends on this crate).
 
 pub mod piston;
 pub mod rail;

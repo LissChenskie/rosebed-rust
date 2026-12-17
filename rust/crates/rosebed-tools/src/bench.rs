@@ -1,15 +1,20 @@
 //! Port of `tools/bench.zig`: time chunk generation, meshing and ticking over a
 //! small fixed world and print a stable hash of the results.
 //!
-//! `src/game/`, `src/world/` and `src/render/` are being ported by other agents
-//! in parallel, so this file carries the smallest local stand-ins for exactly
-//! what the benchmark touches; each one is marked `PORT-STUB`.
+//! The world, render and game subsystems `bench.zig` imports now have real
+//! ports in the workspace, but this tool cannot depend on them: every
+//! world-side crate builds on `rosebed-assets`, which has an optional `fetch`
+//! dependency back on `rosebed-tools`, so Cargo rejects the package cycle.
+//! This file therefore carries the smallest local stand-ins for exactly what
+//! the benchmark touches; each one is marked `PORT-STUB` with the crate that
+//! now ports it.
 
 use std::sync::OnceLock;
 use std::time::Instant;
 
 use rosebed_core::math::Vec3;
 use rosebed_core::world::block_pos::BlockPos;
+use rosebed_render_core::mesh_builder::Vertex;
 
 const SEED: i64 = 123456789;
 const RADIUS: i32 = 10;
@@ -47,6 +52,20 @@ fn report(name: &str, start: u64, end: u64, hash: u64) {
     );
 }
 
+/// The bytes Zig hashes with `std.mem.sliceAsBytes`: [`Vertex`] is `repr(C)`
+/// with five `f32`s then four color bytes, so this is its exact in-memory
+/// layout without reading uninitialized padding.
+fn vertex_bytes(vertex: &Vertex) -> [u8; 24] {
+    let mut out = [0u8; 24];
+    out[0..4].copy_from_slice(&vertex.x.to_le_bytes());
+    out[4..8].copy_from_slice(&vertex.y.to_le_bytes());
+    out[8..12].copy_from_slice(&vertex.z.to_le_bytes());
+    out[12..16].copy_from_slice(&vertex.u.to_le_bytes());
+    out[16..20].copy_from_slice(&vertex.v.to_le_bytes());
+    out[20..24].copy_from_slice(&vertex.color);
+    out
+}
+
 /// Port of the `runs` helper struct.
 mod runs {
     pub fn wanted(filter: Option<&str>, name: &str) -> bool {
@@ -54,9 +73,10 @@ mod runs {
     }
 }
 
-/// PORT-STUB: `std.hash.Wyhash` is not ported. This keeps the streaming
-/// `init`/`update`/`final` shape with FNV-1a, so hashes are deterministic but
-/// do not match the Zig tool's output.
+/// PORT-STUB: `std.hash.Wyhash` has no Rust counterpart. Neither Rust's std
+/// nor any workspace crate or current dependency provides it, so this keeps
+/// the streaming `init`/`update`/`final` shape with FNV-1a: hashes are
+/// deterministic but do not match the Zig tool's output.
 pub struct Wyhash {
     state: u64,
 }
@@ -126,10 +146,10 @@ pub fn main(args: &[String]) -> Result<(), Error> {
                         render::chunk_mesher::Options { smooth, fancy: true },
                     )?;
                     for vertex in &mesh.solid.vertices {
-                        hash.update(&vertex.as_bytes());
+                        hash.update(&vertex_bytes(vertex));
                     }
                     for vertex in &mesh.translucent.vertices {
-                        hash.update(&vertex.as_bytes());
+                        hash.update(&vertex_bytes(vertex));
                     }
                 }
             }
@@ -169,8 +189,12 @@ pub fn main(args: &[String]) -> Result<(), Error> {
 }
 
 // PORT-STUB shims: minimal stand-ins for the rosebed subsystems `bench.zig`
-// imports (`world`, `render`, `game`). They keep the Zig field/method names and
-// signatures that the benchmark uses, with simplified behavior.
+// imports (`world`, `render`, `game`). Their real ports exist in the
+// workspace and are named on each marker, but this tool cannot depend on any
+// of them: the world-side crates all reach `rosebed-assets`, which optionally
+// depends back on `rosebed-tools` for its `fetch` feature, and Cargo rejects
+// the resulting package cycle. Each shim keeps the Zig field/method names and
+// signatures the benchmark uses, with simplified behavior.
 
 mod world {
     #![allow(dead_code)]
@@ -186,7 +210,10 @@ mod world {
     pub const CHUNK_HEIGHT: usize = 128;
     pub const CHUNK_VOLUME: usize = CHUNK_WIDTH * CHUNK_HEIGHT * CHUNK_WIDTH;
 
-    /// PORT-STUB: `src/world/NibbleArray.zig` - the 4-bit light/metadata array.
+    /// PORT-STUB: `src/world/NibbleArray.zig` - now ported as
+    /// `rosebed_chunk::nibble_array::NibbleArray`; kept for the package cycle
+    /// (`rosebed-chunk` -> `rosebed-block` -> `rosebed-assets` ->
+    /// `rosebed-tools`).
     #[derive(Clone)]
     pub struct NibbleArray {
         pub data: [u8; CHUNK_VOLUME / 2],
@@ -220,8 +247,9 @@ mod world {
         }
     }
 
-    /// PORT-STUB: `src/world/block.zig` `Block`, reduced to the ids the shim
-    /// places (air/stone/grass).
+    /// PORT-STUB: `src/world/block.zig` `Block`, now ported as
+    /// `rosebed_block::block::Block`; reduced to the ids the shim places
+    /// (air/stone/grass) and kept for the package cycle.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub struct Block(pub u8);
 
@@ -230,15 +258,18 @@ mod world {
         pub const STONE: Block = Block(1);
         pub const GRASS: Block = Block(2);
 
-        /// PORT-STUB: the real `isSolid` reads the block's material; the shim
-        /// treats everything that is not air as solid.
+        /// PORT-STUB: the real `isSolid` reads the block's material
+        /// (`rosebed_block::block::Block::is_solid`); the shim treats
+        /// everything that is not air as solid.
         pub fn is_solid(self) -> bool {
             self != Block::AIR
         }
     }
 
-    /// PORT-STUB: `src/world/Chunk.zig`, reduced to the fields `bench.zig`
-    /// hashes plus the block accessors the mesher needs.
+    /// PORT-STUB: `src/world/Chunk.zig`, now ported as
+    /// `rosebed_chunk::chunk::Chunk`; reduced to the fields `bench.zig` hashes
+    /// plus the block accessors the mesher needs, and kept for the package
+    /// cycle.
     #[derive(Clone)]
     pub struct Chunk {
         pub x: i32,
@@ -273,18 +304,18 @@ mod world {
         }
     }
 
-    /// PORT-STUB: `src/world/gen/generator.zig` `Dimension`, with the same
-    /// discriminant values.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    #[repr(i8)]
-    pub enum Dimension {
-        Overworld = 0,
-        Nether = -1,
-    }
+    /// `src/world/gen/generator.zig` `Dimension` now lives in `rosebed-core`
+    /// (already a dependency), so the shim re-exports the canonical enum
+    /// instead of carrying a copy.
+    pub use rosebed_core::world::dimension::Dimension;
 
-    /// PORT-STUB: `src/world/gen/generator.zig` `Generator`. `generate_shape`
-    /// uses rosebed-core's ported Perlin noise for a smooth heightmap instead
-    /// of `TerrainGenerator`.
+    /// PORT-STUB: `src/world/gen/generator.zig` `Generator`, now ported as
+    /// `rosebed_terrain::generator::Generator`; kept for the package cycle
+    /// (`rosebed-terrain` -> `rosebed-block` -> `rosebed-assets` ->
+    /// `rosebed-tools`). `generate_shape` uses
+    /// rosebed-core's ported Perlin noise for a smooth heightmap instead of
+    /// `TerrainGenerator`, whose entry points are also typed over
+    /// rosebed-terrain's own shim `Chunk`/`World`.
     pub struct Generator {
         dimension: Dimension,
         seed: i64,
@@ -341,8 +372,11 @@ mod world {
         }
     }
 
-    /// PORT-STUB: `src/world/World.zig`, reduced to the chunk map, the cached
-    /// chunk lookup, `ensureDecorated` and `getBlock`.
+    /// PORT-STUB: `src/world/World.zig`, now ported as
+    /// `rosebed_world::world::World`; reduced to the chunk map, the cached
+    /// chunk lookup, `ensureDecorated` and `getBlock`, and kept for the
+    /// package cycle (`rosebed-world` -> `rosebed-assets` ->
+    /// `rosebed-tools`).
     pub struct World {
         chunks: HashMap<(i32, i32), Chunk>,
         decorated: HashSet<(i32, i32)>,
@@ -367,8 +401,9 @@ mod world {
             self.chunks.get(&(chunk_x, chunk_z))
         }
 
-        /// PORT-STUB: no persistence and no decoration pass; a missing chunk is
-        /// shaped by the generator and then marked decorated.
+        /// PORT-STUB: the real `rosebed_world::World` handles persistence and
+        /// runs the decoration pass; this shim does neither and simply shapes a
+        /// missing chunk with the generator, then marks it decorated.
         pub fn ensure_decorated(
             &mut self,
             generator: &mut Generator,
@@ -401,8 +436,9 @@ mod world {
             )
         }
 
-        /// PORT-STUB: `JavaRandom` keeps its state private, so instead of
-        /// hashing the raw bytes of `rand` this hashes values drawn from a
+        /// PORT-STUB: `rosebed_core::world::JavaRandom` still keeps its
+        /// 48-bit seed private and exposes no raw-state accessor, so instead
+        /// of hashing the bytes of `rand` this hashes values drawn from a
         /// clone of it.
         pub fn rand_bytes(&self) -> [u8; 16] {
             let mut copy = self.rand.clone();
@@ -420,56 +456,14 @@ mod render {
 
     pub mod chunk_mesher {
         use rosebed_core::world::block_pos::BlockPos;
+        use rosebed_render_core::mesh_builder::{MeshBuilder, Vertex};
 
         use super::super::world::{Chunk, World};
 
-        /// PORT-STUB: `src/render/MeshBuilder.zig` `Vertex`.
-        #[derive(Clone, Copy, Debug)]
-        #[repr(C)]
-        pub struct Vertex {
-            pub x: f32,
-            pub y: f32,
-            pub z: f32,
-            pub u: f32,
-            pub v: f32,
-            pub color: [u8; 4],
-        }
-
-        impl Vertex {
-            /// The bytes Zig hashes with `std.mem.sliceAsBytes`; the struct has
-            /// no padding, so this is its exact in-memory layout.
-            pub fn as_bytes(&self) -> [u8; 24] {
-                let mut out = [0u8; 24];
-                out[0..4].copy_from_slice(&self.x.to_le_bytes());
-                out[4..8].copy_from_slice(&self.y.to_le_bytes());
-                out[8..12].copy_from_slice(&self.z.to_le_bytes());
-                out[12..16].copy_from_slice(&self.u.to_le_bytes());
-                out[16..20].copy_from_slice(&self.v.to_le_bytes());
-                out[20..24].copy_from_slice(&self.color);
-                out
-            }
-        }
-
-        /// PORT-STUB: `src/render/MeshBuilder.zig`.
-        #[derive(Default)]
-        pub struct MeshBuilder {
-            pub vertices: Vec<Vertex>,
-            pub indices: Vec<u32>,
-        }
-
-        impl MeshBuilder {
-            pub fn deinit(&mut self) {
-                self.vertices.clear();
-                self.indices.clear();
-            }
-
-            pub fn clear_retaining_capacity(&mut self) {
-                self.vertices.clear();
-                self.indices.clear();
-            }
-        }
-
-        /// PORT-STUB: `src/render/chunk_mesher.zig` `Mesh`.
+        /// PORT-STUB: `src/render/chunk_mesher.zig` `Mesh`, now ported as
+        /// `rosebed_chunk_mesher::chunk_mesher::Mesh`; kept for the package
+        /// cycle (`rosebed-chunk-mesher` -> `rosebed-world` ->
+        /// `rosebed-assets` -> `rosebed-tools`).
         #[derive(Default)]
         pub struct Mesh {
             pub solid: MeshBuilder,
@@ -488,21 +482,30 @@ mod render {
             }
         }
 
-        /// PORT-STUB: `Colorizer` - only `.untinted` is named by the benchmark.
+        /// PORT-STUB: `Colorizer`, now ported as
+        /// `rosebed_render_gl::colorizer::Colorizer` (only `.untinted` is
+        /// named by the benchmark); kept for the package cycle
+        /// (`rosebed-render-gl` -> `rosebed-assets` -> `rosebed-tools`).
         #[derive(Clone, Copy)]
         pub enum Colorizer {
             Untinted,
         }
 
-        /// PORT-STUB: `Options` - only `smooth` and `fancy` are set.
+        /// PORT-STUB: `Options`, now
+        /// `rosebed_chunk_mesher::chunk_mesher::Options` (only `smooth` and
+        /// `fancy` are set); kept for the package cycle.
         #[derive(Clone, Copy, Default)]
         pub struct Options {
             pub smooth: bool,
             pub fancy: bool,
         }
 
-        /// PORT-STUB: a minimal face-culling mesher. It emits the top face of
-        /// every solid block with air above; brightness is a flat placeholder.
+        /// PORT-STUB: a minimal face-culling mesher. The real
+        /// `rosebed_chunk_mesher::chunk_mesher::build_into` takes the real
+        /// `rosebed_world::World` and `rosebed_chunk::Chunk`, which this tool
+        /// cannot depend on because of the package cycle. It emits the top
+        /// face of every solid block with air above; brightness is a flat
+        /// placeholder.
         pub fn build_into(
             mesh: &mut Mesh,
             world_map: &World,
@@ -558,12 +561,18 @@ mod game {
 
     use super::world;
 
-    /// PORT-STUB: `src/game/Entity.zig` - only the id field `enter` assigns.
+    /// PORT-STUB: `src/game/Entity.zig` - now ported as
+    /// `rosebed_entity::entity::Entity`; only the id field `enter` assigns is
+    /// needed. Kept for the package cycle (`rosebed-entity` ->
+    /// `rosebed-world` -> `rosebed-assets` -> `rosebed-tools`).
     pub struct EntityBase {
         pub id: u32,
     }
 
-    /// PORT-STUB: `src/game/Player.zig` - only `spawn`.
+    /// PORT-STUB: `src/game/Player.zig` - now ported as
+    /// `rosebed_player::player::Player`; only `spawn` is needed. Kept for the
+    /// package cycle (`rosebed-player` -> `rosebed-assets` ->
+    /// `rosebed-tools`).
     pub struct Player {
         pub base: EntityBase,
         pub position: Vec3,
@@ -578,15 +587,20 @@ mod game {
         }
     }
 
-    /// PORT-STUB: `src/game/Entities.zig` - only the mob list and id counter.
+    /// PORT-STUB: `src/game/Entities.zig` - now ported as
+    /// `rosebed_entities::entities::Entities`; only the mob list and id
+    /// counter are needed. Kept for the package cycle (`rosebed-entities` ->
+    /// `rosebed-assets` -> `rosebed-tools`).
     #[derive(Default)]
     pub struct Entities {
         pub mobs: Vec<Mob>,
         next_id: u32,
     }
 
-    /// PORT-STUB: `src/game/Entities.zig` `Mob`; `mob.Id` is reduced to its tag
-    /// byte.
+    /// PORT-STUB: `src/game/Entities.zig` `Mob`, now
+    /// `rosebed_entities::entities::Mob`, whose `type_id` is
+    /// `rosebed_mobs::mob::Id` (`u16`); the shim reduces it to its tag byte.
+    /// Kept for the package cycle.
     pub struct Mob {
         pub type_id: u8,
     }
@@ -603,8 +617,11 @@ mod game {
         }
     }
 
-    /// PORT-STUB: `src/game/Level.zig` - only the fields and methods the
-    /// benchmark drives. Occupants are kept as ids because the Zig code stores
+    /// PORT-STUB: `src/game/Level.zig` - now ported as
+    /// `rosebed_level::level::Level`; only the fields and methods the
+    /// benchmark drives are mirrored. Kept for the package cycle
+    /// (`rosebed-level` -> `rosebed-world` -> `rosebed-assets` ->
+    /// `rosebed-tools`). Occupants are kept as ids because the Zig code stores
     /// pointers to the players.
     pub struct Level {
         pub world_map: world::World,
@@ -627,7 +644,8 @@ mod game {
             }
         }
 
-        /// PORT-STUB: the entity IO/probe wiring needs the full `Entities`.
+        /// PORT-STUB: the entity IO/probe wiring needs the full `Entities`;
+        /// the real `rosebed_level::level::Level::attach` installs them.
         pub fn attach(&mut self) {}
 
         pub fn enter(&mut self, player: &mut Player) -> Result<(), super::Error> {
@@ -636,9 +654,10 @@ mod game {
             Ok(())
         }
 
-        /// PORT-STUB: the real tick is the whole world/entity simulation. This
-        /// advances the RNG, occasionally adds a mob and records the mob count
-        /// in the scratch buffer, so the benchmark still has state to hash.
+        /// PORT-STUB: the real tick is the whole world/entity simulation, now
+        /// `rosebed_level::level::Level::tick`. This advances the RNG,
+        /// occasionally adds a mob and records the mob count in the scratch
+        /// buffer, so the benchmark still has state to hash.
         pub fn tick(&mut self, scratch: &mut Vec<u8>) -> Result<(), super::Error> {
             self.tick_count += 1;
             let roll = self.world_map.rand.next_int_bound(4);
@@ -691,7 +710,7 @@ mod tests {
 
     #[test]
     fn vertex_bytes_match_the_no_padding_layout() {
-        let vertex = render::chunk_mesher::Vertex {
+        let vertex = Vertex {
             x: 1.0,
             y: 2.0,
             z: 3.0,
@@ -699,10 +718,22 @@ mod tests {
             v: 5.0,
             color: [6, 7, 8, 9],
         };
-        assert_eq!(std::mem::size_of::<render::chunk_mesher::Vertex>(), 24);
-        let bytes = vertex.as_bytes();
+        assert_eq!(std::mem::size_of::<Vertex>(), 24);
+        let bytes = vertex_bytes(&vertex);
         assert_eq!(bytes[0..4], 1.0f32.to_le_bytes());
         assert_eq!(bytes[20..24], [6, 7, 8, 9]);
+    }
+
+    #[test]
+    fn rand_bytes_is_deterministic_and_leaves_the_random_untouched() {
+        let mut world_map = world::World::init();
+        world_map.rand = rosebed_core::world::JavaRandom::new(7);
+        let first = world_map.rand_bytes();
+        assert_eq!(first, world_map.rand_bytes());
+
+        let mut other = world::World::init();
+        other.rand = rosebed_core::world::JavaRandom::new(8);
+        assert_ne!(first, other.rand_bytes());
     }
 
     #[test]

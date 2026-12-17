@@ -3,7 +3,9 @@
 // neighbour logic that `piston.zig` and `rail.zig` (and their tests) drive.
 // The remaining arms (torch/repeater ticking, doors, trapdoors, dispensers and
 // notes) need world machinery this shim does not carry; the full port lives in
-// `rosebed-redstone`, bound to its own `World` shim.
+// `rosebed-redstone`, which drives a wrapper over the real
+// `rosebed-world::World` (and `rosebed-world` depends on this crate, so it
+// cannot be pulled in here).
 
 use std::cell::Cell;
 
@@ -498,8 +500,9 @@ pub fn on_neighbor_change(world_map: &mut World, pos: BlockPos, source: Block) {
         Block::redstone_wire => update_and_propagate_current_strength(world_map, pos),
         // PORT-STUB: the torch/repeater scheduling, door, trapdoor, dispenser
         // and note-block arms are omitted. They need the shim World to carry
-        // a scheduled-update queue, entity probes and tile entities;
-        // `rosebed-redstone` ports them against its own World.
+        // a scheduled-update queue, entity probes and typed tile entities;
+        // `rosebed-redstone` ports them against its wrapper over
+        // `rosebed-world::World`.
         Block::rail | Block::rail_powered | Block::rail_detector => {
             rail_neighbor_change(world_map, pos, id, source)
         }
@@ -679,8 +682,6 @@ mod tests {
 
     use crate::block_shim::Block;
     use crate::testing_shim::flat_world;
-
-    use super::*;
 
     #[test]
     fn a_redstone_torch_powers_adjacent_wire_and_removing_it_drains_it() {

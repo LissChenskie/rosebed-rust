@@ -1,6 +1,6 @@
 //! Local helpers for the facilities the tools use that Rust's std does not
-//! provide (or that belong to rosebed subsystems not ported yet). The HTTP,
-//! JSON, ZIP and hash modules wrap well-known crates; `delete_tree` mirrors
+//! provide (HTTP, JSON, ZIP and cryptographic hashes, which the Zig tools get
+//! from `std`). The modules wrap well-known crates; `delete_tree` mirrors
 //! `std.Io.Dir.deleteTree`.
 
 use std::fs;

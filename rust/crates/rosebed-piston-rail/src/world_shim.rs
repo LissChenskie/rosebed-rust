@@ -1,10 +1,12 @@
 // PORT-STUB: Local extraction of `src/world/World.zig` covering exactly the
 // block access, notification and piston-machinery paths that `piston.zig` and
 // `rail.zig` (and their tests) drive. `rosebed-world` is the full port, but its
-// `World` routes rail, redstone, leaf-decay and TNT through no-op behavior
-// shims and stores piston state in a different type, so the piston and rail
-// logic here keeps its own minimal World. Lighting, entities, persistence,
-// sound sinks and render hooks are not modelled.
+// `World` still routes rail, redstone, leaf-decay, portal and TNT through
+// no-op behavior shims, and it depends on this crate for the moving-piston
+// tile state (see `rosebed_world::tile_shims::piston`), so this crate cannot
+// depend on it back. The piston and rail logic here therefore keeps its own
+// minimal World. Lighting, entities, persistence, sound sinks and render
+// hooks are not modelled.
 
 use std::collections::{HashMap, HashSet};
 
@@ -44,8 +46,8 @@ pub struct PistonShove {
 
 /// PORT-STUB: subset of `World`. The allocator is dropped (Rust collections own
 /// their storage), and the tile-entity maps keep only the `contains` lookups
-/// `piston.hasTileEntity` performs (the full `World` stores the tile entities
-/// themselves).
+/// `piston.hasTileEntity` performs (the full `World` keeps the typed furnace,
+/// sign, chest, dispenser, ... states themselves).
 pub struct World {
     pub chunks: HashMap<ChunkCoord, Box<Chunk>>,
     pub changed: Vec<BlockPos>,
@@ -190,7 +192,8 @@ impl World {
     pub fn mark_changed(&mut self, pos: BlockPos) {
         self.changed.push(pos);
         // PORT-STUB: the render `access.markBlockNeedsUpdate` hook is omitted;
-        // this shim has no renderer attached.
+        // this shim has no renderer attached (`rosebed-world` carries an
+        // optional `Access` sink for it).
     }
 
     /// From `World.setBlockWithNotify`.
@@ -225,8 +228,10 @@ impl World {
         self.get_chunk_mut(chunk_x, chunk_z)
             .unwrap()
             .set_block_metadata(local_x, y, local_z, meta);
-        // PORT-STUB: `leaf_decay.onBlockRemoved` is omitted; the real port
-        // (`rosebed-leaf-decay`) is bound to its own World shim.
+        // PORT-STUB: `leaf_decay.onBlockRemoved` is omitted; `rosebed-world`
+        // calls its own no-op leaf-decay shim here, and the real port
+        // (`rosebed-leaf-decay`) is typed to its local `World` double, not a
+        // shared trait.
         self.on_block_added(pos, id);
         self.notify_block_change(pos);
     }
@@ -269,10 +274,10 @@ impl World {
     /// From `World.onNeighborBlockChange` (only the redstone hook is kept).
     fn on_neighbor_block_change(&mut self, pos: BlockPos, source: Block) {
         // PORT-STUB: the fluid, falling-block, TNT and block_update hooks are
-        // omitted. `rosebed-fluid` is trait-based, but driving it needs a
-        // scheduled-update queue this shim does not have; the other ports
-        // (`rosebed-block-update`, `rosebed-bed-tnt`) are bound to their own
-        // World representations.
+        // omitted. `rosebed-fluid` is trait-based (`FluidWorld`), but this shim
+        // has no scheduled-update queue, sky flag or fizz sound to drive it
+        // (`rosebed-world` runs it for real); `rosebed-block-update` and
+        // `rosebed-bed-tnt` are bound to their own `World` containers.
         redstone_shim::on_neighbor_change(self, pos, source);
     }
 
@@ -280,8 +285,10 @@ impl World {
     /// are kept).
     fn on_block_added(&mut self, pos: BlockPos, id: Block) {
         // PORT-STUB: the fire/portal, liquid, falling block and TNT hooks are
-        // omitted; their ports are bound to their own World representations
-        // (or need a scheduled-update queue this shim does not have).
+        // omitted; `rosebed-nether`'s portal, `rosebed-block-update`'s falling
+        // blocks and `rosebed-bed-tnt`'s TNT are bound to their own `World`
+        // containers, and the liquid hook needs the scheduled-update queue
+        // this shim does not have.
         if id == Block::dispenser {
             let facing = self.dispenser_default_facing(pos);
             self.set_block_metadata_with_notify(pos, facing);

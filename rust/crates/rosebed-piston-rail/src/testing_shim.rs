@@ -1,7 +1,8 @@
 // PORT-STUB: Local extraction of `src/world/testing.zig`: the flat test world
-// `piston.zig` and `rail.zig` build their tests on. The ports elsewhere
-// (`rosebed-chunk-view::testing`, `rosebed-tiles::shims`) build their own shim
-// `World` types, so this crate keeps its own builder for its `World`.
+// `piston.zig` and `rail.zig` build their tests on. The ports elsewhere build
+// different `World` types (`rosebed-chunk-view::testing` returns
+// `rosebed-world`'s `World`; `rosebed-tiles::shims::testing` keeps its own
+// shim `World`), so this crate keeps its own builder for its `World`.
 
 use crate::block_shim::Block;
 use crate::world_shim::World;

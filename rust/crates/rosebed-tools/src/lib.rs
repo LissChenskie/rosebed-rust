@@ -1,8 +1,10 @@
 //! Rust port of rosebed's developer tools (`tools/`).
 //!
 //! Each module mirrors one Zig file operation for operation. Where a tool
-//! reaches into a subsystem that has not been ported yet, the smallest local
-//! stand-in lives next to the code that needs it and is marked `PORT-STUB`.
+//! needs a rosebed subsystem this crate cannot depend on (the world-side
+//! crates reach `rosebed-assets`, which optionally depends back on this one),
+//! the smallest local stand-in lives next to the code that needs it and is
+//! marked `PORT-STUB`.
 
 pub mod bench;
 pub mod fetch_assets;
