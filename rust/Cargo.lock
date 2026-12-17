@@ -251,6 +251,7 @@ name = "rosebed-animals"
 version = "0.1.0"
 dependencies = [
  "rosebed-animal",
+ "rosebed-assets",
  "rosebed-block",
  "rosebed-chunk",
  "rosebed-core",
@@ -791,6 +792,7 @@ dependencies = [
 name = "rosebed-monsters"
 version = "0.1.0"
 dependencies = [
+ "rosebed-assets",
  "rosebed-block",
  "rosebed-chunk",
  "rosebed-core",
@@ -808,6 +810,7 @@ name = "rosebed-monsters-rare"
 version = "0.1.0"
 dependencies = [
  "rosebed-animal",
+ "rosebed-assets",
  "rosebed-block",
  "rosebed-chunk",
  "rosebed-core",

@@ -3530,35 +3530,57 @@ pub mod shim {
     #![allow(unused_imports, dead_code)]
 
     pub mod assets {
-        //! The real `Sound` handle of `rosebed-world`'s asset adapter, plus
-        //! the sound keys `Entities.zig` names. There is no dedicated assets
-        //! crate yet, so the keys are declared here.
+        //! Adapter over the generated `rosebed-assets` registry for
+        //! `Entities.zig`'s `assets` import.
+        //!
+        //! `rosebed-assets` embeds `rust/assets/` and generates the same
+        //! nested module tree the Zig build wrote to `src/assets/root.zig`,
+        //! including the grouped `sounds.<group>.<name>` entries of type
+        //! [`rosebed_assets::Sound`] (`Sound { key, variants }`).
+        //!
+        //! The manager only hands the key to `World`'s `SoundSink`, whose
+        //! callback takes `rosebed-world`'s key-only [`Sound`], so each
+        //! constant below adapts a generated registry entry to that shape;
+        //! the audio variants stay with `rosebed-assets`. The historical
+        //! upper-case names are kept as aliases next to the generated
+        //! lower-case re-exports.
 
+        pub use rosebed_assets::{Asset, IS_STUB};
         pub use rosebed_world::assets_shim::Sound;
 
         pub mod sounds {
-            use super::Sound;
-
             pub mod random {
-                use super::Sound;
-                pub const SPLASH: Sound = Sound { key: "random/splash" };
-                pub const DRR: Sound = Sound { key: "random/drr" };
-                pub const POP: Sound = Sound { key: "random/pop" };
-                pub const EXPLODE: Sound = Sound { key: "random/explode" };
+                pub use rosebed_assets::sounds::random::*;
+
+                use crate::entities::shim::assets::Sound;
+
+                pub const SPLASH: Sound = Sound::from_asset(rosebed_assets::sounds::random::splash);
+                pub const DRR: Sound = Sound::from_asset(rosebed_assets::sounds::random::drr);
+                pub const POP: Sound = Sound::from_asset(rosebed_assets::sounds::random::pop);
+                pub const EXPLODE: Sound = Sound::from_asset(rosebed_assets::sounds::random::explode);
             }
 
             pub mod ambient {
                 pub mod weather {
-                    use super::super::super::Sound;
-                    pub const THUNDER: Sound = Sound { key: "ambient/weather/thunder" };
+                    pub use rosebed_assets::sounds::ambient::weather::*;
+
+                    use crate::entities::shim::assets::Sound;
+
+                    pub const THUNDER: Sound =
+                        Sound::from_asset(rosebed_assets::sounds::ambient::weather::thunder);
                 }
             }
 
             pub mod mob {
                 pub mod ghast {
-                    use super::super::super::Sound;
-                    pub const CHARGE: Sound = Sound { key: "mob/ghast/charge" };
-                    pub const FIREBALL: Sound = Sound { key: "mob/ghast/fireball" };
+                    pub use rosebed_assets::sounds::mob::ghast::*;
+
+                    use crate::entities::shim::assets::Sound;
+
+                    pub const CHARGE: Sound =
+                        Sound::from_asset(rosebed_assets::sounds::mob::ghast::charge);
+                    pub const FIREBALL: Sound =
+                        Sound::from_asset(rosebed_assets::sounds::mob::ghast::fireball);
                 }
             }
         }
