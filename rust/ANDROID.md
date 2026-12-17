@@ -58,3 +58,13 @@ rust-android:
 Until the client binary exists this job would build nothing, so it is not
 committed yet. The existing `android` job keeps building the APK from the
 Zig sources in the meantime.
+
+## Status
+
+The manual `rust-android` workflow now builds the APK successfully in
+GitHub Actions: `cargo ndk` produces `libmain.so`, the packaging script
+signs it, and the `rosebed-rust-android` artifact is uploaded
+(first green run: actions run 49962695640, ~4.1 MB APK). The client itself
+is still a partial port: several world/game/render shims and placeholder
+assets remain, so the APK is the real Rust client but not yet the complete
+game.
