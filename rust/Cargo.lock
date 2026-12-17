@@ -1045,6 +1045,7 @@ dependencies = [
 name = "rosebed-tiles"
 version = "0.1.0"
 dependencies = [
+ "rosebed-assets",
  "rosebed-core",
 ]
 

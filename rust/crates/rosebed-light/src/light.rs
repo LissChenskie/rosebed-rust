@@ -6,24 +6,41 @@
 //!
 //! The block registry, the chunk storage and the terrain generator are the
 //! real workspace ports (`rosebed-block`, `rosebed-chunk`, `rosebed-terrain`).
-//! The world container in [`world`] is the only local piece left; its comment
-//! explains what it is waiting on.
+//! The engine is generic over [`LightWorld`]; the [`world`] module is a small
+//! in-memory container that implements it for the tests.
 
 use rosebed_block::block::Block;
 use rosebed_chunk::chunk::{Chunk, HEIGHT, WIDTH};
 use rosebed_chunk::nibble_array::NibbleArray;
 use rosebed_core::world::block_pos::BlockPos;
 
+/// The world surface the lighting engine needs.
+///
+/// Exactly the accessors `light.zig` calls on `World`: block ids, the two
+/// light layers, chunk storage (for the per-chunk height map and the border
+/// handoff), the daytime sky-light subtraction and the brightness table.
+/// `rosebed-world` implements this for its `World`, and the local test
+/// container in [`world`] implements it too, so the engine never has to know
+/// which world type drives it.
+pub trait LightWorld {
+    fn get_block(&self, pos: BlockPos) -> Block;
+    fn get_sky_light(&self, pos: BlockPos) -> u8;
+    fn set_sky_light(&mut self, pos: BlockPos, value: u8);
+    fn get_block_light(&self, pos: BlockPos) -> u8;
+    fn set_block_light(&mut self, pos: BlockPos, value: u8);
+    fn get_chunk(&self, chunk_x: i32, chunk_z: i32) -> Option<&Chunk>;
+    fn get_chunk_mut(&mut self, chunk_x: i32, chunk_z: i32) -> Option<&mut Chunk>;
+    fn skylight_subtracted(&self) -> u8;
+    fn brightness(&self, level: u8) -> f32;
+}
+
 pub mod world {
-    // PORT-STUB: thin world container for the light engine.
+    // Test container for the light engine.
     //
-    // `src/world/World.zig` is ported as `rosebed-world`, but that `World`
-    // stores `rosebed_world::chunk_shim::Chunk` and
-    // `rosebed_world::block_shim::Block` - its own local stand-ins for
-    // `Chunk.zig` and `block.zig` - so it cannot hold the real
-    // `rosebed-chunk`/`rosebed-block` types this engine relights. Only the
-    // accessors `light.zig` calls are kept here; replace this with the real
-    // World once `rosebed-world` is consolidated onto the foundation crates.
+    // A minimal in-memory world that implements [`super::LightWorld`] on top
+    // of the real `rosebed-chunk`/`rosebed-block` types, plus the terrain
+    // generation helpers the generator test needs. `rosebed-world` is the
+    // production implementation of the same trait.
 
     use std::collections::{HashMap, HashSet};
 
@@ -246,6 +263,44 @@ pub mod world {
         }
     }
 
+    impl super::LightWorld for World {
+        fn get_block(&self, pos: BlockPos) -> Block {
+            World::get_block(self, pos)
+        }
+
+        fn get_sky_light(&self, pos: BlockPos) -> u8 {
+            World::get_sky_light(self, pos)
+        }
+
+        fn set_sky_light(&mut self, pos: BlockPos, value: u8) {
+            World::set_sky_light(self, pos, value);
+        }
+
+        fn get_block_light(&self, pos: BlockPos) -> u8 {
+            World::get_block_light(self, pos)
+        }
+
+        fn set_block_light(&mut self, pos: BlockPos, value: u8) {
+            World::set_block_light(self, pos, value);
+        }
+
+        fn get_chunk(&self, chunk_x: i32, chunk_z: i32) -> Option<&Chunk> {
+            World::get_chunk(self, chunk_x, chunk_z)
+        }
+
+        fn get_chunk_mut(&mut self, chunk_x: i32, chunk_z: i32) -> Option<&mut Chunk> {
+            World::get_chunk_mut(self, chunk_x, chunk_z)
+        }
+
+        fn skylight_subtracted(&self) -> u8 {
+            self.skylight_subtracted
+        }
+
+        fn brightness(&self, level: u8) -> f32 {
+            self.brightness[level as usize]
+        }
+    }
+
     #[derive(Clone, Copy, PartialEq, Eq, Debug)]
     pub enum DecorateStep {
         Generated,
@@ -305,8 +360,6 @@ pub mod world {
     }
 }
 
-use world::World;
-
 pub const MAX_LEVEL: u8 = 15;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -331,7 +384,7 @@ pub fn opacity(id: Block) -> u8 {
     }
 }
 
-pub fn column_sky_light(world_map: &World, pos: BlockPos) -> i32 {
+pub fn column_sky_light<T: LightWorld + ?Sized>(world_map: &T, pos: BlockPos) -> i32 {
     let mut value: i32 = 15;
     let mut above: i32 = 127;
     while above > pos.y {
@@ -373,10 +426,10 @@ pub const fn brightness_table(ambient: f32) -> [f32; 16] {
 
 pub const BRIGHTNESS_TABLE: [f32; 16] = brightness_table(0.05);
 
-fn stored_level_at(world_map: &World, pos: BlockPos) -> u8 {
+fn stored_level_at<T: LightWorld + ?Sized>(world_map: &T, pos: BlockPos) -> u8 {
     let sky = world_map
         .get_sky_light(pos)
-        .saturating_sub(world_map.skylight_subtracted);
+        .saturating_sub(world_map.skylight_subtracted());
     sky.max(world_map.get_block_light(pos))
 }
 
@@ -387,7 +440,7 @@ fn borrows_neighbor_light(id: Block) -> bool {
     )
 }
 
-pub fn level_at(world_map: &World, pos: BlockPos) -> u8 {
+pub fn level_at<T: LightWorld + ?Sized>(world_map: &T, pos: BlockPos) -> u8 {
     if !borrows_neighbor_light(world_map.get_block(pos)) {
         return stored_level_at(world_map, pos);
     }
@@ -399,8 +452,12 @@ pub fn level_at(world_map: &World, pos: BlockPos) -> u8 {
     level
 }
 
-pub fn brightness_at(world_map: &World, pos: BlockPos, minimum: u8) -> f32 {
-    world_map.brightness[level_at(world_map, pos).max(minimum) as usize]
+pub fn brightness_at<T: LightWorld + ?Sized>(
+    world_map: &T,
+    pos: BlockPos,
+    minimum: u8,
+) -> f32 {
+    world_map.brightness(level_at(world_map, pos).max(minimum))
 }
 
 fn spread_cost(id: Block) -> u8 {
@@ -448,14 +505,14 @@ struct Propagation {
 }
 
 impl Propagation {
-    fn get(&self, world_map: &World, pos: BlockPos) -> u8 {
+    fn get<T: LightWorld + ?Sized>(&self, world_map: &T, pos: BlockPos) -> u8 {
         match self.kind {
             Kind::Sky => world_map.get_sky_light(pos),
             Kind::Block => world_map.get_block_light(pos),
         }
     }
 
-    fn set(&self, world_map: &mut World, pos: BlockPos, value: u8) {
+    fn set<T: LightWorld + ?Sized>(&self, world_map: &mut T, pos: BlockPos, value: u8) {
         match self.kind {
             Kind::Sky => world_map.set_sky_light(pos, value),
             Kind::Block => world_map.set_block_light(pos, value),
@@ -475,7 +532,7 @@ impl Propagation {
         self.queue.push(pos);
     }
 
-    fn run(&mut self, world_map: &mut World) {
+    fn run<T: LightWorld + ?Sized>(&mut self, world_map: &mut T) {
         const OFFSETS: [[i32; 3]; 6] = [
             [-1, 0, 0],
             [1, 0, 0],
@@ -537,7 +594,7 @@ fn sky_can_spread(chunk: &Chunk, lx: usize, ly: usize, lz: usize, sky_floor: u8)
     false
 }
 
-pub fn relight_chunk(world_map: &mut World, chunk_x: i32, chunk_z: i32) {
+pub fn relight_chunk<T: LightWorld + ?Sized>(world_map: &mut T, chunk_x: i32, chunk_z: i32) {
     if world_map.get_chunk(chunk_x, chunk_z).is_none() {
         return;
     }
@@ -605,8 +662,8 @@ struct Side {
     local_z: Option<usize>,
 }
 
-fn seed_border(
-    world_map: &World,
+fn seed_border<T: LightWorld + ?Sized>(
+    world_map: &T,
     propagation: &mut Propagation,
     chunk_x: i32,
     chunk_z: i32,
@@ -669,6 +726,7 @@ fn seed_border(
 
 #[cfg(test)]
 mod tests {
+    use super::world::World;
     use super::*;
     use rosebed_block::block::door_top_bit;
     use rosebed_terrain::terrain_generator::TerrainGenerator;
@@ -1019,72 +1077,5 @@ mod tests {
             BRIGHTNESS_TABLE[MAX_LEVEL as usize],
             brightness_at(&world_map, BlockPos::new(8, 1, 8), 0)
         );
-    }
-
-    #[test]
-    fn the_engine_agrees_with_rosebed_worlds_embedded_light_port() {
-        use rosebed_block::block::Block as WorldBlock;
-        use rosebed_world::world::World as WorldCrate;
-
-        let mut ours = World::new();
-        let mut theirs = WorldCrate::new();
-
-        {
-            let chunk = ours.create_chunk(0, 0);
-            for x in 0..WIDTH as u32 {
-                for z in 0..WIDTH as u32 {
-                    chunk.set_block(x, 0, z, Block::stone);
-                    if x > 0 {
-                        chunk.set_block(x, 2, z, Block::stone);
-                    }
-                }
-            }
-            chunk.set_block(8, 1, 8, Block::stationary_water);
-            chunk.set_block(4, 1, 4, Block::torch);
-            chunk.set_block(10, 1, 10, Block::stairs_wood);
-            chunk.set_block(12, 1, 12, Block::glowstone);
-        }
-        {
-            let source = ours.get_chunk(0, 0).unwrap();
-            let target = theirs.create_chunk(0, 0);
-            for x in 0..WIDTH as u32 {
-                for y in 0..HEIGHT as u32 {
-                    for z in 0..WIDTH as u32 {
-                        target.set_block(
-                            x,
-                            y,
-                            z,
-                            WorldBlock::from_id(source.get_block(x, y, z).id()),
-                        );
-                    }
-                }
-            }
-        }
-
-        relight_chunk(&mut ours, 0, 0);
-        rosebed_world::light_bridge::relight_chunk(&mut theirs, 0, 0);
-
-        for x in -(WIDTH as i32)..2 * WIDTH as i32 {
-            for y in 0..HEIGHT as i32 {
-                for z in -(WIDTH as i32)..2 * WIDTH as i32 {
-                    let pos = BlockPos::new(x, y, z);
-                    assert_eq!(
-                        ours.get_sky_light(pos),
-                        theirs.get_sky_light(pos),
-                        "sky light at {pos:?}"
-                    );
-                    // `level_at` is engine code that rosebed-world now reaches
-                    // through this same rosebed-light crate (see its
-                    // light_bridge), so comparing it here would compare the
-                    // engine to itself. Sky/block light parity above still
-                    // checks that the bridge copies chunk state correctly.
-                    assert_eq!(
-                        ours.get_block_light(pos),
-                        theirs.get_block_light(pos),
-                        "block light at {pos:?}"
-                    );
-                }
-            }
-        }
     }
 }

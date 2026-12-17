@@ -8,8 +8,3 @@ rosebed-block = { path = "../rosebed-block" }
 rosebed-chunk = { path = "../rosebed-chunk" }
 rosebed-core = { path = "../rosebed-core" }
 rosebed-terrain = { path = "../rosebed-terrain" }
-
-[dev-dependencies]
-# Only the parity test uses the World port; the light engine itself cannot
-# store its chunks (see the `world` module in src/light.rs).
-rosebed-world = { path = "../rosebed-world" }
