@@ -15790,4 +15790,122 @@ mod tests {
         // res is 1200x540 at factor 2: five buttons, each two quads.
         assert!(gl.draws[2] >= 5 * 2 * 6);
     }
+
+    #[test]
+    fn the_settings_model_bridges_every_field_to_the_ported_one() {
+        use rosebed_settings::settings as real;
+
+        let mut local = game::Settings::default();
+        local.music_volume = 0.25;
+        local.sound_volume = 0.5;
+        local.sensitivity = 0.75;
+        local.invert_mouse = true;
+        local.difficulty = game::Difficulty::Hard;
+        local.fancy_graphics = false;
+        local.render_distance = game::RenderDistance::tiny;
+        local.ambient_occlusion = false;
+        local.framerate_limit = game::FramerateLimit::power_saver;
+        local.anaglyph = true;
+        local.view_bobbing = false;
+        local.gui_scale = game::GuiScale::large;
+        local.advanced_opengl = true;
+        local.texture_filtering = game::TextureFiltering::anisotropic_16x;
+        local.fullscreen = true;
+        local.auto_jump = false;
+        local.touch_scheme = game::TouchScheme::dpad;
+        local.touch_buttons = game::TouchButtons::minimal;
+        local.skin = game::Name::init(b"Pack");
+        local.last_server = game::Name::init(b"example.net");
+        local.keys.set(game::Binding::fog, 123);
+
+        let ported: real::Settings = local.ported();
+
+        assert_eq!(0.25, ported.music_volume);
+        assert_eq!(0.5, ported.sound_volume);
+        assert_eq!(0.75, ported.sensitivity);
+        assert!(ported.invert_mouse);
+        assert_eq!(game::Difficulty::Hard, ported.difficulty);
+        assert!(!ported.fancy_graphics);
+        assert_eq!(real::RenderDistance::Tiny, ported.render_distance);
+        assert!(!ported.ambient_occlusion);
+        assert_eq!(real::FramerateLimit::PowerSaver, ported.framerate_limit);
+        assert!(ported.anaglyph);
+        assert!(!ported.view_bobbing);
+        assert_eq!(real::GuiScale::Large, ported.gui_scale);
+        assert!(ported.advanced_opengl);
+        assert_eq!(real::TextureFiltering::Anisotropic16x, ported.texture_filtering);
+        assert!(ported.fullscreen);
+        assert!(!ported.auto_jump);
+        assert_eq!(real::TouchScheme::Dpad, ported.touch_scheme);
+        assert_eq!(real::TouchButtons::Minimal, ported.touch_buttons);
+        assert_eq!(b"Pack", ported.skin.text());
+        assert_eq!(b"example.net", ported.last_server.text());
+        assert_eq!(123, ported.keys.get(real::Binding::Fog));
+
+        // Every app binding maps to a distinct ported binding.
+        for binding in [
+            game::Binding::forward,
+            game::Binding::left,
+            game::Binding::back,
+            game::Binding::right,
+            game::Binding::jump,
+            game::Binding::sneak,
+            game::Binding::drop,
+            game::Binding::inventory,
+            game::Binding::chat,
+            game::Binding::fog,
+        ] {
+            assert_eq!(
+                binding,
+                game::Binding::from_ported(binding.ported()),
+                "binding round-trips through the ported enum"
+            );
+        }
+    }
+
+    #[test]
+    fn the_options_screen_draws_a_backdrop_buttons_and_text() {
+        use rosebed_atlas::atlas::{Atlas, TileSet};
+        use rosebed_font::font::Font;
+
+        let mut gl = RecordingGl::default();
+        let shader = rosebed_render_gl::shader::Shader::init(&mut gl, "vertex", "fragment")
+            .expect("the recording context reports a linked program");
+        let atlas = |texture| Atlas {
+            texture,
+            free_tiles: TileSet::EMPTY,
+            mip_levels: 0,
+        };
+        let mut textures = render::empty_textures();
+        textures.dirt = atlas(11);
+        textures.gui = atlas(13);
+        let font = Font {
+            texture: 14,
+            char_width: [6; 256],
+        };
+        let res = render::gui::scaled_resolution(2400.0, 1080.0, 2.0);
+        let ui = render::Ui {
+            shader,
+            textures,
+            font,
+            mouse_x: 0.0,
+            mouse_y: 0.0,
+            res,
+        };
+
+        rosebed_screens_menu::options::draw(
+            &mut gl,
+            ui,
+            game::Settings::default().ported(),
+            render::gui::Backdrop::Dirt,
+        );
+
+        // The dirt backdrop, then the button backgrounds (gui) and labels
+        // (font) in one mesh each.
+        assert_eq!(vec![11, 13, 14], gl.binds);
+        assert_eq!(3, gl.draws.len());
+        for count in &gl.draws {
+            assert!(*count > 0);
+        }
+    }
 }
