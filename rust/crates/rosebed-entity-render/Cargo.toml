@@ -11,6 +11,7 @@ rosebed-atlas = { path = "../rosebed-atlas" }
 rosebed-block = { path = "../rosebed-block" }
 rosebed-chunk = { path = "../rosebed-chunk" }
 rosebed-core = { path = "../rosebed-core" }
+rosebed-entity = { path = "../rosebed-entity" }
 rosebed-held-item = { path = "../rosebed-held-item" }
 rosebed-item = { path = "../rosebed-item" }
 rosebed-mob-model = { path = "../rosebed-mob-model" }

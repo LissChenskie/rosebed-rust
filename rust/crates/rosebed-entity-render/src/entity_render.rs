@@ -13,8 +13,11 @@ use rosebed_render_core::mesh_builder::MeshBuilder;
 #[allow(unused_imports)]
 use rosebed_render_core::mesh_testing;
 
+// The render-facing snapshots this module is typed against. Kept crate-private:
+// `crate::api` re-exports the curated public surface, so the shim tree itself
+// never becomes the crate's API.
 #[path = "shims/mod.rs"]
-mod shims;
+pub(crate) mod shims;
 
 use rosebed_atlas::atlas;
 use shims::chunk_mesher;

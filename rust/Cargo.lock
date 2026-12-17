@@ -395,6 +395,7 @@ dependencies = [
  "rosebed-debug-render",
  "rosebed-entities",
  "rosebed-entity",
+ "rosebed-font",
  "rosebed-gl",
  "rosebed-gui",
  "rosebed-held-item",
