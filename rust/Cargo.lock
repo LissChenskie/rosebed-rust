@@ -260,6 +260,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rosebed-assets"
+version = "0.1.0"
+dependencies = [
+ "rosebed-tools",
+]
+
+[[package]]
 name = "rosebed-atlas"
 version = "0.1.0"
 dependencies = [
@@ -371,10 +378,14 @@ dependencies = [
  "rosebed-gl",
  "rosebed-inventory",
  "rosebed-item",
+ "rosebed-light",
+ "rosebed-map",
  "rosebed-net",
  "rosebed-runtime",
  "rosebed-sdl3",
+ "rosebed-terrain",
  "rosebed-world",
+ "rosebed-worldgen",
 ]
 
 [[package]]
@@ -437,6 +448,7 @@ dependencies = [
  "rosebed-game-physics",
  "rosebed-inventory",
  "rosebed-item",
+ "rosebed-player",
  "rosebed-projectiles",
  "rosebed-world",
 ]
@@ -616,6 +628,7 @@ name = "rosebed-level"
 version = "0.1.0"
 dependencies = [
  "rosebed-animal",
+ "rosebed-bed-tnt",
  "rosebed-block",
  "rosebed-chunk",
  "rosebed-core",
@@ -623,6 +636,7 @@ dependencies = [
  "rosebed-game-physics",
  "rosebed-inventory",
  "rosebed-mobs",
+ "rosebed-nether",
  "rosebed-player",
  "rosebed-terrain",
  "rosebed-world",
@@ -813,10 +827,13 @@ dependencies = [
  "rosebed-gameplay",
  "rosebed-inventory",
  "rosebed-item",
+ "rosebed-mobs",
  "rosebed-net",
  "rosebed-player",
+ "rosebed-projectiles",
  "rosebed-stats",
  "rosebed-terrain",
+ "rosebed-vehicles",
  "rosebed-world",
 ]
 

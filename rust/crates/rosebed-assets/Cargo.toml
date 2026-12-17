@@ -1,0 +1,10 @@
+[package]
+name = "rosebed-assets"
+description = "Build-time embedded Minecraft Beta 1.7.3 assets for rosebed, generated from rust/assets/."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+rosebed-tools = { path = "../rosebed-tools" }
