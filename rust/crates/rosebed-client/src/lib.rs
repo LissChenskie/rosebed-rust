@@ -31,6 +31,19 @@ use rosebed_sdl3::init::{AppResult, Init};
 use rosebed_sdl3::main_callbacks::{AppMainCallbacks, run_main_callbacks};
 use rosebed_sdl3::{Error as SdlError, Result as SdlResult};
 
+/// Installs the crash diagnostics used by the Android build.
+///
+/// SDL's `SDLActivity` redirects the process stdout/stderr to logcat, so the
+/// panic message and forced backtrace below show up in `adb logcat`. Without
+/// this a Rust panic in a release build is nearly invisible.
+fn install_diagnostics() {
+    std::panic::set_hook(Box::new(|info| {
+        eprintln!("ROSEBED PANIC: {info}");
+        let backtrace = std::backtrace::Backtrace::force_capture();
+        eprintln!("ROSEBED BACKTRACE:\n{backtrace}");
+    }));
+}
+
 /// Adapter from the ported app to SDL's main-callback API.
 ///
 /// SDL owns the process and calls the four [`AppMainCallbacks`] methods; each
@@ -44,7 +57,17 @@ impl AppMainCallbacks for RosebedApp {
     fn init(&mut self, init: Init) -> SdlResult<(AppState, AppResult)> {
         // The `?` inside the app already converted SDL errors into the app's
         // own error set; turn them back for SDL's callback contract.
-        app::init(init).map_err(convert_error)
+        eprintln!("rosebed: app init starting");
+        match app::init(init) {
+            Ok((state, result)) => {
+                eprintln!("rosebed: app init ok ({result:?})");
+                Ok((state, result))
+            }
+            Err(error) => {
+                eprintln!("rosebed: app init failed: {error:?}");
+                Err(convert_error(error))
+            }
+        }
     }
 
     fn iterate(&mut self, state: &mut AppState) -> SdlResult<AppResult> {
@@ -79,7 +102,11 @@ pub fn convert_error(error: app::shim::Error) -> SdlError {
 ///
 /// Returns the process exit code SDL reports.
 pub fn run() -> i32 {
-    run_main_callbacks(RosebedApp)
+    install_diagnostics();
+    eprintln!("rosebed: run() entered");
+    let code = run_main_callbacks(RosebedApp);
+    eprintln!("rosebed: run() exited with {code}");
+    code
 }
 
 /// Native entry point Android's `SDLActivity` resolves from `libmain.so`.
@@ -97,6 +124,7 @@ pub extern "C" fn SDL_main(
     _argc: std::ffi::c_int,
     _argv: *mut *mut std::ffi::c_char,
 ) -> std::ffi::c_int {
+    eprintln!("rosebed: SDL_main entered (argc={_argc})");
     run()
 }
 
