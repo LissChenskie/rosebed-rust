@@ -11,8 +11,9 @@
 //! manager), `rosebed-player`, `rosebed-world`, `rosebed-chunk`,
 //! `rosebed-terrain` and `rosebed-game-physics`. The pieces whose real crates
 //! are still typed over their own shim families (the mob spawners, redstone,
-//! farming, portals and TNT) stay as thin adapters at the bottom of this file,
-//! each marked `// PORT-STUB:` with the exact reason.
+//! portals and TNT) stay as thin adapters at the bottom of this file, each
+//! documenting the exact reason; the farming trample and the portal fill are
+//! small enough to mirror against the real world directly.
 //!
 //! Adaptations, following the rest of the Rust port:
 //! - Allocator parameters disappear: allocation failures abort in Rust, so
@@ -166,18 +167,48 @@ impl Level {
             let local_x = pos.x.rem_euclid(width);
             let local_z = pos.z.rem_euclid(width);
 
-            columns.insert(ChunkCoord { x: chunk_x, z: chunk_z }, ());
+            columns.insert(
+                ChunkCoord {
+                    x: chunk_x,
+                    z: chunk_z,
+                },
+                (),
+            );
             if local_x == 0 {
-                columns.insert(ChunkCoord { x: chunk_x - 1, z: chunk_z }, ());
+                columns.insert(
+                    ChunkCoord {
+                        x: chunk_x - 1,
+                        z: chunk_z,
+                    },
+                    (),
+                );
             }
             if local_x == width - 1 {
-                columns.insert(ChunkCoord { x: chunk_x + 1, z: chunk_z }, ());
+                columns.insert(
+                    ChunkCoord {
+                        x: chunk_x + 1,
+                        z: chunk_z,
+                    },
+                    (),
+                );
             }
             if local_z == 0 {
-                columns.insert(ChunkCoord { x: chunk_x, z: chunk_z - 1 }, ());
+                columns.insert(
+                    ChunkCoord {
+                        x: chunk_x,
+                        z: chunk_z - 1,
+                    },
+                    (),
+                );
             }
             if local_z == width - 1 {
-                columns.insert(ChunkCoord { x: chunk_x, z: chunk_z + 1 }, ());
+                columns.insert(
+                    ChunkCoord {
+                        x: chunk_x,
+                        z: chunk_z + 1,
+                    },
+                    (),
+                );
             }
         }
         self.world_map.changed.clear();
@@ -350,10 +381,7 @@ impl Level {
             let y: i32 = position.y.floor() as i32;
             let z: i32 = position.z.floor() as i32;
 
-            let landing_empty = !self
-                .world_map
-                .get_block(BlockPos::new(x, y, z))
-                .is_solid();
+            let landing_empty = !self.world_map.get_block(BlockPos::new(x, y, z)).is_solid();
             let support_solid = !self
                 .world_map
                 .get_block(BlockPos::new(x, y - 1, z))
@@ -403,7 +431,9 @@ impl Level {
         for index in 0..self.occupants.len() {
             let player = self.occupants[index].player.clone();
             if player.borrow().sleeping {
-                let _ = player.borrow_mut().wake_up(&mut self.world_map, false, true);
+                let _ = player
+                    .borrow_mut()
+                    .wake_up(&mut self.world_map, false, true);
             }
         }
         self.world_map.weather.clear();
@@ -462,10 +492,8 @@ impl Level {
         if id != world::Block::ore_redstone && id != world::Block::ore_redstone_glowing {
             return;
         }
-        self.entities.spawn_redstone_ore_particles(
-            &mut self.world_map,
-            BlockPos::new(at[0], at[1], at[2]),
-        );
+        self.entities
+            .spawn_redstone_ore_particles(&mut self.world_map, BlockPos::new(at[0], at[1], at[2]));
         world::redstone::light_redstone_ore(
             &mut self.world_map,
             BlockPos::new(at[0], at[1], at[2]),
@@ -512,7 +540,8 @@ impl Level {
         self.drop_stale_rides();
         self.entities.tick_hooks(&mut self.world_map, &self.roster);
         self.entities.tick_arrows(&mut self.world_map, &self.roster);
-        self.entities.tick_fireballs(&mut self.world_map, &self.roster);
+        self.entities
+            .tick_fireballs(&mut self.world_map, &self.roster);
         self.entities.tick_thrown(&mut self.world_map, &self.roster);
         self.entities.tick_items(&mut self.world_map, &self.roster);
         self.entities.tick_primed(&mut self.world_map, &self.roster);
@@ -646,7 +675,14 @@ fn probe_closest_player(context: *mut (), at: Vec3, range: f64) -> Option<Vec3> 
 fn probe_any_in_box(context: *mut (), box_: Aabb, living_only: bool) -> bool {
     let this = unsafe { &mut *(context as *mut Level) };
     for occupant in &this.occupants {
-        if occupant.active && occupant.player.borrow().base.bounding_box().intersects(box_) {
+        if occupant.active
+            && occupant
+                .player
+                .borrow()
+                .base
+                .bounding_box()
+                .intersects(box_)
+        {
             return true;
         }
     }
@@ -673,8 +709,8 @@ pub mod world {
     pub use rosebed_chunk::chunk::{Chunk, HEIGHT, WIDTH};
     pub use rosebed_core::world::dimension::Dimension;
     pub use rosebed_world::world::{
-        Access, ChunkCoord, Difficulty, Dispensed, DroppedBlock, EntityIo, EntityProbe, FallingBlock,
-        PrimedTnt, World,
+        Access, ChunkCoord, Difficulty, Dispensed, DroppedBlock, EntityIo, EntityProbe,
+        FallingBlock, PrimedTnt, World,
     };
 
     /// `Chunk.width` as the signed value the chunk-coordinate math uses.
@@ -770,13 +806,66 @@ pub mod world {
     /// carries local chunk storage, entity-probe, sound-sink and dispenser
     /// types and cannot hold a `rosebed-world::World`; only
     /// `redstone::wire_connections` is generic over its `WorldView` trait and
-    /// the level does not call it. Only the two entry points Level.zig calls
-    /// are mirrored here, exactly as the previous shim did.
+    /// the level does not call it. The two entry points Level.zig calls are
+    /// mirrored here over the real world, following the real crate's bodies.
     pub mod redstone {
         use rosebed_block::block::Block;
+        use rosebed_core::math::Aabb;
         use rosebed_core::world::block_pos::BlockPos;
 
         use super::World;
+
+        const CLICK_ON_PITCH: f32 = 0.6;
+        const CLICK_OFF_PITCH: f32 = 0.5;
+
+        fn plate_probe_box(pos: BlockPos) -> Aabb {
+            let margin: f64 = 2.0 / 16.0;
+            let fx: f64 = f64::from(pos.x);
+            let fy: f64 = f64::from(pos.y);
+            let fz: f64 = f64::from(pos.z);
+            Aabb::new(
+                fx + margin,
+                fy,
+                fz + margin,
+                fx + 1.0 - margin,
+                fy + 0.25,
+                fz + 1.0 - margin,
+            )
+        }
+
+        fn plate_occupied(world_map: &World, pos: BlockPos) -> bool {
+            let Some(probe) = world_map.entity_probe else {
+                return false;
+            };
+            let box_: Aabb = plate_probe_box(pos);
+            let living_only = world_map.get_block(pos) == Block::pressure_plate_stone;
+            (probe.any_in_box)(probe.context, box_, living_only)
+        }
+
+        fn plate_settle(world_map: &mut World, pos: BlockPos) {
+            let id = world_map.get_block(pos);
+            let was_pressed = world_map.get_block_metadata(pos) == 1;
+            let pressed = plate_occupied(world_map, pos);
+
+            if pressed != was_pressed {
+                world_map.set_block_metadata_with_notify(pos, if pressed { 1 } else { 0 });
+                world_map.notify_blocks_of_neighbor_change(pos, id);
+                world_map.notify_blocks_of_neighbor_change(pos.offset(0, -1, 0), id);
+                world_map.play_switch_click(
+                    pos,
+                    0.1,
+                    if pressed {
+                        CLICK_ON_PITCH
+                    } else {
+                        CLICK_OFF_PITCH
+                    },
+                );
+            }
+
+            if pressed {
+                world_map.schedule_block_update(pos, id, id.tick_rate());
+            }
+        }
 
         pub fn on_entity_collided(world_map: &mut World, pos: BlockPos) {
             let id = world_map.get_block(pos);
@@ -786,7 +875,7 @@ pub mod world {
             if world_map.get_block_metadata(pos) == 1 {
                 return;
             }
-            world_map.set_block_metadata(pos, 1);
+            plate_settle(world_map, pos);
         }
 
         pub fn light_redstone_ore(world_map: &mut World, pos: BlockPos) {
@@ -797,16 +886,27 @@ pub mod world {
         }
     }
 
-    /// PORT-STUB: `rosebed-block-behavior`'s `farming::trample` takes its own
+    /// `rosebed-block-behavior`'s `farming::trample` takes that crate's
     /// `shims::world::World` (local chunk map and `JavaRandom`), not
-    /// `rosebed-world::World`; trampling stays a no-op exactly as it was in
-    /// the previous shim.
+    /// `rosebed-world::World`; the three lines of `src/world/farming.zig` are
+    /// mirrored here against the real world instead.
     pub mod farming {
         use rosebed_core::world::block_pos::BlockPos;
 
-        use super::World;
+        use super::{Block, World};
 
-        pub fn trample(_world_map: &mut World, _pos: BlockPos) {}
+        /// `trample_odds` from `src/world/farming.zig`.
+        const TRAMPLE_ODDS: i32 = 4;
+
+        pub fn trample(world_map: &mut World, pos: BlockPos) {
+            if world_map.get_block(pos) != Block::farmland {
+                return;
+            }
+            if world_map.rand.next_int_bound(TRAMPLE_ODDS) != 0 {
+                return;
+            }
+            world_map.set_block_with_notify(pos, Block::dirt);
+        }
     }
 
     /// PORT-STUB: `rosebed-nether`'s portal entry points take its own
@@ -858,17 +958,14 @@ pub mod world {
 
             for across in -1..=frame_width {
                 for up in -1..=frame_height {
-                    let on_frame = across == -1
-                        || across == frame_width
-                        || up == -1
-                        || up == frame_height;
-                    if (across == -1 || across == frame_width)
-                        && (up == -1 || up == frame_height)
-                    {
+                    let on_frame =
+                        across == -1 || across == frame_width || up == -1 || up == frame_height;
+                    if (across == -1 || across == frame_width) && (up == -1 || up == frame_height) {
                         continue;
                     }
 
-                    let found = block_at(world_map, pos.offset(step_x * across, up, step_z * across));
+                    let found =
+                        block_at(world_map, pos.offset(step_x * across, up, step_z * across));
                     if on_frame {
                         if found != Block::obsidian {
                             return false;
@@ -879,7 +976,7 @@ pub mod world {
                 }
             }
 
-            // PORT-STUB: `editing_blocks` is not tracked by this adapter.
+            world_map.editing_blocks = true;
             for across in 0..frame_width {
                 for up in 0..frame_height {
                     set_block_at(
@@ -889,6 +986,7 @@ pub mod world {
                     );
                 }
             }
+            world_map.editing_blocks = false;
             true
         }
     }
@@ -919,9 +1017,10 @@ pub mod entities;
 
 /// PORT-STUB: `rosebed-mobs`' `mob_spawner` ticks through its own internal
 /// shim types: `Context` needs a `Gpa`, a `&mut shim::entities::Entities`
-/// (raw-pointer mob storage over `rosebed_mobs::shim::animal::Animal`) and a
-/// `&mut JavaRandom`, none of which this hub's value-based `Entities` can
-/// provide. The context keeps the shape Level.zig passes and the body stays a
+/// (raw-pointer mob storage over `rosebed_mobs::shim::animal::Animal`), its
+/// own `shim::animal::Players` and a `&mut JavaRandom`, none of which this
+/// hub's value-based `Entities` and `rosebed_animal` player views can provide.
+/// The context keeps the fields this hub can supply and the body stays a
 /// no-op, exactly as before.
 pub mod mob_spawner {
     use rosebed_animal::animal::Players;
@@ -949,9 +1048,9 @@ pub mod spawner {
     use rosebed_animal::animal::PlayerView;
     use rosebed_world::world::World;
 
+    use super::PlayerRef;
     use super::entities::Entities;
     use super::world::Dimension;
-    use super::PlayerRef;
 
     pub fn perform_spawning(
         _entities: &mut Entities,
@@ -1194,8 +1293,7 @@ mod tests {
         assert!(stepped < world::World::TICKS_PER_DAY);
 
         level.world_map.set_time(stepped - 1);
-        level.world_map.skylight_subtracted =
-            level.world_map.calculate_skylight_subtracted(1.0);
+        level.world_map.skylight_subtracted = level.world_map.calculate_skylight_subtracted(1.0);
 
         let mut recorder = Recorder {
             blocks: Vec::new(),
@@ -1212,7 +1310,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs PrimedTnt ticking, explosions and block drops; the entity shims do not detonate"]
     fn lit_tnt_becomes_an_entity_burns_down_its_fuse_and_blows_a_hole_in_the_ground() {
         let mut level = test_level();
         let player = player_at(8.5, 1.0, 8.5);
@@ -1246,7 +1343,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs explosions to re-prime neighbouring tnt; the entity shims do not detonate"]
     fn a_stick_of_tnt_caught_in_a_blast_is_lit_rather_than_smashed() {
         let mut level = test_level();
         let player = player_at(8.5, 1.0, 8.5);
@@ -1276,10 +1372,12 @@ mod tests {
         );
         assert_eq!(1, level.entities.primed.len());
         for dropped in &level.entities.items {
-            assert!(!dropped
-                .stack
-                .id
-                .eql(inventory::ItemId::block(world::Block::tnt)));
+            assert!(
+                !dropped
+                    .stack
+                    .id
+                    .eql(inventory::ItemId::block(world::Block::tnt))
+            );
         }
         level.deinit();
     }
@@ -1304,6 +1402,40 @@ mod tests {
         assert_eq!(
             world::Block::sand,
             level.world_map.get_block(BlockPos::new(4, 1, 4))
+        );
+        level.deinit();
+    }
+
+    #[test]
+    fn walking_on_farmland_tramples_it_back_to_dirt_on_the_odds() {
+        let mut level = test_level();
+
+        let mut seed: i64 = 0;
+        while JavaRandom::new(seed).next_int_bound(4) != 0 {
+            seed += 1;
+        }
+        level
+            .world_map
+            .set_block_with_notify(BlockPos::new(8, 1, 8), world::Block::farmland);
+        level.world_map.rand = JavaRandom::new(seed);
+        level.walked_on([8, 1, 8]);
+        assert_eq!(
+            world::Block::dirt,
+            level.world_map.get_block(BlockPos::new(8, 1, 8))
+        );
+
+        let mut seed: i64 = 0;
+        while JavaRandom::new(seed).next_int_bound(4) == 0 {
+            seed += 1;
+        }
+        level
+            .world_map
+            .set_block_with_notify(BlockPos::new(8, 1, 8), world::Block::farmland);
+        level.world_map.rand = JavaRandom::new(seed);
+        level.walked_on([8, 1, 8]);
+        assert_eq!(
+            world::Block::farmland,
+            level.world_map.get_block(BlockPos::new(8, 1, 8))
         );
         level.deinit();
     }

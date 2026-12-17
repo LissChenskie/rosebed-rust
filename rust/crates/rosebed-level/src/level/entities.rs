@@ -2,17 +2,14 @@
 //!
 //! The real [`rosebed_entities::entities::Entities`] is the source of truth for
 //! this level's entity collection: items, projectiles, particles, primed TNT,
-//! boats, minecarts, hooks and the mob list all live there, and the level's
-//! spawn, lookup and tick entry points forward to it. Two pieces stay local:
+//! falling blocks, boats, minecarts, hooks and the mob list all live there, and
+//! the level's spawn, lookup and tick entry points forward to it. One piece
+//! stays local:
 //!
 //! - [`Entities::mobs`]: the real manager stores heap-pinned
 //!   `*mut shim::animal::Animal` bodies, while the ported Level code and its
 //!   tests read `entities.mobs[i].animal.base...` as a value. [`MobView`] is a
 //!   thin pointer view rebuilt from the real list after every mutation.
-//! - [`Entities::falling_blocks`]: the real `FallingBlock::tick` is a stub
-//!   that lands immediately without gravity, so the ported falling-block test
-//!   (a block falls from y=6 onto the floor) keeps the local falling
-//!   implementation.
 //!
 //! PORT-STUB: the player roster is `Rc<RefCell<rosebed_player::Player>>` while
 //! the real manager's tick entry points take `&[*mut shim::player::Player]`;
@@ -27,12 +24,11 @@ use std::ops::{Deref, DerefMut};
 use rosebed_animal::animal::{Animal, PlayerView, Players};
 use rosebed_core::math::{Aabb, Vec3};
 use rosebed_core::world::java_random::JavaRandom;
-use rosebed_core::world::nbt::{Compound, Tag};
 use rosebed_entities::entities as real;
 use rosebed_entities::entities::shim::animal::{
     Animal as ShimAnimal, PlayerView as ShimView, Players as ShimPlayers,
 };
-use rosebed_entity::entity::{Entity, Id, NO_ID};
+use rosebed_entity::entity::Id;
 use rosebed_player::player::{self, Player};
 use rosebed_world::world::{Dispensed, EntityIo, PrimedTnt, World};
 
@@ -41,59 +37,7 @@ use super::world::Block;
 use super::{BlockPos, PlayerRef};
 
 pub use rosebed_entities::entities::BoatRider;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FallingOutcome {
-    Falling,
-    Landed,
-    GaveUp,
-}
-
-#[derive(Clone, Debug)]
-pub struct FallingBlockEntity {
-    pub base: Entity,
-    pub block_id: Block,
-    pub fall_time: u32,
-}
-
-impl FallingBlockEntity {
-    pub const SIZE: f64 = 0.98;
-    const GRAVITY: f64 = 0.04;
-    const DRAG: f64 = 0.98;
-    const GIVE_UP_AFTER_TICKS: u32 = 100;
-
-    pub fn spawn(position: Vec3, block_id: Block) -> FallingBlockEntity {
-        FallingBlockEntity {
-            base: Entity::init(position, Self::SIZE, Self::SIZE),
-            block_id,
-            fall_time: 0,
-        }
-    }
-
-    /// PORT-STUB: a simplified gravity fall; the real entity moves through
-    /// the world's collision. Good enough for the block to land and turn
-    /// back into a block.
-    pub fn tick(&mut self, world_map: &World) -> FallingOutcome {
-        self.fall_time += 1;
-        self.base.motion.y -= Self::GRAVITY;
-        self.base.position.y += self.base.motion.y;
-        self.base.motion.y *= Self::DRAG;
-
-        let below = world_map.get_block(BlockPos::new(
-            self.base.position.x.floor() as i32,
-            self.base.position.y.floor() as i32 - 1,
-            self.base.position.z.floor() as i32,
-        ));
-        if below.is_solid() && self.base.motion.y <= 0.0 {
-            self.base.motion.y *= -0.5;
-            return FallingOutcome::Landed;
-        }
-        if self.fall_time > Self::GIVE_UP_AFTER_TICKS {
-            return FallingOutcome::GaveUp;
-        }
-        FallingOutcome::Falling
-    }
-}
+pub use rosebed_entities::entities::shim::falling_block::Outcome as FallingOutcome;
 
 /// A handle to one heap-pinned mob body.
 ///
@@ -138,15 +82,12 @@ pub struct MobView {
     pub animal: AnimalRef,
 }
 
-/// The real entity manager plus the two compatibility views described in the
-/// module docs.
+/// The real entity manager plus the mob view described in the module docs.
 pub struct Entities {
     /// The real manager; all entity state lives here.
     pub real: real::Entities,
     /// PORT-STUB view over `real.mobs` (see [`MobView`]).
     pub mobs: Vec<MobView>,
-    /// PORT-STUB local falling-block list (see the module docs).
-    pub falling_blocks: Vec<FallingBlockEntity>,
 }
 
 impl Default for Entities {
@@ -154,7 +95,6 @@ impl Default for Entities {
         Entities {
             real: real::Entities::new(),
             mobs: Vec::new(),
-            falling_blocks: Vec::new(),
         }
     }
 }
@@ -173,10 +113,6 @@ impl DerefMut for Entities {
     }
 }
 
-fn collect_entities(_: *mut (), _: i32, _: i32, _: &mut Vec<Tag>) {}
-
-fn restore_entity(_: *mut (), _: Compound) {}
-
 impl Entities {
     /// Rebuild the mob views after the real list changed.
     fn sync_mobs(&mut self) {
@@ -192,28 +128,16 @@ impl Entities {
 
     pub fn stamp_ids(&mut self) {
         self.real.stamp_ids();
-        for entity in &mut self.falling_blocks {
-            if entity.base.id == NO_ID {
-                entity.base.id = self.real.take_id();
-            }
-        }
     }
 
     pub fn deinit(&mut self) {
         self.real.deinit();
         self.mobs.clear();
-        self.falling_blocks.clear();
     }
 
-    /// PORT-STUB: `rosebed-world`'s entity io carries the real `rosebed_core`
-    /// NBT, while per-kind entity NBT is not ported in the entity manager.
-    /// Keep the no-op hooks the world calls.
+    /// The real manager's entity io over the real `rosebed_core` NBT.
     pub fn entity_io(&mut self) -> EntityIo {
-        EntityIo {
-            context: self as *mut Entities as *mut (),
-            collect: collect_entities,
-            restore: restore_entity,
-        }
+        self.real.entity_io()
     }
 
     pub fn any_in_box(&mut self, box_: Aabb, living_only: bool) -> bool {
@@ -225,21 +149,11 @@ impl Entities {
     }
 
     pub fn spawn_falling_block(&mut self, pos: BlockPos, block_id: Block) {
-        // PORT-STUB: the real `FallingBlock::tick` lands immediately without
-        // gravity, so the level keeps its own falling list.
-        let position = Vec3::new(pos.x as f64 + 0.5, pos.y as f64, pos.z as f64 + 0.5);
-        self.falling_blocks
-            .push(FallingBlockEntity::spawn(position, block_id));
+        self.real.spawn_falling_block(pos, block_id);
     }
 
     pub fn prime_tnt(&mut self, lit: PrimedTnt, rand: &mut JavaRandom) {
-        self.real.prime_tnt(
-            real::shim::world::PrimedTnt {
-                pos: lit.pos,
-                fuse: lit.fuse,
-            },
-            rand,
-        );
+        self.real.prime_tnt(lit, rand);
     }
 
     pub fn dispense(&mut self, shot: Dispensed, rand: &mut JavaRandom) {
