@@ -116,11 +116,10 @@ pub fn is_allowed(c: u8) -> bool {
 }
 
 // PORT-STUB: `chat.isAllowed` from `src/render/chat.zig`. Its only real port
-// lives in `rosebed-chat-hud`, a higher-level renderer that is itself meant to
-// depend on this crate (it still carries its own font shim), so importing it
-// here would invert the dependency and become a cycle once it consolidates
-// onto `rosebed-font`. `rosebed-block` has no chat rules. `Charset.address`
-// only uses this predicate.
+// lives in `rosebed-chat-hud` (`chat::is_allowed`), and that crate already
+// depends on `rosebed-font` (its `font_shim` re-exports this crate's `Font`),
+// so importing it here would be a dependency cycle. `rosebed-block` has no
+// chat rules. `Charset.address` only uses this predicate.
 fn chat_is_allowed(c: u8) -> bool {
     c >= 32 && c < 127 && c != b'`'
 }
@@ -129,7 +128,8 @@ fn chat_is_allowed(c: u8) -> bool {
 // `append_rect_color`, `shadow_color` and `append_text_color`) are
 // `rosebed_gui::gui`'s. That crate depends on `rosebed-font` (it renders with
 // this crate's `Font`), so importing it here would be a dependency cycle. The
-// text field only passes the resolution through to these helpers.
+// local copies mirror the Zig implementations; the tests below pin their
+// behavior so they cannot drift from the real port.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Scaled {
     pub factor: f32,
@@ -395,6 +395,39 @@ mod tests {
         assert!(contains(rect, 11.9, 22.9));
         assert!(!contains(rect, 12.0, 3.0));
         assert!(!contains(rect, 2.0, 23.0));
+    }
+
+    #[test]
+    fn to_ndc_maps_the_ortho_corners_to_clip_space() {
+        let res = test_res();
+        assert_eq!([-1.0, 1.0], to_ndc(0.0, 0.0, res));
+        assert_eq!([1.0, -1.0], to_ndc(res.ortho_width, res.ortho_height, res));
+        assert_eq!(
+            [0.0, 0.0],
+            to_ndc(res.ortho_width / 2.0, res.ortho_height / 2.0, res)
+        );
+    }
+
+    #[test]
+    fn shadow_color_matches_render_strings_rgb_and_0xfcfcfc_shifted_by_2() {
+        let cases: [(u32, [u8; 3]); 6] = [
+            (16776960, [63, 63, 0]),
+            (16777215, [63, 63, 63]),
+            (14737632, [56, 56, 56]),
+            (16777120, [63, 63, 40]),
+            (10526880, [40, 40, 40]),
+            (5263440, [20, 20, 20]),
+        ];
+        for (rgb, want) in cases {
+            let packed_shadow = (rgb & 16579836) >> 2;
+            let color: [u8; 4] = [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, 255];
+            let got = shadow_color(color);
+            assert_eq!((packed_shadow >> 16) as u8, got[0]);
+            assert_eq!((packed_shadow >> 8) as u8, got[1]);
+            assert_eq!(packed_shadow as u8, got[2]);
+            assert_eq!(want, [got[0], got[1], got[2]]);
+            assert_eq!(255, got[3]);
+        }
     }
 
     #[test]
