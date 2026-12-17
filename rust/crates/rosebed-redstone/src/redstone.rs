@@ -1211,9 +1211,10 @@ pub mod world {
                 super::on_block_removed(self, pos, previous, previous_meta);
             }
             self.inner.set_block_metadata(pos, meta);
-            // PORT-STUB (kept): `leaf_decay.onBlockRemoved` is a no-op shim
-            // inside `rosebed-world`, and `rosebed-leaf-decay` is bound to its
-            // own World shim.
+            // PORT-STUB (kept): `leaf_decay.onBlockRemoved` is still a no-op
+            // shim inside `rosebed-world`, and `rosebed-leaf-decay` is typed
+            // to its own `World` double (`shims::world`), not a shared trait
+            // this `World` could implement.
             self.on_block_added(pos, id);
             self.notify_block_change(pos);
         }
@@ -1393,8 +1394,10 @@ pub mod world {
 }
 
 // PORT-STUB (kept): the full `src/world/block_update.zig` port lives in
-// `rosebed-block-update`, but that crate drives its own concrete World shim,
-// so it cannot be called with this crate's World. Only the door/trapdoor
+// `rosebed-block-update`, but that crate drives its own concrete `World`
+// container (now built on the real `rosebed-block`, `rosebed-chunk` and
+// `rosebed-fluid` ports), not a shared trait this crate's `World` could
+// implement, so it cannot be called from here. Only the door/trapdoor
 // toggling, door placement and the "pop off when unsupported" pass the
 // redstone tests exercise are kept here; the pop path uses the real
 // `rosebed-block` drop table and `rosebed-world` tile entities.
@@ -1640,11 +1643,11 @@ pub mod block_update {
 }
 
 // PORT-STUB (kept): the full `src/world/rail.zig` port lives in
-// `rosebed-piston-rail`, but its `rail` module drives that crate's own World
-// shim (and its own redstone shim for power queries), so it cannot be called
-// with this crate's World. `can_stay` is copied from the original;
-// `Logic`/`refresh_at` stay inert until `rosebed-piston-rail` is rebased on the
-// shared `rosebed-world` port.
+// `rosebed-piston-rail`, but its `rail` module is typed to that crate's own
+// `World` shim (and queries power through its own redstone shim), not a
+// shared trait this crate's `World` could implement, so it cannot be called
+// from here. `can_stay` is copied from the original; `Logic`/`refresh_at`
+// stay inert until `rosebed-piston-rail` exposes a world trait.
 pub mod rail {
     use rosebed_core::world::block_pos::BlockPos;
 
@@ -1672,7 +1675,8 @@ pub mod rail {
     }
 
     impl Logic {
-        // PORT-STUB: full track-layout scan omitted.
+        // PORT-STUB: full track-layout scan omitted; the real `Logic` lives in
+        // `rosebed-piston-rail::rail`, typed to its own `World` (see above).
         pub fn at(_world_map: &mut World, _pos: BlockPos) -> Logic {
             Logic { adjacent_tracks: 0 }
         }
@@ -1682,14 +1686,17 @@ pub mod rail {
         }
     }
 
-    // PORT-STUB: full rail re-layout omitted.
+    // PORT-STUB: full rail re-layout omitted; the real `refresh_at` lives in
+    // `rosebed-piston-rail::rail`, typed to its own `World` (see above).
     pub fn refresh_at(_world_map: &mut World, _pos: BlockPos, _force: bool) {}
 }
 
 // PORT-STUB (kept): the full `src/world/piston.zig` port lives in
-// `rosebed-piston-rail`, but its `piston` module drives that crate's own World
-// shim, so it cannot be called with this crate's World. The hooks stay inert
-// until `rosebed-piston-rail` is rebased on the shared `rosebed-world` port.
+// `rosebed-piston-rail`, but its `piston` module is typed to that crate's own
+// `World` shim, not a shared trait this crate's `World` could implement, so it
+// cannot be called from here. `rosebed-world` carries only the moving-piston
+// tile state and NBT, not the behavior. The hooks stay inert until
+// `rosebed-piston-rail` exposes a world trait.
 pub mod piston {
     use rosebed_core::math::Vec3;
     use rosebed_core::world::block_pos::BlockPos;
@@ -1708,9 +1715,12 @@ pub mod piston {
 }
 
 // PORT-STUB (kept): `src/world/note.zig` is ported in `rosebed-tiles`, but its
-// `on_power_change` takes that crate's World shim, so it cannot be called with
-// this crate's World. The hook stays inert until `rosebed-tiles` is rebased on
-// the shared `rosebed-world` port.
+// `on_power_change` takes that crate's `World` shim, and `rosebed-world` (this
+// crate's underlying `World`) already depends on `rosebed-tiles`, so tiles
+// cannot depend back on it. `rosebed-world` re-exports only the note state and
+// pitch helpers, not the interaction. The hook stays inert until
+// `rosebed-tiles` exposes a world trait that `rosebed-world`'s `World` can
+// implement.
 pub mod note {
     use rosebed_core::world::block_pos::BlockPos;
 
