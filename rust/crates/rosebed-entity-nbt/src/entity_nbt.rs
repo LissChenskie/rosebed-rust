@@ -23,10 +23,12 @@ use rosebed_core::world::nbt::{self, put_duped as put};
 // the Zig-style `from_backing_int`/`backing_int` accessors, and every lookup
 // delegates to the real registry.
 //
-// `Stack`/`Id` stay local for the same reason `rosebed-world`'s `stack_shim`
-// keeps its own pair: `rosebed_block::block::Id` wraps `rosebed_block::item::Item`
-// (a stub local to `rosebed-block`), while the item ids here are the real
-// `rosebed_item::item::Item`.
+// `Stack`/`Id` stay local: `rosebed-item` defines no stack type of its own, and
+// `rosebed_block::block::Id` wraps `rosebed_block::item::Item` (the stub local
+// to `rosebed-block`, which cannot depend on `rosebed-item` without a cycle),
+// while the item ids here are the real `rosebed_item::item::Item`.
+// `rosebed-world`'s `stack_shim` keeps a similar local pair, but it lacks the
+// `key`/`is_vanilla`/`resolve` lookups this module uses.
 
 use rosebed_block::block::Block as RealBlock;
 use rosebed_item::item::Item as RealItem;
@@ -111,7 +113,11 @@ impl ItemId {
 pub const first_item_id: u16 = rosebed_item::item::FIRST_ITEM_ID;
 pub const def_capacity: u16 = rosebed_item::item::DEF_CAPACITY;
 
-/// PORT-STUB: thin adapter for `block.zig`'s `Stack`; see the module comment.
+/// PORT-STUB (kept): thin adapter for `block.zig`'s `Stack`.
+///
+/// Kept over the real [`Id`]: no dependency provides a `Stack` over the real
+/// `rosebed_item` id space, and downstream crates name `entity_nbt::Stack`
+/// directly. See the module comment.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Stack {
     pub id: Id,
@@ -119,10 +125,12 @@ pub struct Stack {
     pub meta: u16,
 }
 
-/// PORT-STUB: thin adapter for `block.zig`'s `Id` union of a block or an item
-/// id. Kept local (over the real `Block` and `ItemId`) because
-/// `rosebed_block::block::Id` is tied to `rosebed-block`'s own item type; see
-/// the module comment above.
+/// PORT-STUB (kept): thin adapter for `block.zig`'s `Id` union of a block or
+/// an item id, over the real [`Block`] and [`ItemId`].
+///
+/// `rosebed_block::block::Id` is tied to `rosebed-block`'s stub item type, and
+/// `rosebed-world`'s `stack_shim::Id` lacks the `key`/`is_vanilla`/`resolve`
+/// lookups used here; see the module comment above.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Id {
     Block(Block),
