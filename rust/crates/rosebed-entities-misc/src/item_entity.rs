@@ -2,17 +2,16 @@
 
 use std::f64::consts::PI;
 
-use rosebed_core::math::util::floor_double;
+use rosebed_block::block::{Block, Id, Material, Stack};
 use rosebed_core::math::Vec3;
-use rosebed_core::world::block_pos::BlockPos;
+use rosebed_core::math::util::floor_double;
 use rosebed_core::world::JavaRandom;
-
-use crate::shim::block::{Block, Material, Stack};
-use crate::shim::entity::{Entity, FireContact};
-use crate::shim::physics;
-use crate::shim::sound::sounds::random;
-use crate::shim::world::World;
-use crate::shim::entity_nbt;
+use rosebed_core::world::block_pos::BlockPos;
+use rosebed_entity::entity::{step_fire_contact, Entity, FireContact};
+use rosebed_entity_nbt::entity_nbt;
+use rosebed_game_physics::physics;
+use rosebed_world::assets_shim::sounds::random;
+use rosebed_world::world::World;
 
 pub struct ItemEntity {
     pub base: Entity,
@@ -88,13 +87,13 @@ impl ItemEntity {
                 (rand.next_float() as f64 - rand.next_float() as f64) * LAVA_SCATTER;
             world_map.play_sound_effect(
                 self.base.position,
-                random::FIZZ,
+                random::fizz,
                 LAVA_FIZZ_VOLUME,
                 LAVA_FIZZ_PITCH_BASE + rand.next_float() * 0.4,
             );
         }
         let _ = self.base.r#move(world_map);
-        if physics::touches_block(world_map, self.base.bounding_box(), Block::Cactus) {
+        if physics::touches_block(world_map, self.base.bounding_box(), Block::cactus) {
             self.health -= CACTUS_DAMAGE;
         }
         self.hurt_in_fire(world_map, rand);
@@ -154,12 +153,11 @@ impl ItemEntity {
         // The wet check is pulled out of the argument list because Rust
         // cannot borrow `self.fire` mutably and `self` immutably at once.
         let wet = self.is_wet(world_map);
-        if Entity::step_fire_contact(&mut self.fire, FIRE_RESISTANCE, burning, wet)
-            == FireContact::Sizzled
+        if step_fire_contact(&mut self.fire, FIRE_RESISTANCE, burning, wet) == FireContact::Sizzled
         {
             world_map.play_sound_effect(
                 self.base.position,
-                random::FIZZ,
+                random::fizz,
                 EXTINGUISH_VOLUME,
                 EXTINGUISH_PITCH_BASE + (rand.next_float() - rand.next_float()) * 0.4,
             );
@@ -195,7 +193,11 @@ impl ItemEntity {
                 on_ground: self.base.on_ground,
                 ..entity_nbt::Base::default()
             },
-            stack: self.stack,
+            stack: entity_nbt::Stack {
+                id: entity_nbt::Id::from_numeric(self.stack.id.numeric()),
+                count: self.stack.count,
+                meta: self.stack.meta,
+            },
             health: i16::try_from(self.health).expect("item health fits i16"),
             age: i16::try_from(self.age).expect("item age fits i16"),
         }
@@ -204,7 +206,11 @@ impl ItemEntity {
     pub fn from_record(record: entity_nbt::Item) -> ItemEntity {
         let mut item = ItemEntity {
             base: Entity::init(record.base.position, WIDTH, HEIGHT),
-            stack: record.stack,
+            stack: Stack {
+                id: Id::from_numeric(record.stack.id.numeric()),
+                count: record.stack.count,
+                meta: record.stack.meta,
+            },
             age: record.age.max(0) as u32,
             health: record.health as i32,
             fire: record.base.fire as i32,
@@ -223,13 +229,12 @@ pub const PICKUP_VOLUME: f32 = 0.2;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shim::block::Id;
-    use crate::shim::world::testing::flat_world;
-    use crate::shim::world::Chunk;
+    use crate::testing::flat_world;
+    use rosebed_chunk::chunk::WIDTH;
 
     fn stone_stack() -> Stack {
         Stack {
-            id: Id::Block(Block::Stone),
+            id: Id::Block(Block::stone),
             count: 1,
             meta: 0,
         }
@@ -238,7 +243,7 @@ mod tests {
     #[test]
     fn an_item_lying_on_a_cactus_is_whittled_away_and_destroyed() {
         let mut w = flat_world(1);
-        w.set_block(BlockPos::new(8, 1, 8), Block::Cactus);
+        w.set_block(BlockPos::new(8, 1, 8), Block::cactus);
 
         let mut rand = JavaRandom::new(0);
         let mut item = ItemEntity::spawn(
@@ -261,9 +266,9 @@ mod tests {
 
         {
             let chunk = w.get_chunk_mut(0, 0).unwrap();
-            for x in 0..(Chunk::WIDTH as u32) {
-                for z in 0..(Chunk::WIDTH as u32) {
-                    chunk.set_block(x, 1, z, Block::StationaryLava);
+            for x in 0..WIDTH {
+                for z in 0..WIDTH {
+                    chunk.set_block(x as u32, 1, z as u32, Block::stationary_lava);
                 }
             }
         }
@@ -280,7 +285,7 @@ mod tests {
     #[test]
     fn an_item_lying_in_a_fire_block_is_whittled_away_a_point_a_tick() {
         let mut w = flat_world(1);
-        w.set_block(BlockPos::new(8, 1, 8), Block::Fire);
+        w.set_block(BlockPos::new(8, 1, 8), Block::fire);
 
         let mut rand = JavaRandom::new(0);
         let mut item = ItemEntity::spawn(Vec3::new(8.5, 1.0, 8.5), stone_stack(), &mut rand);

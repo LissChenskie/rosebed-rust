@@ -1,10 +1,9 @@
 //! Port of `src/game/entity/FallingBlock.zig`.
 
+use rosebed_block::block::Block;
 use rosebed_core::math::Vec3;
-
-use crate::shim::block::Block;
-use crate::shim::entity::Entity;
-use crate::shim::world::World;
+use rosebed_entity::entity::Entity;
+use rosebed_world::world::World;
 
 pub struct FallingBlock {
     pub base: Entity,

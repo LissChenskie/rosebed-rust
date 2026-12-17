@@ -2,12 +2,14 @@
 //!
 //! `box` is a Rust keyword, so the original field is kept as `box_`.
 
+use rosebed_block::block::Side;
 use rosebed_core::math::util::floor_double;
 use rosebed_core::math::{Aabb, Vec3};
 use rosebed_core::world::JavaRandom;
-
-use crate::shim::block::Side;
-use crate::shim::{entity, entity_nbt, physics, world};
+use rosebed_entity::entity;
+use rosebed_entity_nbt::entity_nbt;
+use rosebed_game_physics::physics;
+use rosebed_world::world;
 
 /// A painting direction is a `u2` in the original; values are 0..=3.
 pub type Direction = u8;
@@ -305,12 +307,13 @@ impl Painting {
         entity_nbt::Painting {
             tile: self.tile,
             direction: self.direction,
-            motive: self.art.info().title,
+            motive: self.art.info().title.as_bytes(),
         }
     }
 
     pub fn from_record(record: entity_nbt::Painting<'_>) -> Option<Painting> {
-        let art = Art::from_title(record.motive)?;
+        let title = std::str::from_utf8(record.motive).ok()?;
+        let art = Art::from_title(title)?;
         // `& 3` mirrors the original's `u2` direction field width.
         Some(Painting::place(record.tile, record.direction & 3, art))
     }
@@ -319,8 +322,8 @@ impl Painting {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shim::block::Block;
-    use crate::shim::world::testing::flat_world;
+    use crate::testing::flat_world;
+    use rosebed_block::block::Block;
     use rosebed_core::world::block_pos::BlockPos;
 
     fn approx(expected: f64, actual: f64) {
@@ -381,7 +384,7 @@ mod tests {
     fn the_art_is_chosen_only_from_the_ones_that_fit_the_space() {
         let mut w = flat_world(1);
 
-        w.set_block_with_notify(BlockPos::new(8, 2, 8), Block::Stone);
+        w.set_block_with_notify(BlockPos::new(8, 2, 8), Block::stone);
 
         let mut rand = JavaRandom::new(1);
         for _ in 0..40 {

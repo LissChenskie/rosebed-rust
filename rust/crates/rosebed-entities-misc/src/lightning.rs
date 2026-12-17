@@ -1,14 +1,15 @@
 //! Port of `src/game/entity/Lightning.zig`.
 
+use rosebed_block::block::Block;
+use rosebed_chunk::chunk::HEIGHT;
 use rosebed_core::math::util::floor_double;
 use rosebed_core::math::{Aabb, Vec3};
-use rosebed_core::world::block_pos::BlockPos;
 use rosebed_core::world::JavaRandom;
+use rosebed_core::world::block_pos::BlockPos;
+use rosebed_entity::entity::Entity;
+use rosebed_world::world::{Difficulty, World};
 
-use crate::shim::block::Block;
 use crate::shim::block_update;
-use crate::shim::entity::Entity;
-use crate::shim::world::{Chunk, Difficulty, World};
 
 pub struct Lightning {
     pub base: Entity,
@@ -104,16 +105,16 @@ impl Lightning {
 }
 
 fn light_fire(world_map: &mut World, pos: BlockPos) {
-    if pos.y < 0 || pos.y >= Chunk::HEIGHT {
+    if pos.y < 0 || pos.y >= HEIGHT as i32 {
         return;
     }
-    if world_map.get_block(pos) != Block::Air {
+    if world_map.get_block(pos) != Block::air {
         return;
     }
-    if !block_update::can_place_at(world_map, pos, Block::Fire) {
+    if !block_update::can_place_at(world_map, pos, Block::fire) {
         return;
     }
-    world_map.set_block_with_notify(pos, Block::Fire);
+    world_map.set_block_with_notify(pos, Block::fire);
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

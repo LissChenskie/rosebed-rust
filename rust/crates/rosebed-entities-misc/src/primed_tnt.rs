@@ -5,9 +5,8 @@ use std::f64::consts::PI;
 use rosebed_core::math::Vec3;
 use rosebed_core::world::block_pos::BlockPos;
 use rosebed_core::world::JavaRandom;
-
-use crate::shim::entity::Entity;
-use crate::shim::world::World;
+use rosebed_entity::entity::Entity;
+use rosebed_world::world::World;
 
 pub struct PrimedTnt {
     pub base: Entity,
@@ -133,8 +132,8 @@ impl PrimedTnt {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shim::tnt;
-    use crate::shim::world::testing::flat_world;
+    use crate::testing::flat_world;
+    use rosebed_bed_tnt::tnt;
 
     fn approx(expected: f64, actual: f64, eps: f64) {
         assert!(

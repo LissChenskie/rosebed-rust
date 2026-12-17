@@ -4,9 +4,10 @@
 //! [`lightning`], [`painting`] and [`primed_tnt`].
 //!
 //! The modules these entities import (`Entity.zig`, `physics.zig`,
-//! `World.zig`, `block.zig`, ...) are being ported in parallel, so [`shim`]
-//! carries the smallest local stand-ins covering exactly the pieces they use,
-//! each marked `// PORT-STUB:`.
+//! `World.zig`, `block.zig`, ...) come from their real workspace ports. The
+//! one remaining local stand-in is [`shim::block_update`], kept because
+//! `rosebed-block-update` is still built on its own shim types; it is marked
+//! `// PORT-STUB:` with the reason.
 
 pub mod falling_block;
 pub mod item_entity;
@@ -14,3 +15,4 @@ pub mod lightning;
 pub mod painting;
 pub mod primed_tnt;
 pub mod shim;
+pub mod testing;

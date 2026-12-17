@@ -589,6 +589,7 @@ dependencies = [
  "rosebed-block",
  "rosebed-chunk",
  "rosebed-core",
+ "rosebed-light",
  "rosebed-worldgen",
 ]
 
@@ -976,6 +977,7 @@ dependencies = [
  "rosebed-item",
  "rosebed-map",
  "rosebed-net",
+ "rosebed-nether",
  "rosebed-tiles",
  "rosebed-world",
 ]
@@ -1433,6 +1435,7 @@ dependencies = [
  "rosebed-net",
  "rosebed-player",
  "rosebed-stats",
+ "rosebed-terrain",
  "rosebed-tiles",
  "rosebed-world",
  "rosebed-worldgen",
