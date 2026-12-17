@@ -7,4 +7,14 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-rosebed-tools = { path = "../rosebed-tools" }
+rosebed-tools = { path = "../rosebed-tools", optional = true }
+
+[features]
+# The fetch tool pulls an HTTP/TLS stack that does not cross-compile to
+# Android; the library (embedding only) must not depend on it.
+fetch = ["dep:rosebed-tools"]
+
+[[bin]]
+name = "rosebed-fetch-assets"
+path = "src/bin/rosebed-fetch-assets.rs"
+required-features = ["fetch"]

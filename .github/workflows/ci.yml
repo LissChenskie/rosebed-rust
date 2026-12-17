@@ -74,7 +74,7 @@ jobs:
       - name: setup rust
         uses: dtolnay/rust-toolchain@stable
       - name: fetch game assets
-        run: cargo run --release -p rosebed-assets --bin rosebed-fetch-assets
+        run: cargo run --release -p rosebed-assets --bin rosebed-fetch-assets --features fetch
       - name: test
         # Running the whole workspace at once unifies features: client-app
         # enables the SDL3 `runtime` feature, and every test binary that then

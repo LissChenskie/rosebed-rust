@@ -46,7 +46,7 @@ jobs:
         run: zig build fetch-android-sdl
       - name: fetch game assets
         working-directory: rust
-        run: cargo run --release -p rosebed-assets --bin rosebed-fetch-assets
+        run: cargo run --release -p rosebed-assets --bin rosebed-fetch-assets --features fetch
       - name: prepare android environment
         run: |
           if [ -z "${ANDROID_HOME:-}" ]; then

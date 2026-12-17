@@ -1156,6 +1156,7 @@ dependencies = [
  "rosebed-assets",
  "rosebed-block",
  "rosebed-chunk",
+ "rosebed-chunk-view",
  "rosebed-core",
  "rosebed-entity",
  "rosebed-entity-fx",

@@ -7,9 +7,8 @@ use rosebed_core::math::{Aabb, Vec3};
 use rosebed_core::world::JavaRandom;
 use rosebed_core::world::block_pos::BlockPos;
 use rosebed_entity::entity::Entity;
+use rosebed_world::behavior_shims::block_update;
 use rosebed_world::world::{Difficulty, World};
-
-use crate::shim::block_update;
 
 pub struct Lightning {
     pub base: Entity,
