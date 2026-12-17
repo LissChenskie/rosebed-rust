@@ -3,7 +3,8 @@
 //! The Zig file is the SDL3 main-callback entry point: SDL calls `init`,
 //! `iterate`, `event` and `quit`, and each one forwards to `app.zig`. The SDL
 //! types come from the real [`rosebed_sdl3`] port of the zig-sdl3 binding;
-//! `app.zig` is still behind [`App`] (see [`crate::shims::app`]).
+//! `app.zig`'s entry points stay behind [`App`] so this crate does not link the
+//! app tree (see [`crate::shims::app`]).
 
 use crate::shims::app::App;
 use rosebed_sdl3::events::Event;

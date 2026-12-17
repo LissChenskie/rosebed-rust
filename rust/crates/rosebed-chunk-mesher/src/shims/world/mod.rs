@@ -2,31 +2,31 @@
 //! surface `chunk_mesher.zig` touches.
 //!
 //! [`block`] is the real `rosebed-block` module, [`World`] the real
-//! `rosebed-world` world and [`Chunk`](rosebed_chunk::chunk::Chunk) the real
-//! `rosebed-chunk` column. What remains here is only the plumbing that does
-//! not line up one-to-one with a real crate API:
+//! `rosebed-world` world and [`ChunkView`] the real `rosebed-chunk-view` port
+//! of `ChunkView.zig` (with its [`LightCache`] and [`CellLight`]). What remains
+//! here is only the plumbing that does not line up one-to-one with a real
+//! crate API:
 //!
-//! - [`chunk_view`]: `rosebed-chunk-view` is the real `ChunkView.zig` port but
-//!   is built on its own local `Block`/`Chunk`/`World` shims, so it cannot
-//!   read the real world the mesher is handed.
+//! - [`portal`]: `rosebed-nether::portal` is the real port and its `Block`/
+//!   `Side` are real `rosebed-block` re-exports, but its functions take
+//!   `rosebed-nether`'s own local `World` shim: the nether crate cannot depend
+//!   on `rosebed-world` (world -> light -> terrain -> nether is a cycle). The
+//!   four functions the mesher calls are therefore adapted onto the real
+//!   world.
 //! - [`light`]: the light engine is real (`rosebed-light`); `level_at`,
 //!   `brightness_at` and `emission` are its own functions over its
-//!   `LightWorld` trait, which [`ChunkView`] implements read-only and
-//!   `rosebed-world` implements for [`World`]. Relighting goes through
-//!   `rosebed-world`'s `light_bridge`.
-//! - [`portal`], [`redstone`]: the real ports take their own local shim world
-//!   and block types, not the real `rosebed-world`/`rosebed-block` ones.
-//! - [`testing`]: `rosebed-chunk-view`'s `flatWorld` builds its own shim
-//!   world, so the two-line helper is repeated over the real world.
+//!   `LightWorld` trait, which [`ChunkView`] and `rosebed-world` implement.
+//!   Relighting goes through `rosebed-world`'s `light_bridge`.
+//! - [`View`]: carries the `rosebed-fluid` `BlockView` and `rosebed-redstone`
+//!   `WorldView` impls for [`ChunkView`]. Both traits are foreign, so Rust's
+//!   orphan rule forbids implementing them for the foreign view type; the
+//!   local newtype forwards to it.
 
 pub use rosebed_block::block;
-pub mod chunk_view;
 pub mod light;
 pub mod portal;
-pub mod redstone;
-pub mod testing;
 
-pub use chunk_view::{CellLight, ChunkView, LightCache};
+pub use rosebed_chunk_view::chunk_view::{CellLight, ChunkView, LightCache};
 pub use rosebed_core::world::block_pos::BlockPos;
 pub use rosebed_world::world::World;
 
@@ -47,12 +47,36 @@ impl BlockSource for World {
     }
 }
 
-/// `@divFloor(a, b)` for a positive divisor.
-pub(crate) fn div_floor(a: i32, b: i32) -> i32 {
-    a.div_euclid(b)
+impl BlockSource for ChunkView<'_> {
+    fn get_block(&self, pos: BlockPos) -> block::Block {
+        ChunkView::get_block(self, pos)
+    }
+
+    fn get_block_metadata(&self, pos: BlockPos) -> u8 {
+        ChunkView::get_block_metadata(self, pos)
+    }
 }
 
-/// `@mod(a, b)` for a positive divisor.
-pub(crate) fn floor_mod(a: i32, b: i32) -> i32 {
-    a.rem_euclid(b)
+/// A borrowed [`BlockSource`] that can carry the foreign-trait impls Rust's
+/// orphan rule cannot place on the source type itself.
+pub struct View<'a, V: BlockSource + ?Sized>(pub &'a V);
+
+impl<V: BlockSource + ?Sized> rosebed_fluid::fluid::BlockView for View<'_, V> {
+    fn get_block(&self, pos: BlockPos) -> block::Block {
+        self.0.get_block(pos)
+    }
+
+    fn get_block_metadata(&self, pos: BlockPos) -> u8 {
+        self.0.get_block_metadata(pos)
+    }
+}
+
+impl<V: BlockSource + ?Sized> rosebed_redstone::redstone::WorldView for View<'_, V> {
+    fn get_block(&self, pos: BlockPos) -> block::Block {
+        self.0.get_block(pos)
+    }
+
+    fn get_block_metadata(&self, pos: BlockPos) -> u8 {
+        self.0.get_block_metadata(pos)
+    }
 }

@@ -19,7 +19,7 @@ use rosebed_render_gl::colorizer::{self, Colorizer};
 use rosebed_weather_render::anaglyph;
 use rosebed_world::world::World;
 
-use crate::shims::world::{self, BlockPos, CellLight, ChunkView, LightCache, div_floor, floor_mod};
+use crate::shims::world::{self, BlockPos, CellLight, ChunkView, LightCache};
 
 use rosebed_core::math::util as math_util;
 use rosebed_render_core::item_lighting::{self, Lit};
@@ -310,11 +310,11 @@ impl Default for Climate {
 
 pub fn climate_at(world_map: &ChunkView, x: i32, z: i32) -> Climate {
     let width = WIDTH as i32;
-    let Some(chunk) = world_map.get_chunk(div_floor(x, width), div_floor(z, width)) else {
+    let Some(chunk) = world_map.get_chunk(x.div_euclid(width), z.div_euclid(width)) else {
         return Climate::default();
     };
-    let lx = floor_mod(x, width) as u32;
-    let lz = floor_mod(z, width) as u32;
+    let lx = x.rem_euclid(width) as u32;
+    let lz = z.rem_euclid(width) as u32;
     Climate {
         temperature: f64::from(chunk.get_temperature(lx, lz)),
         humidity: f64::from(chunk.get_humidity(lx, lz)),
@@ -981,7 +981,7 @@ fn build_wire(
 ) {
     let brightness = world::light::brightness_at(world_map, pos, 0);
     let color = wire_color(metadata, brightness);
-    let links = world::redstone::wire_connections(world_map, pos);
+    let links = rosebed_redstone::redstone::wire_connections(&world::View(world_map), pos);
 
     let along_x = (links.west || links.east) && !links.north && !links.south;
     let along_z = (links.north || links.south) && !links.west && !links.east;
@@ -2282,7 +2282,7 @@ fn build_fluid(
         Side::Up,
         options.fancy,
     ) {
-        let angle = rosebed_fluid::fluid::flow_angle(world_map, pos);
+        let angle = rosebed_fluid::fluid::flow_angle(&world::View(world_map), pos);
         let tile = if angle.is_none() {
             textures.get(Side::Up)
         } else {
@@ -2827,15 +2827,17 @@ pub fn build_into(
 ) {
     mesh.clear_retaining_capacity();
 
-    let light_cache = if options.smooth {
-        Some(LightCache::default())
+    // The view holds a raw pointer to the cache, so keep it at a stable
+    // address for as long as the view lives.
+    let mut light_cache = if options.smooth {
+        Some(Box::new(LightCache::default()))
     } else {
         None
     };
     let mut view = ChunkView::around(world_map, chunk.x, chunk.z);
-    if let Some(cache) = light_cache.as_ref() {
+    if let Some(cache) = light_cache.as_mut() {
         cache.reset();
-        view.light_cache = Some(cache);
+        view.light_cache = Some(&mut **cache as *mut LightCache);
     }
 
     let base_x = chunk.x * WIDTH as i32;
@@ -3120,7 +3122,7 @@ mod tests {
     }
 
     fn bed_mesh(facing: u8, pillow: bool) -> MeshBuilder {
-        let mut world_map = world::testing::flat_world(64);
+        let mut world_map = rosebed_chunk_view::testing::flat_world(64);
 
         let metadata: u8 = facing | if pillow { block::bed_pillow_bit } else { 0 };
         let step = block::bed_step(facing);

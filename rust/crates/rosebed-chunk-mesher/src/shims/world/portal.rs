@@ -1,10 +1,12 @@
 //! PORT-STUB: the `src/world/portal.zig` pieces the mesher calls:
 //! `spansX`, `bounds`, `facesNeighbour` and `tryCreate`.
 //!
-//! `rosebed-nether::portal` is the real port, but it takes the nether crate's
-//! own local shim `World`/`Block`/`Side` types, not the real
-//! `rosebed-world`/`rosebed-block` ones the mesher reads through. These four
-//! functions are kept as a thin adapter over the real types instead.
+//! `rosebed-nether::portal` is the real port, and its `Block`/`Side` are now
+//! re-exports of the real `rosebed-block` types, but its functions still take
+//! the nether crate's own local `World` shim: the nether crate cannot depend
+//! on `rosebed-world` (world -> light -> terrain -> nether is a cycle). These
+//! four functions are kept as a thin adapter over the real `rosebed-world`
+//! world instead.
 
 #![allow(non_upper_case_globals)]
 
