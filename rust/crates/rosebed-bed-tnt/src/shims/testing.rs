@@ -1,5 +1,8 @@
 // PORT-STUB: the `flatWorld` helper from `src/world/testing.zig` (the rest of
 // that file - `stoneFloor`, `HeardSound` - is not used by the ported files).
+// It stays local because it must build this crate's `World` (the one wired to
+// the TNT hooks); an equivalent helper over `rosebed-world::World` exists
+// privately in `rosebed-entities` but is not exported.
 
 use crate::shims::block::Block;
 use crate::shims::world::{WIDTH, World};

@@ -48,3 +48,50 @@ pub fn blow_up(level: &mut Level, pillow: [i32; 3], metadata: u8) {
         BLAST_IS_FLAMING,
     );
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shims::block::Block;
+    use crate::shims::level::Entities;
+    use crate::shims::testing::flat_world;
+
+    fn stone_count(level: &Level) -> usize {
+        let mut count = 0;
+        for x in 0..16 {
+            for z in 0..16 {
+                for y in 0..3 {
+                    if level.world_map.get_block(BlockPos::new(x, y, z)) == Block::stone {
+                        count += 1;
+                    }
+                }
+            }
+        }
+        count
+    }
+
+    #[test]
+    fn blowing_up_a_bed_clears_both_halves_and_carves_the_blast() {
+        let mut level = Level {
+            world_map: flat_world(3),
+            entities: Entities::default(),
+            roster: Vec::new(),
+        };
+        level
+            .world_map
+            .set_block_and_metadata_with_notify(BlockPos::new(8, 3, 8), Block::bed, 0);
+        level
+            .world_map
+            .set_block_and_metadata_with_notify(BlockPos::new(8, 3, 9), Block::bed, 0);
+
+        let before = stone_count(&level);
+        blow_up(&mut level, [8, 3, 8], 0);
+
+        assert_eq!(Block::air, level.world_map.get_block(BlockPos::new(8, 3, 8)));
+        assert_eq!(Block::air, level.world_map.get_block(BlockPos::new(8, 3, 9)));
+        assert!(
+            stone_count(&level) < before,
+            "the blast should destroy floor blocks"
+        );
+    }
+}

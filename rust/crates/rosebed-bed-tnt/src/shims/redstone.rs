@@ -1,7 +1,11 @@
 // PORT-STUB: the query half of `src/world/redstone.zig`: power-source
 // classification and the "is this block powered" checks that `tnt.zig` calls.
-// The update/propagation half (`onBlockAdded`, `updateStrength`, wire current
-// updates, ...) is reduced to no-ops; the full port lives in its own crate.
+// `rosebed-redstone` is the real port, but its entry points are typed to its own
+// `redstone::world::World` shim (only `can_provide_power` and
+// `wire_connections` are generic over `WorldView`), so they cannot read this
+// crate's `World`. The query functions below mirror the real ones; the
+// update/propagation half (`onBlockAdded`, `updateStrength`, wire current
+// updates, ...) is reduced to no-ops for the same reason.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -248,7 +252,9 @@ pub fn is_block_indirectly_getting_powered(world_map: &World, pos: BlockPos) -> 
         || is_block_indirectly_providing_power_to(world_map, pos.offset(1, 0, 0), Side::East)
 }
 
-// PORT-STUB: the update half of `redstone.zig` is not included.
+// PORT-STUB: the update half of `redstone.zig` is not included: the real
+// `rosebed-redstone` propagator is typed to its own `World` shim (see the top
+// of this file).
 pub fn on_block_added(_world_map: &mut World, _pos: BlockPos, _id: Block) {}
 
 pub fn on_block_removed(_world_map: &mut World, _pos: BlockPos, _id: Block, _metadata: u8) {}

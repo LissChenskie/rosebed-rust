@@ -9,163 +9,109 @@
 
 #![allow(non_upper_case_globals)]
 
-use std::sync::{LazyLock, Mutex, MutexGuard};
-
 use rosebed_core::math::Vec3;
 use rosebed_core::world::nbt::{self, put_duped as put};
 
 // ---------------------------------------------------------------------------
-// PORT-STUB: block/item registry stand-ins
+// Block/item ports
 // ---------------------------------------------------------------------------
 //
-// `entity_nbt.zig` imports `block.zig` and `item.zig`. Real ports of those are
-// being written in parallel in other crates, so this crate defines the
-// smallest local subset it needs: `Stack`/`Id` and the numeric id split at
-// 256, plus the registry lookups (`resolve`, `key`, `isVanilla`, `register`,
-// `resetRegistry`) used while storing and loading stacks. The item registry
-// keeps the 2048-entry table from `item.zig` because two tests register
-// modded items and then re-resolve them by key.
+// `entity_nbt.zig` imports `block.zig` and `item.zig`. Both now have real Rust
+// ports in this workspace: `rosebed-block` for the block registry and
+// `rosebed-item` for the item registry. `Block` and `ItemId` below are thin
+// newtypes over those ports; they exist only because downstream crates call
+// the Zig-style `from_backing_int`/`backing_int` accessors, and every lookup
+// delegates to the real registry.
+//
+// `Stack`/`Id` stay local for the same reason `rosebed-world`'s `stack_shim`
+// keeps its own pair: `rosebed_block::block::Id` wraps `rosebed_block::item::Item`
+// (a stub local to `rosebed-block`), while the item ids here are the real
+// `rosebed_item::item::Item`.
 
-/// PORT-STUB: `block.zig`'s `Block` (a `u8` enum with a catch-all `_`).
+use rosebed_block::block::Block as RealBlock;
+use rosebed_item::item::Item as RealItem;
+
+pub use rosebed_item::item::{Def, MinecartKind};
+
+/// `block.zig`'s `Block` (a `u8` enum with a catch-all `_`), backed by the
+/// `rosebed-block` port.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub struct Block(u8);
+pub struct Block(RealBlock);
 
 impl Block {
-    pub const air: Block = Block(0);
-    pub const stone: Block = Block(1);
-    pub const log: Block = Block(17);
+    pub const air: Block = Block(RealBlock::air);
+    pub const stone: Block = Block(RealBlock::stone);
+    pub const log: Block = Block(RealBlock::log);
 
     pub const fn from_backing_int(value: u8) -> Block {
-        Block(value)
+        Block(RealBlock::from_id(value))
     }
 
     pub const fn backing_int(self) -> u8 {
-        self.0
+        self.0.id()
     }
 
     pub fn is_vanilla(self) -> bool {
-        !VANILLA_BLOCK_KEYS[self.0 as usize].is_empty()
+        self.0.is_vanilla()
     }
 
     pub fn key(self) -> &'static [u8] {
-        VANILLA_BLOCK_KEYS[self.0 as usize]
+        self.0.def().key.as_bytes()
     }
 
     pub fn from_key(key: &[u8]) -> Option<Block> {
-        if key.is_empty() {
-            return None;
-        }
-        VANILLA_BLOCK_KEYS
-            .iter()
-            .position(|entry| *entry == key)
-            .map(|id| Block(id as u8))
+        let key = std::str::from_utf8(key).ok()?;
+        RealBlock::from_key(key).map(Block)
     }
 }
 
-/// PORT-STUB: only the block keys `entity_nbt.zig` can reach.
-static VANILLA_BLOCK_KEYS: [&[u8]; 256] = {
-    let mut keys: [&[u8]; 256] = [b""; 256];
-    keys[Block::stone.0 as usize] = b"stone";
-    keys[Block::log.0 as usize] = b"log";
-    keys
-};
-
-/// PORT-STUB: `item.zig`'s `Item` (aliased `ItemId` in `entity_nbt.zig`).
+/// `item.zig`'s `Item` (aliased `ItemId` in `entity_nbt.zig`), backed by the
+/// `rosebed-item` port.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub struct ItemId(u16);
+pub struct ItemId(RealItem);
 
 impl ItemId {
-    pub const diamond: ItemId = ItemId(264);
+    pub const diamond: ItemId = ItemId(RealItem::diamond);
 
     pub const fn from_backing_int(value: u16) -> ItemId {
-        ItemId(value)
+        ItemId(RealItem::from_raw(value))
     }
 
     pub const fn backing_int(self) -> u16 {
-        self.0
+        self.0.raw()
     }
 
     /// `block.Id.numeric` bit-casts the backing id to `i16`.
     pub fn numeric(self) -> i16 {
-        self.0 as i16
+        self.0.raw() as i16
     }
 
     pub fn register(self, definition: Def) {
-        let raw = self.0;
-        assert!(raw >= first_item_id && raw - first_item_id < def_capacity);
-        item_defs()[usize::from(raw - first_item_id)] = definition;
+        self.0.register(definition);
     }
 
     pub fn reset_registry() {
-        *item_defs() = vanilla_item_defs();
+        RealItem::reset_registry();
     }
 
     pub fn is_vanilla(self) -> bool {
-        let raw = self.0;
-        if raw < first_item_id || raw - first_item_id >= def_capacity {
-            return false;
-        }
-        !VANILLA_ITEM_KEYS[usize::from(raw - first_item_id)].is_empty()
+        self.0.is_vanilla()
     }
 
     pub fn key(self) -> &'static [u8] {
-        let raw = self.0;
-        if raw < first_item_id || raw - first_item_id >= def_capacity {
-            return b"";
-        }
-        item_defs()[usize::from(raw - first_item_id)].key
+        self.0.def().key.as_bytes()
     }
 
     pub fn from_key(key: &[u8]) -> Option<ItemId> {
-        if key.is_empty() {
-            return None;
-        }
-        let defs = item_defs();
-        for (offset, entry) in defs.iter().enumerate() {
-            if entry.key == key {
-                return Some(ItemId(first_item_id + offset as u16));
-            }
-        }
-        None
+        let key = std::str::from_utf8(key).ok()?;
+        RealItem::from_key(key).map(ItemId)
     }
 }
 
-pub const first_item_id: u16 = 256;
-pub const def_capacity: u16 = 2048;
-const def_count: usize = def_capacity as usize;
+pub const first_item_id: u16 = rosebed_item::item::FIRST_ITEM_ID;
+pub const def_capacity: u16 = rosebed_item::item::DEF_CAPACITY;
 
-/// PORT-STUB: the `key`/`name` subset of `item.zig`'s `Def` that
-/// `entity_nbt.zig` reads and that the modded-item tests register.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Def {
-    pub key: &'static [u8],
-    pub name: &'static [u8],
-}
-
-/// PORT-STUB: keys come straight off the enum tags in `item.zig`; only the
-/// vanilla item `entity_nbt.zig` names (`diamond`) is modelled.
-static VANILLA_ITEM_KEYS: [&[u8]; def_count] = {
-    let mut keys: [&[u8]; def_count] = [b""; def_count];
-    keys[ItemId::diamond.0 as usize - first_item_id as usize] = b"diamond";
-    keys
-};
-
-/// PORT-STUB: mirrors `var defs` from `item.zig`. The real registry is plain
-/// global state; a `Mutex` guards it because Rust tests run in parallel.
-static ITEM_DEFS: LazyLock<Mutex<[Def; def_count]>> = LazyLock::new(|| Mutex::new(vanilla_item_defs()));
-
-fn item_defs() -> MutexGuard<'static, [Def; def_count]> {
-    ITEM_DEFS.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
-fn vanilla_item_defs() -> [Def; def_count] {
-    std::array::from_fn(|offset| Def {
-        key: VANILLA_ITEM_KEYS[offset],
-        name: b"",
-    })
-}
-
-/// PORT-STUB: `block.zig`'s `Stack`.
+/// PORT-STUB: thin adapter for `block.zig`'s `Stack`; see the module comment.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Stack {
     pub id: Id,
@@ -173,7 +119,10 @@ pub struct Stack {
     pub meta: u16,
 }
 
-/// PORT-STUB: `block.zig`'s `Id` union of a block or an item id.
+/// PORT-STUB: thin adapter for `block.zig`'s `Id` union of a block or an item
+/// id. Kept local (over the real `Block` and `ItemId`) because
+/// `rosebed_block::block::Id` is tied to `rosebed-block`'s own item type; see
+/// the module comment above.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Id {
     Block(Block),
@@ -224,24 +173,13 @@ impl Id {
     }
 }
 
-/// PORT-STUB: `item.zig`'s `MinecartKind` (`enum(u2)`).
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum MinecartKind {
-    #[default]
-    Empty = 0,
-    Chest = 1,
-    Furnace = 2,
-}
-
-impl MinecartKind {
-    /// `std.enums.fromInt(MinecartKind, value)`.
-    pub fn from_int(value: i32) -> Option<MinecartKind> {
-        match value {
-            0 => Some(MinecartKind::Empty),
-            1 => Some(MinecartKind::Chest),
-            2 => Some(MinecartKind::Furnace),
-            _ => None,
-        }
+/// `std.enums.fromInt(MinecartKind, value)` from `item.zig`.
+fn minecart_kind_from_int(value: i32) -> Option<MinecartKind> {
+    match value {
+        0 => Some(MinecartKind::Empty),
+        1 => Some(MinecartKind::Chest),
+        2 => Some(MinecartKind::Furnace),
+        _ => None,
     }
 }
 
@@ -1005,7 +943,7 @@ pub fn load_minecart(compound: &nbt::Compound) -> Option<Minecart> {
         ..Default::default()
     };
 
-    cart.kind = MinecartKind::from_int(int_field(compound, b"Type", 0)).unwrap_or_default();
+    cart.kind = minecart_kind_from_int(int_field(compound, b"Type", 0)).unwrap_or(MinecartKind::Empty);
     cart.fuel = int_field(compound, b"Fuel", 0);
     cart.push = [
         double_field(compound, b"PushX", 0.0),
@@ -1577,8 +1515,9 @@ mod tests {
 
         let was = ItemId::from_backing_int(400);
         was.register(Def {
-            key: b"rosebed:quartz_pickaxe",
-            name: b"Quartz Pickaxe",
+            key: "rosebed:quartz_pickaxe",
+            name: "Quartz Pickaxe",
+            ..Default::default()
         });
 
         let tag = store_item(&Item {
@@ -1603,8 +1542,9 @@ mod tests {
         ItemId::reset_registry();
         let now = ItemId::from_backing_int(511);
         now.register(Def {
-            key: b"rosebed:quartz_pickaxe",
-            name: b"Quartz Pickaxe",
+            key: "rosebed:quartz_pickaxe",
+            name: "Quartz Pickaxe",
+            ..Default::default()
         });
 
         let loaded = load_item(compound).unwrap();
@@ -1621,7 +1561,7 @@ mod tests {
 
         let was = ItemId::from_backing_int(400);
         was.register(Def {
-            key: b"rosebed:quartz_pickaxe",
+            key: "rosebed:quartz_pickaxe",
             ..Default::default()
         });
 
