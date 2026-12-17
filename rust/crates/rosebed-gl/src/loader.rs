@@ -143,7 +143,26 @@ mod platform {
     }
 }
 
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(target_os = "android")]
+mod platform {
+    use super::*;
+
+    pub(super) fn open() -> Result<PlatformLoader, LoadError> {
+        // Android has no desktop libGL: the game uses OpenGL ES, whose
+        // entry points are exported by the system's libGLESv2. It is already
+        // loaded by the SDL activity, so the plain dlsym fallback in
+        // `get_proc_address` resolves everything.
+        // SAFETY: opening a system library by a static name is safe.
+        let library = unsafe { libloading::Library::new("libGLESv2.so") }
+            .map_err(|error| LoadError::Library(error.to_string()))?;
+        Ok(PlatformLoader {
+            library,
+            get_proc_address: None,
+        })
+    }
+}
+
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
 mod platform {
     use super::*;
 
@@ -180,7 +199,8 @@ mod platform {
 #[cfg(not(any(
     target_os = "windows",
     target_os = "macos",
-    all(unix, not(target_os = "macos"))
+    target_os = "android",
+    all(unix, not(any(target_os = "macos", target_os = "android")))
 )))]
 mod platform {
     use super::*;
