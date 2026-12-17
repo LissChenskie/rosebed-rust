@@ -1138,8 +1138,10 @@ fn tick_carried_maps(&mut self, level: &mut game::Level) -> SessionResult {
         let data = level.world_map.map_data(id);
         data.update_markers(yaw, &states);
         if slot == selected {
-            // PORT-STUB: map colour sampling (`updateColors`) is not ported;
-            // the real call needs the world map again while `data` is held.
+            // PORT-STUB: `rosebed-map`'s `MapData::update_colors` is the real
+            // port, but it takes rosebed-map's own `World` shim, not the server
+            // world, and `data` is borrowed from that world. The payload is
+            // marked dirty so markers still go out.
             data.mark_dirty();
         }
 
@@ -3208,7 +3210,7 @@ fn place_block(
         world::Id::Item(id) => match id.placed_block() {
             // The item registry has its own `Block` shim; the server names
             // blocks with the world shim's type.
-            Some(block) => world::Block::from_id(block.raw()),
+            Some(block) => world::Block::from_id(block.id()),
             None => {
                 let side = world::side_from_face(face).unwrap();
                 return self.use_item_on(level, id, stack, hit, side);

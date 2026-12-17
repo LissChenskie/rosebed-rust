@@ -48,7 +48,9 @@ pub fn floor_mod(value: i32, divisor: i32) -> i32 {
 pub mod block {
     // The real block registry, ported in `rosebed-block`, is used directly.
     pub use rosebed_block::block::{
-        bed_is_occupied, is_rail, sign_post_facing_from_yaw, Block, Material, Side,
+        bed_facing_from_yaw, bed_is_occupied, bed_pillow_bit, bed_step, door_facing_from_yaw,
+        door_hinge_step, door_open_bit, door_top_bit, is_rail, sign_post_facing_from_yaw, Block,
+        Material, Side,
     };
 }
 
@@ -347,15 +349,29 @@ impl World {
 // Generator
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Debug)]
+/// The server's generator: the real climate sampler plus the dimension/seed
+/// identity.
+///
+/// PORT-STUB: shape generation and decoration stay no-ops. The real ports are
+/// `rosebed-terrain::terrain_generator::TerrainGenerator` (shape) and
+/// `rosebed-decorate::decorate` (decoration), but `rosebed-terrain` depends on
+/// `rosebed-worldgen-features`, which does not currently compile in this
+/// workspace (orphan impls and duplicate definitions in its shim), so the
+/// crate cannot be linked from here. Climate is real: it lives in
+/// `rosebed-worldgen`, which this crate already depends on.
 pub struct Generator {
     dimension: Dimension,
     seed: i64,
+    climate: rosebed_worldgen::climate::Climate,
 }
 
 impl Generator {
     pub fn init(dimension: Dimension, seed: i64) -> Generator {
-        Generator { dimension, seed }
+        Generator {
+            dimension,
+            seed,
+            climate: rosebed_worldgen::climate::Climate::new(seed),
+        }
     }
 
     pub fn deinit(&mut self) {}
@@ -368,30 +384,33 @@ impl Generator {
         self.seed
     }
 
-    /// PORT-STUB: shape generation is not ported.
+    /// PORT-STUB: shape generation is not ported (see the type docs).
     pub fn generate_shape(&mut self, chunk: &mut Chunk) {
         let _ = chunk;
     }
 }
 
-// `rosebed_world::World` drives its generator through this trait; the server
-// generator is the same identity-only adapter the session always used.
+// `rosebed_world::World` drives its generator through this trait.
 impl rosebed_world::generator_shim::Generator for Generator {
     fn generate_shape(&mut self, chunk: &mut Chunk) {
         Generator::generate_shape(self, chunk);
     }
 
     fn decorate_chunk(&mut self, _world: &mut rosebed_world::world::World, _chunk_x: i32, _chunk_z: i32) {
-        // PORT-STUB: decoration is not ported.
+        // PORT-STUB: decoration is not ported (see the type docs).
     }
 
-    fn sample_climate(&mut self, _x: i32, _z: i32) -> rosebed_worldgen::climate::Sample {
+    fn sample_climate(&mut self, x: i32, z: i32) -> rosebed_worldgen::climate::Sample {
         use rosebed_worldgen::climate::GRID_SIZE;
-        // PORT-STUB: climate sampling is not ported; a temperate sample.
-        rosebed_worldgen::climate::Sample {
-            temperature: [0.5; GRID_SIZE * GRID_SIZE],
-            humidity: [0.5; GRID_SIZE * GRID_SIZE],
+        if self.dimension == Dimension::Nether {
+            // `NetherGenerator.zig` has no climate noise: a constant hot, dry
+            // sample (the same values `rosebed-nether` returns).
+            return rosebed_worldgen::climate::Sample {
+                temperature: [1.0; GRID_SIZE * GRID_SIZE],
+                humidity: [0.0; GRID_SIZE * GRID_SIZE],
+            };
         }
+        self.climate.sample(x, z)
     }
 }
 
@@ -421,7 +440,7 @@ pub mod note {
 
     /// PORT-STUB: `rosebed-tiles`' note triggers take its own `World` shim;
     /// the server world is a different type, so the block-level bookkeeping is
-    /// kept here. Playback still goes through the unported sound sinks.
+    /// kept here. This crate has no sound sink, so playback is dropped.
     pub fn instrument_under(world_map: &World, pos: BlockPos) -> Instrument {
         match world_map.get_block(pos.offset(0, -1, 0)).material() {
             Material::Rock => Instrument::BassDrum,
@@ -445,7 +464,7 @@ pub mod note {
         let state = world_map.add_note(pos);
         let _ = instrument;
         let _ = state.note;
-        // PORT-STUB: note playback goes through the unported sound sinks.
+        // PORT-STUB: no sound sink exists in this crate, so the note is silent.
     }
 
     pub fn on_activated(world_map: &mut World, pos: BlockPos, id: Block) -> bool {
@@ -492,7 +511,7 @@ pub mod tnt {
 
     pub fn prime_by_player(world_map: &mut World, pos: BlockPos) {
         prime(world_map, pos, FUSE_TICKS);
-        // PORT-STUB: the fuse sound is part of the unported sound sinks.
+        // PORT-STUB: no sound sink exists in this crate, so the fuse is silent.
     }
 
     pub fn prime_by_explosion(world_map: &mut World, pos: BlockPos, rand: &mut JavaRandom) {
@@ -528,9 +547,12 @@ pub mod block_update {
     }
 
     pub fn can_place_on_side(world_map: &World, _pos: BlockPos, id: Block, face: Side) -> bool {
-        let _ = (world_map, face);
-        // PORT-STUB: full placement rules live in the unported world layer.
-        !is_rail(id) || true
+        let _ = (world_map, id, face);
+        // PORT-STUB: the real rules are `rosebed-block-update`'s
+        // `can_place_on_side`, but that crate is built on its own `World`/
+        // `Block` shims and cannot take this world. Placement is not refused
+        // here, matching the previous shim.
+        true
     }
 
     pub fn placement_metadata(world_map: &World, pos: BlockPos, id: Block, face: Side, metadata: u8) -> u8 {
@@ -573,16 +595,96 @@ pub mod block_update {
         let _ = world_map.set_block_metadata_with_notify(pos, metadata ^ 4);
     }
 
+    pub fn can_place_door_at(world_map: &World, pos: BlockPos) -> bool {
+        if pos.y < 1 || pos.y + 1 >= rosebed_chunk::chunk::HEIGHT as i32 {
+            return false;
+        }
+        if !world_map.get_block(pos.offset(0, -1, 0)).is_opaque_cube() {
+            return false;
+        }
+        world_map.get_block(pos).is_replaceable()
+            && world_map.get_block(pos.offset(0, 1, 0)).is_replaceable()
+    }
+
+    fn normal_cubes_beside(world_map: &World, pos: BlockPos) -> u8 {
+        let mut count = 0;
+        if world_map.get_block(pos).is_opaque_cube() {
+            count += 1;
+        }
+        if world_map.get_block(pos.offset(0, 1, 0)).is_opaque_cube() {
+            count += 1;
+        }
+        count
+    }
+
+    fn door_beside(world_map: &World, pos: BlockPos, id: Block) -> bool {
+        world_map.get_block(pos) == id || world_map.get_block(pos.offset(0, 1, 0)) == id
+    }
+
     pub fn place_door(world_map: &mut World, pos: BlockPos, id: Block, yaw: f32) -> bool {
-        let _ = (world_map, pos, id, yaw);
-        // PORT-STUB: door placement rules live in the unported world layer.
-        false
+        if !can_place_door_at(world_map, pos) {
+            return false;
+        }
+
+        let facing = door_facing_from_yaw(yaw);
+        let step = door_hinge_step(facing);
+        let behind = BlockPos::new(pos.x - step[0], pos.y, pos.z - step[1]);
+        let ahead = BlockPos::new(pos.x + step[0], pos.y, pos.z + step[1]);
+
+        let behind_solid = normal_cubes_beside(world_map, behind);
+        let ahead_solid = normal_cubes_beside(world_map, ahead);
+        let behind_door = door_beside(world_map, behind, id);
+        let ahead_door = door_beside(world_map, ahead, id);
+
+        let hinged_right = (behind_door && !ahead_door) || ahead_solid > behind_solid;
+        let metadata = if hinged_right {
+            (facing.wrapping_sub(1) & 3) + door_open_bit
+        } else {
+            facing
+        };
+
+        world_map.set_block_and_metadata_with_notify(pos, id, metadata);
+        world_map.set_block_and_metadata_with_notify(
+            pos.offset(0, 1, 0),
+            id,
+            metadata + door_top_bit,
+        );
+        true
+    }
+
+    pub fn can_place_bed_at(world_map: &World, pos: BlockPos, facing: u8) -> bool {
+        let step = bed_step(facing);
+        if !world_map.get_block(pos).is_replaceable() {
+            return false;
+        }
+        if !world_map
+            .get_block(pos.offset(step[0], 0, step[1]))
+            .is_replaceable()
+        {
+            return false;
+        }
+        if !world_map.get_block(pos.offset(0, -1, 0)).is_opaque_cube() {
+            return false;
+        }
+        world_map
+            .get_block(pos.offset(step[0], -1, step[1]))
+            .is_opaque_cube()
     }
 
     pub fn place_bed(world_map: &mut World, pos: BlockPos, yaw: f32) -> bool {
-        let _ = (world_map, pos, yaw);
-        // PORT-STUB: bed placement rules live in the unported world layer.
-        false
+        let facing = bed_facing_from_yaw(yaw);
+        if !can_place_bed_at(world_map, pos, facing) {
+            return false;
+        }
+
+        let step = bed_step(facing);
+        world_map.set_block_and_metadata_with_notify(pos, Block::BED, facing);
+        world_map.set_block_and_metadata_with_notify(
+            pos.offset(step[0], 0, step[1]),
+            Block::BED,
+            facing + bed_pillow_bit,
+        );
+        true
     }
 
     pub fn scoop_liquid(world_map: &mut World, pos: BlockPos) -> Option<item::Fill> {
@@ -614,7 +716,9 @@ pub mod redstone {
 
     pub fn activate(world_map: &mut World, pos: BlockPos) -> bool {
         let _ = (world_map, pos);
-        // PORT-STUB: the redstone engine is not ported.
+        // PORT-STUB: `rosebed-redstone`'s `activate` is the real engine, but it
+        // takes its own `redstone::world::World` (local chunk storage, sound
+        // sink and dispenser types), which cannot hold this world.
         false
     }
 }
@@ -624,7 +728,10 @@ pub mod portal {
 
     pub fn place_into(world_map: &mut World, rand: &mut JavaRandom, at: Vec3) -> Vec3 {
         let _ = (world_map, rand);
-        // PORT-STUB: portal placement is not ported; the target stands in place.
+        // PORT-STUB: `rosebed-nether`'s portal entry points are the real port,
+        // but they take their own `shim::world::World` (a local chunk map with
+        // its own metadata and notification chain), which cannot hold this
+        // world. The target stands in place.
         at
     }
 }
@@ -634,7 +741,9 @@ pub mod farming {
 
     pub fn apply_bone_meal(world_map: &mut World, pos: BlockPos) -> bool {
         let _ = (world_map, pos);
-        // PORT-STUB: bone meal growth is not ported.
+        // PORT-STUB: `rosebed-block-behavior`'s `farming::apply_bone_meal` is
+        // the real port, but it takes that crate's own `shims::world::World`
+        // (local chunk map and random source), which cannot hold this world.
         false
     }
 }
@@ -644,7 +753,8 @@ pub mod jukebox {
 
     pub fn insert_record(world_map: &mut World, pos: BlockPos, record: Item) {
         let _ = (world_map, pos, record);
-        // PORT-STUB: record playback is not ported.
+        // PORT-STUB: `rosebed-tiles`' jukebox takes its own `World` shim, and
+        // this crate has no sound sink for the record playback.
     }
 }
 

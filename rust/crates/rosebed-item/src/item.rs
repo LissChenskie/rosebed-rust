@@ -10,170 +10,28 @@ use std::sync::{LazyLock, Mutex, MutexGuard};
 use rosebed_core::world::block_pos::BlockPos;
 
 // ---------------------------------------------------------------------------
-// PORT-STUB shims for the not-yet-ported `block.zig` / `World.zig`
+// Types named by `item.zig`
 // ---------------------------------------------------------------------------
 //
-// `item.zig` only needs a handful of blocks, their `Material`, the `Side`
-// enum, the `World` type name in the `on_use` hook signature, and the
-// allocator error of that hook. Everything below is extracted from the real
-// Zig sources; nothing else from those files is modelled.
+// `item.zig` imports `Block` and `Side` from `block.zig`, and names `World`
+// only in the `on_use` hook signature. The block registry is ported in full
+// by `rosebed-block`, so its types are re-exported here.
 
-/// PORT-STUB: the `Block` enum from `src/world/block.zig`, as a raw id with
-/// constants for exactly the blocks `item.zig` names.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub struct Block(u8);
+pub use rosebed_block::block::{Block, Material, Side};
 
-impl Block {
-    pub const fn from_raw(raw: u8) -> Block {
-        Block(raw)
-    }
-
-    pub const fn raw(self) -> u8 {
-        self.0
-    }
-
-    /// PORT-STUB: `Block.material` from `block.zig`. Only the variants
-    /// `item.zig` can encounter are mapped; the rest stay on the authoritative
-    /// `else => .rock` fallback of `vanillaMaterial`.
-    pub fn material(self) -> Material {
-        match self {
-            Block::stone
-            | Block::cobblestone
-            | Block::cobblestone_mossy
-            | Block::ore_gold
-            | Block::ore_iron
-            | Block::ore_coal
-            | Block::ore_lapis
-            | Block::ore_diamond
-            | Block::ore_redstone
-            | Block::ore_redstone_glowing
-            | Block::block_lapis
-            | Block::sandstone
-            | Block::obsidian
-            | Block::netherrack => Material::Rock,
-            Block::block_gold | Block::block_iron | Block::block_diamond => Material::Iron,
-            Block::grass => Material::Grass,
-            Block::dirt => Material::Ground,
-            Block::sand | Block::gravel => Material::Sand,
-            Block::planks | Block::log | Block::bookshelf | Block::chest => Material::Wood,
-            Block::leaves => Material::Leaves,
-            Block::wool => Material::Cloth,
-            Block::ice => Material::Ice,
-            Block::snow_block => Material::BuiltSnow,
-            Block::snow_layer => Material::Snow,
-            Block::clay => Material::Clay,
-            Block::flowing_water => Material::Water,
-            Block::flowing_lava => Material::Lava,
-            Block::redstone_wire | Block::repeater_off => Material::Circuits,
-            Block::cake => Material::Cake,
-            // `vanillaMaterial` has no `.web` arm in `block.zig`, so a cobweb
-            // falls through to the `else => .rock` below.
-            _ => Material::Rock,
-        }
-    }
-}
-
-macro_rules! block_ids {
-    ($($name:ident = $id:expr),* $(,)?) => {
-        impl Block {
-            $(
-                #[allow(non_upper_case_globals)]
-                pub const $name: Block = Block::from_raw($id);
-            )*
-        }
-    };
-}
-
-// Every block `item.zig` mentions, with the ids `block.zig` gives them.
-block_ids! {
-    stone = 1,
-    grass = 2,
-    dirt = 3,
-    cobblestone = 4,
-    planks = 5,
-    flowing_water = 8,
-    flowing_lava = 10,
-    sand = 12,
-    gravel = 13,
-    ore_gold = 14,
-    ore_iron = 15,
-    ore_coal = 16,
-    log = 17,
-    leaves = 18,
-    ore_lapis = 21,
-    block_lapis = 22,
-    sandstone = 24,
-    web = 30,
-    wool = 35,
-    block_gold = 41,
-    block_iron = 42,
-    bookshelf = 47,
-    cobblestone_mossy = 48,
-    obsidian = 49,
-    chest = 54,
-    redstone_wire = 55,
-    ore_diamond = 56,
-    block_diamond = 57,
-    ore_redstone = 73,
-    ore_redstone_glowing = 74,
-    snow_layer = 78,
-    ice = 79,
-    snow_block = 80,
-    clay = 82,
-    netherrack = 87,
-    cake = 92,
-    repeater_off = 93,
-}
-
-/// PORT-STUB: `Material` from `src/world/block.zig`.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Material {
-    Air,
-    Fire,
-    Portal,
-    Rock,
-    Iron,
-    Grass,
-    Ground,
-    Sand,
-    Wood,
-    Leaves,
-    Plants,
-    Sponge,
-    Cloth,
-    Glass,
-    Tnt,
-    Water,
-    Lava,
-    Snow,
-    BuiltSnow,
-    Ice,
-    Clay,
-    Pumpkin,
-    Cactus,
-    Circuits,
-    Cake,
-    Piston,
-    Web,
-}
-
-/// PORT-STUB: `Side` from `src/world/block.zig` (only named by `on_use`).
-#[repr(u8)]
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Side {
-    Down,
-    Up,
-    North,
-    South,
-    West,
-    East,
-}
-
-/// PORT-STUB: `World` from `src/world/World.zig` is not ported yet; `item.zig`
-/// only names the type in the `on_use` hook signature.
+/// PORT-STUB: `World` from `src/world/World.zig`, named only by `on_use`.
+///
+/// The real port lives in `rosebed-world`, but that crate depends on
+/// `rosebed-item`, so using its `World` here would be a dependency cycle.
+/// `item.zig` only names the type in the hook signature, and no ported item
+/// registers an `on_use` hook, so an empty stand-in is all this crate needs.
 pub struct World;
 
-/// PORT-STUB: analogue of `std.mem.Allocator.Error` (Zig's `OutOfMemory`).
+/// PORT-STUB: the analogue of `std.mem.Allocator.Error` (Zig's `OutOfMemory`).
+///
+/// Rust's global allocator aborts on allocation failure instead of returning
+/// an error, so no value of this type is ever produced. It exists so the
+/// `on_use` hook keeps the shape of the Zig error union.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct AllocError;
 

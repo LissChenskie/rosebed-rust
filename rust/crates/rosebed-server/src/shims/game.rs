@@ -12,7 +12,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use rosebed_core::math::Vec3;
+use rosebed_core::math::{Aabb, Vec3};
 
 use super::world::{self, Block, BlockConsts, BlockPos, Id, JavaRandom, Side, Stack, World};
 
@@ -882,7 +882,10 @@ impl Wolf {
     }
 
     pub fn defend_owner(_entities: &mut Entities, _owner: &PlayerRef, _attacker: Attacker, _join: bool) {
-        // PORT-STUB: wolf retaliation AI is not ported.
+        // PORT-STUB: the wolf AI lives in the shim-based entity manager
+        // (`rosebed-entities`' `shim::wolf::Wolf::defend_owner` takes its own
+        // heap-pinned animal family); this value-based `Wolf` only carries the
+        // flags the session reads.
     }
 }
 
@@ -1014,31 +1017,82 @@ pub struct Painting {
     pub tile: [i32; 3],
 }
 
+pub const PAINTING_RECHECK_TICKS: u32 = 100;
+const HANG_DEPTH: f32 = 9.0 / 16.0;
+const PAINTING_BOX_SHRINK: f64 = 0.1 / 16.0;
+
 #[derive(Clone, Copy)]
 pub struct Art(pub u8);
+
+fn painting_centre_offset(size: u8) -> f32 {
+    if size == 32 || size == 64 { 0.5 } else { 0.0 }
+}
 
 impl Art {
     pub const KEBAB: Art = Art(0);
     pub const AZTEC: Art = Art(1);
 
+    /// Declaration order, matching `std.enums.values(Art)` in `Painting.zig`.
+    pub const ALL: [Art; 25] = [
+        Art(0),
+        Art(1),
+        Art(2),
+        Art(3),
+        Art(4),
+        Art(5),
+        Art(6),
+        Art(7),
+        Art(8),
+        Art(9),
+        Art(10),
+        Art(11),
+        Art(12),
+        Art(13),
+        Art(14),
+        Art(15),
+        Art(16),
+        Art(17),
+        Art(18),
+        Art(19),
+        Art(20),
+        Art(21),
+        Art(22),
+        Art(23),
+        Art(24),
+    ];
+
     pub fn info(self) -> ArtInfo {
         match self.0 {
-            0 => ArtInfo {
-                title: "Kebab",
-                size_x: 16,
-                size_y: 16,
-            },
-            1 => ArtInfo {
-                title: "Aztec",
-                size_x: 16,
-                size_y: 16,
-            },
-            _ => ArtInfo {
-                title: "Kebab",
-                size_x: 16,
-                size_y: 16,
-            },
+            0 => ArtInfo { title: "Kebab", size_x: 16, size_y: 16 },
+            1 => ArtInfo { title: "Aztec", size_x: 16, size_y: 16 },
+            2 => ArtInfo { title: "Alban", size_x: 16, size_y: 16 },
+            3 => ArtInfo { title: "Aztec2", size_x: 16, size_y: 16 },
+            4 => ArtInfo { title: "Bomb", size_x: 16, size_y: 16 },
+            5 => ArtInfo { title: "Plant", size_x: 16, size_y: 16 },
+            6 => ArtInfo { title: "Wasteland", size_x: 16, size_y: 16 },
+            7 => ArtInfo { title: "Pool", size_x: 32, size_y: 16 },
+            8 => ArtInfo { title: "Courbet", size_x: 32, size_y: 16 },
+            9 => ArtInfo { title: "Sea", size_x: 32, size_y: 16 },
+            10 => ArtInfo { title: "Sunset", size_x: 32, size_y: 16 },
+            11 => ArtInfo { title: "Creebet", size_x: 32, size_y: 16 },
+            12 => ArtInfo { title: "Wanderer", size_x: 16, size_y: 32 },
+            13 => ArtInfo { title: "Graham", size_x: 16, size_y: 32 },
+            14 => ArtInfo { title: "Match", size_x: 32, size_y: 32 },
+            15 => ArtInfo { title: "Bust", size_x: 32, size_y: 32 },
+            16 => ArtInfo { title: "Stage", size_x: 32, size_y: 32 },
+            17 => ArtInfo { title: "Void", size_x: 32, size_y: 32 },
+            18 => ArtInfo { title: "SkullAndRoses", size_x: 32, size_y: 32 },
+            19 => ArtInfo { title: "Fighters", size_x: 64, size_y: 32 },
+            20 => ArtInfo { title: "Pointer", size_x: 64, size_y: 64 },
+            21 => ArtInfo { title: "Pigscene", size_x: 64, size_y: 64 },
+            22 => ArtInfo { title: "BurningSkull", size_x: 64, size_y: 64 },
+            23 => ArtInfo { title: "Skeleton", size_x: 64, size_y: 48 },
+            _ => ArtInfo { title: "DonkeyKong", size_x: 64, size_y: 48 },
         }
+    }
+
+    pub fn from_title(title: &str) -> Option<Art> {
+        Self::ALL.into_iter().find(|art| art.info().title == title)
     }
 }
 
@@ -1059,6 +1113,132 @@ impl Painting {
         }
     }
 
+    /// `Painting.place`: hangs the painting just clear of the tile it was
+    /// placed against, centred on the grid for odd sizes.
+    pub fn place(tile: [i32; 3], direction: i32, art: Art) -> Painting {
+        let size = art.info();
+
+        let mut half_x = size.size_x as f32;
+        let half_y = size.size_y as f32 / 32.0;
+        let mut half_z = size.size_x as f32;
+        if direction != 0 && direction != 2 {
+            half_x = 0.5;
+        } else {
+            half_z = 0.5;
+        }
+        half_x /= 32.0;
+        half_z /= 32.0;
+
+        let mut x = tile[0] as f32 + 0.5;
+        let mut y = tile[1] as f32 + 0.5;
+        let mut z = tile[2] as f32 + 0.5;
+
+        match direction {
+            0 => z -= HANG_DEPTH,
+            1 => x -= HANG_DEPTH,
+            2 => z += HANG_DEPTH,
+            _ => x += HANG_DEPTH,
+        }
+        match direction {
+            0 => x -= painting_centre_offset(size.size_x),
+            1 => z += painting_centre_offset(size.size_x),
+            2 => x += painting_centre_offset(size.size_x),
+            _ => z -= painting_centre_offset(size.size_x),
+        }
+        y += painting_centre_offset(size.size_y);
+
+        Painting {
+            base: Entity::init(
+                Vec3::new(x as f64, y as f64, z as f64),
+                (half_x * 2.0) as f64,
+                (half_y * 2.0) as f64,
+            ),
+            art,
+            direction,
+            tile,
+        }
+    }
+
+    fn box_(&self) -> Aabb {
+        let size = self.art.info();
+
+        let mut half_x = size.size_x as f32;
+        let half_y = size.size_y as f32 / 32.0;
+        let mut half_z = size.size_x as f32;
+        if self.direction != 0 && self.direction != 2 {
+            half_x = 0.5;
+        } else {
+            half_z = 0.5;
+        }
+        half_x /= 32.0;
+        half_z /= 32.0;
+
+        let x = self.base.position.x;
+        let y = self.base.position.y;
+        let z = self.base.position.z;
+
+        Aabb::new(
+            x - half_x as f64 + PAINTING_BOX_SHRINK,
+            y - half_y as f64 + PAINTING_BOX_SHRINK,
+            z - half_z as f64 + PAINTING_BOX_SHRINK,
+            x + half_x as f64 - PAINTING_BOX_SHRINK,
+            y + half_y as f64 - PAINTING_BOX_SHRINK,
+            z + half_z as f64 - PAINTING_BOX_SHRINK,
+        )
+    }
+
+    /// `Painting.fits`: the hanging space must be free, backed by solid blocks
+    /// and clear of every other painting.
+    pub fn fits(&self, world_map: &World, others: &[Painting], skip: Option<usize>) -> bool {
+        if rosebed_game_physics::physics::is_box_obstructed(world_map, self.box_()) {
+            return false;
+        }
+
+        let size = self.art.info();
+        let across = size.size_x / 16;
+        let down = size.size_y / 16;
+
+        let mut origin_x = self.tile[0];
+        let mut origin_z = self.tile[2];
+        let half_across: f64 = size.size_x as f64 / 32.0;
+        match self.direction {
+            0 | 2 => origin_x = rosebed_core::math::util::floor_double(self.base.position.x - half_across),
+            1 | 3 => origin_z = rosebed_core::math::util::floor_double(self.base.position.z - half_across),
+            _ => unreachable!("a painting direction is a u2"),
+        }
+        let origin_y =
+            rosebed_core::math::util::floor_double(self.base.position.y - size.size_y as f64 / 32.0);
+
+        for column in 0..across {
+            for row in 0..down {
+                let step = column as i32;
+                let lift = row as i32;
+                let material = match self.direction {
+                    0 | 2 => world_map
+                        .get_block(BlockPos::new(origin_x + step, origin_y + lift, self.tile[2]))
+                        .material(),
+                    1 | 3 => world_map
+                        .get_block(BlockPos::new(self.tile[0], origin_y + lift, origin_z + step))
+                        .material(),
+                    _ => unreachable!("a painting direction is a u2"),
+                };
+                if !material.is_solid() {
+                    return false;
+                }
+            }
+        }
+
+        for (index, other) in others.iter().enumerate() {
+            if skip == Some(index) {
+                continue;
+            }
+            if self.box_().intersects(other.box_()) {
+                return false;
+            }
+        }
+        true
+    }
+
     pub fn pick_art(
         tile: [i32; 3],
         direction: i32,
@@ -1066,21 +1246,20 @@ impl Painting {
         others: &[Painting],
         rand: &mut JavaRandom,
     ) -> Option<Painting> {
-        let _ = (world_map, others);
-        // PORT-STUB: only Kebab is offered; the fit rules are not ported.
-        let art = Art::KEBAB;
-        let _ = rand.next_int_bound(1);
-        let base = Entity::init(
-            Vec3::new(tile[0] as f64 + 0.5, tile[1] as f64 + 0.5, tile[2] as f64 + 0.5),
-            0.5,
-            0.5,
-        );
-        Some(Painting {
-            base,
-            art,
-            direction,
-            tile,
-        })
+        let mut fitting = [Art::KEBAB; Art::ALL.len()];
+        let mut count = 0usize;
+        for art in Art::ALL {
+            if Painting::place(tile, direction, art).fits(world_map, others, None) {
+                fitting[count] = art;
+                count += 1;
+            }
+        }
+        if count == 0 {
+            return None;
+        }
+
+        let chosen = fitting[rand.next_int_bound(count as i32) as usize];
+        Some(Painting::place(tile, direction, chosen))
     }
 }
 
@@ -1184,6 +1363,51 @@ impl Entities {
         self.mobs.iter_mut().find(|entry| entry.animal.base.id == id)
     }
 
+    /// `Entities.anyInBox`: mobs always count, everything else only when the
+    /// caller is not asking for living entities.
+    pub fn any_in_box(&self, box_: Aabb, living_only: bool) -> bool {
+        for entry in &self.mobs {
+            if entry.animal.base.bounding_box().intersects(box_) {
+                return true;
+            }
+        }
+        if living_only {
+            return false;
+        }
+
+        for dropped in &self.items {
+            if dropped.base.bounding_box().intersects(box_) {
+                return true;
+            }
+        }
+        for arrow in &self.arrows {
+            if arrow.base.bounding_box().intersects(box_) {
+                return true;
+            }
+        }
+        for ball in &self.fireballs {
+            if ball.base.bounding_box().intersects(box_) {
+                return true;
+            }
+        }
+        for egg in &self.thrown {
+            if egg.base.bounding_box().intersects(box_) {
+                return true;
+            }
+        }
+        for boat in &self.boats {
+            if boat.base.bounding_box().intersects(box_) {
+                return true;
+            }
+        }
+        for cart in &self.minecarts {
+            if cart.base.bounding_box().intersects(box_) {
+                return true;
+            }
+        }
+        false
+    }
+
     pub fn boat_by_id(&mut self, id: EntityId) -> Option<&mut Boat> {
         self.boats.iter_mut().find(|entry| entry.base.id == id)
     }
@@ -1272,13 +1496,15 @@ impl Entities {
 
     pub fn reel_hook(&mut self, player: &Player, rand: &mut JavaRandom) -> Option<u8> {
         let _ = (player, rand);
-        // PORT-STUB: fishing is not ported; nothing is ever hooked.
+        // PORT-STUB: `rosebed-entity-fx` has the real fish hook, but this
+        // value-based entity list has no hook ticking or fish drops to hook it
+        // into; nothing is ever hooked here.
         None
     }
 
     pub fn cast_hook(&mut self, player: &Player, rand: &mut JavaRandom) {
         let _ = (player, rand);
-        // PORT-STUB: fishing is not ported.
+        // PORT-STUB: same as `reel_hook`; no hook is spawned or ticked.
     }
 
     pub fn throw_item(&mut self, kind: ThrownKind, player: &Player, _rand: &mut JavaRandom) {
@@ -1301,7 +1527,9 @@ impl Entities {
 
     pub fn spawn_treat_reaction(&mut self, animal: &Animal, tamed: bool, rand: &mut JavaRandom) {
         let _ = (animal, tamed, rand);
-        // PORT-STUB: particle effects are not ported.
+        // PORT-STUB: `rosebed-entity-fx` has the real particle types, but this
+        // entity list has no particle storage and the session sends no
+        // particle packets, so nothing is spawned.
     }
 
     pub fn hurt_target(
@@ -1408,7 +1636,14 @@ impl Level {
     }
 
     pub fn attach(&mut self) {
-        // PORT-STUB: entity probes and the entity IO hooks of the world layer.
+        self.world_map.entity_probe = Some(rosebed_world::world::EntityProbe {
+            context: self as *mut Level as *mut (),
+            any_in_box: probe_any_in_box,
+            closest_player: Some(probe_closest_player),
+        });
+        // PORT-STUB: the world's entity IO hooks stay unset. The server keeps
+        // value-based entities with no NBT records, so there is nothing to
+        // collect or restore; `rosebed-entities`' real manager owns that IO.
     }
 
     pub fn enter(&mut self, player: PlayerRef) {
@@ -1456,11 +1691,42 @@ impl Level {
         }
         self.tick_count += 1;
         self.refresh_views();
-        // PORT-STUB: the full level tick (entity ticking, world updates,
-        // mob spawning) is not ported. Views are refreshed like the original.
+        // PORT-STUB: the full level tick (entity ticking, world updates, mob
+        // spawning) is not ported. `rosebed-level` has the real tick, but over
+        // `rosebed-entities`' shim-based manager, not this value-based list.
+        // Views are refreshed like the original.
         self.world_map.time += 1;
         self.refresh_views();
     }
+}
+
+fn probe_closest_player(context: *mut (), at: Vec3, range: f64) -> Option<Vec3> {
+    let this = unsafe { &mut *(context as *mut Level) };
+    let mut nearest: Option<Vec3> = None;
+    let mut nearest_distance: f64 = range * range;
+    for occupant in &this.occupants {
+        if !occupant.active {
+            continue;
+        }
+        let eye = occupant.player.borrow().eye_position();
+        let distance = eye.distance_squared_to(at);
+        if distance >= nearest_distance {
+            continue;
+        }
+        nearest_distance = distance;
+        nearest = Some(eye);
+    }
+    nearest
+}
+
+fn probe_any_in_box(context: *mut (), box_: Aabb, living_only: bool) -> bool {
+    let this = unsafe { &mut *(context as *mut Level) };
+    for occupant in &this.occupants {
+        if occupant.active && occupant.player.borrow().base.bounding_box().intersects(box_) {
+            return true;
+        }
+    }
+    this.entities.any_in_box(box_, living_only)
 }
 
 // ---------------------------------------------------------------------------
@@ -1468,19 +1734,9 @@ impl Level {
 // ---------------------------------------------------------------------------
 
 pub mod raycast {
-    use super::*;
-
-    /// PORT-STUB: collision ray casting needs the unported physics layer; an
-    /// unobstructed path is reported.
-    pub fn cast_collision(
-        world_map: &World,
-        from: Vec3,
-        direction: Vec3,
-        reach: f64,
-    ) -> Option<Vec3> {
-        let _ = (world_map, from, direction, reach);
-        None
-    }
+    // The real ray casting, ported in `rosebed-game-physics` against the real
+    // `rosebed-world` world (which [`World`] derefs to).
+    pub use rosebed_game_physics::raycast::{cast, cast_blocks, cast_collision, cast_with, Hit};
 }
 
 // ---------------------------------------------------------------------------
@@ -1495,7 +1751,10 @@ pub mod bed {
 
     pub fn blow_up(level: &mut Level, pillow: [i32; 3], metadata: u8) {
         let _ = metadata;
-        // PORT-STUB: the explosion engine is not ported; the bed is cleared.
+        // PORT-STUB: `rosebed-bed-tnt`'s `bed::blow_up` is the real port, but
+        // it takes that crate's own level/world shims; the explosion engine
+        // (`rosebed-gameplay::explosion`) is likewise shim-bound. The bed is
+        // only cleared here.
         level
             .world_map
             .set_block_with_notify(BlockPos::new(pillow[0], pillow[1], pillow[2]), Block::AIR);
