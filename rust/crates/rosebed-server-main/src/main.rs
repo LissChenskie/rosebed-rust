@@ -2,8 +2,7 @@
 //!
 //! The CLI parsing, defaults, constants, batching logic and tick order follow
 //! the Zig original operation for operation. The world layers it drives are
-//! the ported crates plus `rosebed_server::shims`; [`crate::shims`] keeps only
-//! the adapters that have no real API yet. A few structures are adapted:
+//! the ported crates plus `rosebed_server::shims`. A few structures are adapted:
 //!
 //! * Zig threads and its single server mutex become `Arc<Mutex<..>>` buffers
 //!   plus atomics; the reader/writer loops keep the same blocking order.
@@ -11,7 +10,7 @@
 //! * `main(init: std.process.Init)` becomes [`run`] / [`run_with_args`].
 
 use std::collections::HashMap;
-use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
+use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -33,8 +32,6 @@ use rosebed_server::shims::world;
 use rosebed_server::shims::world::BlockPos;
 use rosebed_terrain::generator;
 use rosebed_world::world::{Access, AuxSfx, ChunkCoord, Difficulty};
-
-use crate::shims::WorldSaveExt;
 
 pub const DEFAULT_PORT: u16 = 25565;
 pub const TICKS_PER_SECOND: u32 = 20;
@@ -347,40 +344,27 @@ impl ChunkUpdates {
 // Server and dimensions
 // ---------------------------------------------------------------------------
 
-/// PORT-STUB: `world.World.NoteSink`. The real sink's callback receives only a
-/// `*mut ()` context and a `rosebed-world` tile-shim `Instrument`, while the
-/// server's note path needs the `Server` (connections) and the `rosebed-tiles`
-/// `Instrument` that `Session::send_note` takes; `Dim` has no back-pointer to
-/// the server. Stored on the dimension and invoked with the server explicitly.
+/// A note the real world's `NoteSink` recorded while a dimension ticked.
+///
+/// The sink callback only receives a `*mut ()` context and a `rosebed-world`
+/// tile-shim `Instrument`, while [`Session::send_note`] needs the server's
+/// connections and the `rosebed-tiles` `Instrument`; `Dim` has no back-pointer
+/// to the `Server`. The callback therefore queues the note on its `Dim`, and
+/// the tick loop drains the queue once the world borrow is released.
 #[derive(Clone, Copy)]
-pub struct NoteSink {
-    pub dimension: world::Dimension,
+pub struct NoteEvent {
+    pub pos: BlockPos,
+    pub instrument: world::note::Instrument,
+    pub pitch: u8,
 }
 
-impl NoteSink {
-    pub fn play(
-        &self,
-        server: &mut Server,
-        pos: BlockPos,
-        instrument: world::note::Instrument,
-        pitch: u8,
-    ) {
-        play_note(server, self.dimension, pos, instrument, pitch);
-    }
-}
-
-/// PORT-STUB: `world.World.AuxSfxSink`, same story as [`NoteSink`]: the real
-/// callback gets a raw context, but the server's sink needs the `Server` to
-/// reach the connections.
+/// An auxiliary sound effect recorded by the real world's `AuxSfxSink`, for
+/// the same reason as [`NoteEvent`].
 #[derive(Clone, Copy)]
-pub struct AuxSfxSink {
-    pub dimension: world::Dimension,
-}
-
-impl AuxSfxSink {
-    pub fn play(&self, server: &mut Server, effect: AuxSfx, pos: BlockPos, data: i32) {
-        play_aux_sfx(server, self.dimension, effect, pos, data);
-    }
+pub struct AuxSfxEvent {
+    pub effect: AuxSfx,
+    pub pos: BlockPos,
+    pub data: i32,
 }
 
 pub struct Dim {
@@ -392,17 +376,16 @@ pub struct Dim {
     /// sent to the watchers.
     pub pending: HashMap<ChunkCoord, ChunkUpdates>,
 
-    // PORT-STUB: fields of the unported `world.World` that have no home in the
-    // `rosebed-server` shim. They are kept beside the level so the setup code
-    // and tick order still mirror `main.zig`.
-    pub persistence: bool,
-    /// `world.World.Access`: the real `rosebed-world` type, with this `Dim` as
-    /// its context (the server shim World has no access hook to store it on).
-    pub access: Option<Access>,
-    pub note_sink: Option<NoteSink>,
-    pub aux_sfx_sink: Option<AuxSfxSink>,
-    pub brightness: [f32; 16],
-    pub difficulty: Difficulty,
+    /// Notes and aux effects the real world's sinks recorded during the last
+    /// tick. The callbacks cannot borrow the `Server`, so the tick loop sends
+    /// them after the world is done.
+    pub note_events: Vec<NoteEvent>,
+    pub aux_sfx_events: Vec<AuxSfxEvent>,
+
+    // PORT-STUB: the server's `game.Entities` shim has no blast, lightning or
+    // pickup lists; the real manager in `rosebed-entities` owns them but is
+    // typed over that crate's own shim family, so the shim entities the level
+    // ticks cannot feed it. The lists the tick loop drains stay here.
     pub blasts: Vec<Blast>,
     pub blast_blocks: Vec<[i8; 3]>,
     pub struck: Vec<Struck>,
@@ -416,12 +399,8 @@ impl Dim {
             level,
             handle,
             pending: HashMap::new(),
-            persistence: false,
-            access: None,
-            note_sink: None,
-            aux_sfx_sink: None,
-            brightness: light::brightness_table(generator_dimension(dimension).ambient_light()),
-            difficulty: DEFAULT_DIFFICULTY,
+            note_events: Vec::new(),
+            aux_sfx_events: Vec::new(),
             blasts: Vec::new(),
             blast_blocks: Vec::new(),
             struck: Vec::new(),
@@ -462,7 +441,9 @@ fn level_for<'a>(dims: &'a mut [Dim; 2], connection: &Connection) -> &'a mut gam
 impl Server {
     /// PORT-STUB adaptation: the Zig accept thread appends under the server
     /// mutex; here it hands connections over and the tick loop adopts them at
-    /// its start, which is when the Zig tick would first see them.
+    /// its start, which is when the Zig tick would first see them. `Session`
+    /// holds `Rc` player refs and is not `Send`, so it can only be built on the
+    /// tick thread (see [`Accepted`]).
     pub fn adopt(&mut self) {
         let adopted: Vec<Accepted> = std::mem::take(&mut *self.accepted.lock().unwrap());
         for accepted in adopted {
@@ -501,12 +482,44 @@ fn update_all_renderers_context(context: *mut ()) {
     update_all_renderers(dim);
 }
 
-pub fn note_sink(dimension: world::Dimension) -> NoteSink {
-    NoteSink { dimension }
+/// The real `rosebed-world` note sink callback. It records the note on the
+/// dimension; [`tick`] forwards the queue to the connections.
+fn note_sink_play(
+    context: *mut (),
+    pos: BlockPos,
+    instrument: rosebed_world::tile_shims::note::Instrument,
+    pitch: u8,
+) {
+    // SAFETY: `run_with_args` stores the address of a `Dim` owned by the
+    // server's fixed `[Dim; 2]` in the sink; the array is never moved while
+    // the server runs, and the callback can only be invoked by that server.
+    let dim = unsafe { &mut *(context as *mut Dim) };
+    dim.note_events.push(NoteEvent {
+        pos,
+        instrument: session_instrument(instrument),
+        pitch,
+    });
 }
 
-pub fn aux_sfx_sink(dimension: world::Dimension) -> AuxSfxSink {
-    AuxSfxSink { dimension }
+/// Maps the world's tile-shim instrument onto the one the session packet uses.
+fn session_instrument(
+    instrument: rosebed_world::tile_shims::note::Instrument,
+) -> world::note::Instrument {
+    use rosebed_world::tile_shims::note::Instrument as WorldInstrument;
+    match instrument {
+        WorldInstrument::Harp => world::note::Instrument::Harp,
+        WorldInstrument::BassDrum => world::note::Instrument::BassDrum,
+        WorldInstrument::Snare => world::note::Instrument::Snare,
+        WorldInstrument::Click => world::note::Instrument::Click,
+        WorldInstrument::Bass => world::note::Instrument::Bass,
+    }
+}
+
+/// The real `rosebed-world` aux-sfx sink callback; see [`note_sink_play`].
+fn aux_sfx_sink_play(context: *mut (), effect: AuxSfx, pos: BlockPos, data: i32) {
+    // SAFETY: as in `note_sink_play`.
+    let dim = unsafe { &mut *(context as *mut Dim) };
+    dim.aux_sfx_events.push(AuxSfxEvent { effect, pos, data });
 }
 
 /// The Zig signature is `!void` because of the allocator; a Rust `HashMap`
@@ -771,50 +784,35 @@ fn greet_inner<R: BufRead, W: Write>(
     true
 }
 
-fn read_byte<R: BufRead>(r: &mut R, buffer: &mut Vec<u8>) -> io::Result<()> {
-    let mut byte = [0u8; 1];
-    r.read_exact(&mut byte)?;
-    buffer.push(byte[0]);
-    Ok(())
-}
-
-/// PORT-STUB: `rosebed-net`'s codec reads from a byte slice, while Zig reads
-/// straight off the stream. The buffer grows one byte at a time until a whole
-/// packet parses, which is exactly the bytes the Zig reader would have
-/// consumed.
+/// PORT-STUB: `rosebed-net`'s codec reads from a byte slice (`packet::Reader`
+/// borrows `&[u8]`), while Zig reads straight off the stream. The loop buffers
+/// whatever the `BufRead` has available and lets `packet::drain` parse every
+/// whole packet, keeping a trailing partial one for the next read.
 fn stream_loop<R: BufRead>(r: &mut R, shared: &SharedConnection) {
     let mut buffer: Vec<u8> = Vec::new();
     while shared.running.load(Ordering::Acquire) {
-        if buffer.is_empty() && read_byte(r, &mut buffer).is_err() {
-            break;
-        }
-        let packet_id = match packet::read_id(&mut packet::Reader::new(&buffer)) {
-            Ok(id) => id,
+        let available = match r.fill_buf() {
+            Ok(available) => available,
             Err(_) => break,
         };
-        if !packet::direction(packet_id).to_server {
+        if available.is_empty() {
             break;
         }
+        buffer.extend_from_slice(available);
+        let filled = available.len();
+        r.consume(filled);
 
-        let message = loop {
-            let mut cursor = packet::Reader::new(&buffer);
-            let _ = packet::read_id(&mut cursor);
-            match packet::read_body(&mut cursor, packet_id) {
-                Ok(message) => {
-                    let consumed = cursor.position();
-                    buffer.drain(..consumed);
-                    break message;
-                }
-                Err(packet::ReadError::EndOfStream) => {
-                    if read_byte(r, &mut buffer).is_err() {
-                        return;
-                    }
-                }
-                Err(_) => return,
+        let consumed = {
+            let mut pending = shared.pending.lock().unwrap();
+            match packet::drain(&buffer, true, &mut pending) {
+                Ok(consumed) => consumed,
+                Err(_) => break,
             }
         };
 
-        shared.pending.lock().unwrap().push(message);
+        let rest = buffer.len() - consumed;
+        buffer.copy_within(consumed.., 0);
+        buffer.truncate(rest);
     }
 }
 
@@ -1274,6 +1272,19 @@ fn tick(server: &mut Server) -> Result<()> {
     for dim in &mut server.dims {
         dim.level.tick();
     }
+    // The world's sinks queued notes and effects during the tick; send them
+    // now that the world borrow is released.
+    for index in 0..server.dims.len() {
+        let dimension = server.dims[index].dimension;
+        let notes = std::mem::take(&mut server.dims[index].note_events);
+        let effects = std::mem::take(&mut server.dims[index].aux_sfx_events);
+        for note in notes {
+            play_note(server, dimension, note.pos, note.instrument, note.pitch);
+        }
+        for effect in effects {
+            play_aux_sfx(server, dimension, effect.effect, effect.pos, effect.data);
+        }
+    }
     for index in 0..server.dims.len() {
         flush_block_changes(&mut server.dims, &mut server.connections, index)?;
     }
@@ -1427,16 +1438,29 @@ pub fn run_with_args(args: &[String]) -> Result<()> {
 
     for dim in &mut server.dims {
         dim.level.attach();
-        // PORT-STUB: the World shim has no persistence hook; the save handle is
-        // `Dim::handle`.
-        dim.persistence = true;
-        let access = world_access(dim);
-        dim.access = Some(access);
-        dim.note_sink = Some(note_sink(dim.dimension));
-        dim.aux_sfx_sink = Some(aux_sfx_sink(dim.dimension));
-        dim.brightness = light::brightness_table(generator_dimension(dim.dimension).ambient_light());
+        // PORT-STUB: the world's persistence hook stays unwired. It holds a
+        // `*mut rosebed_world::save_adapter::Save`, while the server owns
+        // `rosebed_save::save::Save` handles (`Dim::handle`). The adapter's
+        // only constructor is `Save::open`, which calls `save::open` and
+        // rewrites the session lock that `write_level`/`write_chunk` check,
+        // and the adapter exposes neither the server's level.dat methods nor
+        // `use_dimension` for the Nether region directory. `save_world` still
+        // writes level.dat through `Dim::handle`, but chunk data is only
+        // saved once the hook can be wired.
+        dim.level.world_map.access = Some(world_access(dim));
+        let context = dim as *mut Dim as *mut ();
+        dim.level.world_map.note_sink = Some(rosebed_world::world::NoteSink {
+            context,
+            play_note: note_sink_play,
+        });
+        dim.level.world_map.aux_sfx_sink = Some(rosebed_world::world::AuxSfxSink {
+            context,
+            play: aux_sfx_sink_play,
+        });
+        dim.level.world_map.brightness =
+            light::brightness_table(generator_dimension(dim.dimension).ambient_light());
         dim.level.world_map.has_sky = dim.dimension.has_sky();
-        dim.difficulty = options.difficulty;
+        dim.level.world_map.difficulty = options.difficulty;
         dim.level.world_map.pvp = options.pvp;
     }
     dim_of_mut(&mut server.dims, world::Dimension::Nether)

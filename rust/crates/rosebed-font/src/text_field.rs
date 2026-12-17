@@ -1,9 +1,12 @@
 //! Port of `src/render/text_field.zig`.
 //!
-//! The real `MeshBuilder`, `Font` and `Uv` come from `rosebed-render-core`,
-//! `rosebed-font` and `rosebed-atlas`. The gui helpers the widget draws
-//! through (and the one chat predicate the address charset uses) stay local
-//! adapters, marked `PORT-STUB:` with the reason each cannot be imported.
+//! The real `MeshBuilder` and `Uv` come from `rosebed-render-core` and
+//! `rosebed-atlas`, and `Font` is this crate's own. The gui helpers the widget
+//! draws through (and the one chat predicate the address charset uses) stay
+//! local adapters, marked `PORT-STUB:` with the reason each cannot be
+//! imported: their real ports live in `rosebed-gui` and `rosebed-chat-hud`,
+//! and both crates depend on this one, so importing them here would be a
+//! package cycle.
 
 use rosebed_render_core::mesh_builder::MeshBuilder;
 
@@ -115,11 +118,12 @@ pub fn is_allowed(c: u8) -> bool {
     c >= 32 && c < 127 && c != b'/' && c != b'\\' && c != b'"' && c != b':'
 }
 
-// PORT-STUB: `chat.isAllowed` from `src/render/chat.zig`. Its only real port
-// lives in `rosebed-chat-hud` (`chat::is_allowed`), and that crate already
-// depends on `rosebed-font` (its `font_shim` re-exports this crate's `Font`),
-// so importing it here would be a dependency cycle. `rosebed-block` has no
-// chat rules. `Charset.address` only uses this predicate.
+// PORT-STUB: `chat.isAllowed` from `src/render/chat.zig`. The render-side
+// port is `rosebed_chat_hud::chat::is_allowed`, but `rosebed-chat-hud`
+// depends on this crate (`font_shim` re-exports this `Font`), so importing it
+// here would be a package cycle. The server keeps its own private copy for
+// packet validation (`chat_allowed` in `rosebed-server`'s session module),
+// and `rosebed-block` has no chat rules. `Charset::Address` only uses this.
 fn chat_is_allowed(c: u8) -> bool {
     c >= 32 && c < 127 && c != b'`'
 }
@@ -127,9 +131,9 @@ fn chat_is_allowed(c: u8) -> bool {
 // PORT-STUB: the gui helpers below (`Scaled`, `OPAQUE_TEXEL`, `to_ndc`,
 // `append_rect_color`, `shadow_color` and `append_text_color`) are
 // `rosebed_gui::gui`'s. That crate depends on `rosebed-font` (it renders with
-// this crate's `Font`), so importing it here would be a dependency cycle. The
-// local copies mirror the Zig implementations; the tests below pin their
-// behavior so they cannot drift from the real port.
+// this crate's `Font`), so importing it here would be a package cycle. The
+// local copies mirror the current gui implementations; the tests below pin
+// `to_ndc` and `shadow_color`, and `append` exercises the rest.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Scaled {
     pub factor: f32,
@@ -143,7 +147,8 @@ pub struct Scaled {
 const GUI_TEXTURE_SIZE: f32 = 256.0;
 
 // PORT-STUB: `gui.opaque_texel`, the single fully opaque texel of the gui
-// texture used to draw solid rectangles.
+// texture used to draw solid rectangles. `rosebed-gui` depends on this crate,
+// so it cannot be imported here.
 pub const OPAQUE_TEXEL: Uv = Uv {
     u0: 201.5 / GUI_TEXTURE_SIZE,
     v0: 65.5 / GUI_TEXTURE_SIZE,
@@ -151,7 +156,8 @@ pub const OPAQUE_TEXEL: Uv = Uv {
     v1: 65.5 / GUI_TEXTURE_SIZE,
 };
 
-// PORT-STUB: `gui.toNdc`.
+// PORT-STUB: `gui.toNdc`. `rosebed-gui` depends on this crate, so it cannot be
+// imported here.
 pub fn to_ndc(x: f32, y: f32, res: Scaled) -> [f32; 2] {
     [
         (x / res.ortho_width) * 2.0 - 1.0,
@@ -159,9 +165,10 @@ pub fn to_ndc(x: f32, y: f32, res: Scaled) -> [f32; 2] {
     ]
 }
 
-// PORT-STUB: `gui.appendRectColor`. The Zig original returns `!void` because
-// of allocator errors; `rosebed-render-core`'s `MeshBuilder` owns its buffers,
-// so the only possible failure disappears.
+// PORT-STUB: `gui.appendRectColor`. `rosebed-gui` depends on this crate, so
+// it cannot be imported here. The Zig original returns `!void` because of
+// allocator errors; `rosebed-render-core`'s `MeshBuilder` owns its buffers, so
+// the only possible failure disappears.
 pub fn append_rect_color(
     mesh: &mut MeshBuilder,
     x: f32,
@@ -193,7 +200,8 @@ pub fn append_rect_color(
     );
 }
 
-// PORT-STUB: `gui.shadowColor`.
+// PORT-STUB: `gui.shadowColor`. `rosebed-gui` depends on this crate, so it
+// cannot be imported here.
 pub fn shadow_color(color: [u8; 4]) -> [u8; 4] {
     [
         (color[0] & 0xFC) >> 2,
@@ -229,6 +237,7 @@ fn append_glyphs(
 }
 
 // PORT-STUB: `gui.appendTextColor`: a one-pixel shadow pass, then the text.
+// `rosebed-gui` depends on this crate, so it cannot be imported here.
 pub fn append_text_color(
     mesh: &mut MeshBuilder,
     font: &Font,
