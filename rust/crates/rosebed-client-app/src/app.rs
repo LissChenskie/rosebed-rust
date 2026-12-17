@@ -5671,25 +5671,33 @@ pub mod shim {
 
             pub use rosebed_chat_hud::hud::{air_bubbles, blinking, AirBubbles, HOTBAR_HEIGHT};
 
-            // PORT-STUB: `rosebed-chat-hud`'s `draw`/`draw_cursor` take its own
-            // `gui_shim::Ui` and a `&mut dyn Gl` (that crate is not wired to
-            // `rosebed-gui` yet), so the app keeps this inert adapter.
             pub fn draw(
-                _ui: Ui,
-                _inventory: &game::Inventory,
-                _player: &game::Player,
-                _submerged: bool,
-                _tick: i64,
+                ui: Ui,
+                inventory: &game::Inventory,
+                player: &game::Player,
+                submerged: bool,
+                tick: i64,
             ) -> Result<()> {
+                gl::with(|gl| {
+                    rosebed_chat_hud::hud::draw(
+                        gl,
+                        ui,
+                        inventory,
+                        player,
+                        submerged,
+                        tick as i32,
+                    )
+                });
                 Ok(())
             }
 
-            pub fn drawCursor(_ui: Ui) -> Result<()> {
+            pub fn drawCursor(ui: Ui) -> Result<()> {
+                gl::with(|gl| rosebed_chat_hud::hud::draw_cursor(gl, ui));
                 Ok(())
             }
 
-            pub fn hotbarSlotAt(_gx: f32, _gy: f32, _res: gui::Scaled) -> Option<u8> {
-                None
+            pub fn hotbarSlotAt(gx: f32, gy: f32, res: gui::Scaled) -> Option<u8> {
+                rosebed_chat_hud::hud::hotbar_slot_at(gx, gy, res)
             }
         }
 
@@ -5721,10 +5729,17 @@ pub mod shim {
                 pub held: Held,
             }
 
-            // PORT-STUB: this held-item draw path is not implemented yet; the
-            // real `rosebed-held-item` helpers are pure mesh builders and
-            // have no draw entry point to forward to.
-            pub fn draw(_ui: Ui, _state: DrawOptions, _atlas: Atlas) -> Result<()> {
+            // The real `rosebed-touch` overlay takes the same gui `Ui` and
+            // atlas the app already has, so this forwards to it directly.
+            pub fn draw(ui: Ui, state: DrawOptions, atlas: Atlas) -> Result<()> {
+                let state = rosebed_touch::touch::State {
+                    scheme: scheme(state.scheme),
+                    buttons: buttons(state.buttons),
+                    origin: state.origin,
+                    move_: state.move_,
+                    held: state.held,
+                };
+                gl::with(|gl| rosebed_touch::touch::draw(gl, ui, state, &atlas));
                 Ok(())
             }
         }
@@ -15401,5 +15416,378 @@ mod tests {
     fn sounds_adapt_from_the_generated_type() {
         let generated = rosebed_assets::sounds::random::click;
         assert_eq!(generated.key, assets::Sound::from(generated).0);
+    }
+
+    /// Records the texture binds and draws of a screen so the title's draw
+    /// order can be checked without a GL context.
+    #[derive(Default)]
+    struct RecordingGl {
+        null: rosebed_gl::NullGl,
+        binds: Vec<u32>,
+        draws: Vec<i32>,
+    }
+
+    impl rosebed_gl::Gl for RecordingGl {
+        fn active_texture(&mut self, _texture: rosebed_gl::GLenum) {}
+
+        fn bind_texture(&mut self, _target: rosebed_gl::GLenum, texture: rosebed_gl::GLuint) {
+            self.binds.push(texture);
+        }
+
+        fn draw_elements(
+            &mut self,
+            _mode: rosebed_gl::GLenum,
+            count: rosebed_gl::GLsizei,
+            _ty: rosebed_gl::GLenum,
+            _offset: usize,
+        ) {
+            self.draws.push(count);
+        }
+
+        // The shader is built against this context, so compile and link
+        // report success.
+        fn get_shader_iv(
+            &mut self,
+            _shader: rosebed_gl::GLuint,
+            _pname: rosebed_gl::GLenum,
+            params: &mut rosebed_gl::GLint,
+        ) {
+            *params = 1;
+        }
+
+        fn get_program_iv(
+            &mut self,
+            _program: rosebed_gl::GLuint,
+            _pname: rosebed_gl::GLenum,
+            params: &mut rosebed_gl::GLint,
+        ) {
+            *params = 1;
+        }
+
+        // --- the rest of the trait: no-ops the title never reaches ---------
+
+        fn enable(&mut self, cap: rosebed_gl::GLenum) {
+            self.null.enable(cap)
+        }
+        fn disable(&mut self, cap: rosebed_gl::GLenum) {
+            self.null.disable(cap)
+        }
+        fn blend_func(&mut self, sfactor: rosebed_gl::GLenum, dfactor: rosebed_gl::GLenum) {
+            self.null.blend_func(sfactor, dfactor)
+        }
+        fn depth_func(&mut self, func: rosebed_gl::GLenum) {
+            self.null.depth_func(func)
+        }
+        fn depth_mask(&mut self, flag: rosebed_gl::GLboolean) {
+            self.null.depth_mask(flag)
+        }
+        fn color_mask(
+            &mut self,
+            red: rosebed_gl::GLboolean,
+            green: rosebed_gl::GLboolean,
+            blue: rosebed_gl::GLboolean,
+            alpha: rosebed_gl::GLboolean,
+        ) {
+            self.null.color_mask(red, green, blue, alpha)
+        }
+        fn line_width(&mut self, width: rosebed_gl::GLfloat) {
+            self.null.line_width(width)
+        }
+        fn polygon_offset(&mut self, factor: rosebed_gl::GLfloat, units: rosebed_gl::GLfloat) {
+            self.null.polygon_offset(factor, units)
+        }
+        fn scissor(
+            &mut self,
+            x: rosebed_gl::GLint,
+            y: rosebed_gl::GLint,
+            width: rosebed_gl::GLsizei,
+            height: rosebed_gl::GLsizei,
+        ) {
+            self.null.scissor(x, y, width, height)
+        }
+        fn viewport(
+            &mut self,
+            x: rosebed_gl::GLint,
+            y: rosebed_gl::GLint,
+            width: rosebed_gl::GLsizei,
+            height: rosebed_gl::GLsizei,
+        ) {
+            self.null.viewport(x, y, width, height)
+        }
+        fn clear_color(
+            &mut self,
+            red: rosebed_gl::GLfloat,
+            green: rosebed_gl::GLfloat,
+            blue: rosebed_gl::GLfloat,
+            alpha: rosebed_gl::GLfloat,
+        ) {
+            self.null.clear_color(red, green, blue, alpha)
+        }
+        fn clear(&mut self, mask: rosebed_gl::GLbitfield) {
+            self.null.clear(mask)
+        }
+        fn pixel_store_i(&mut self, pname: rosebed_gl::GLenum, param: rosebed_gl::GLint) {
+            self.null.pixel_store_i(pname, param)
+        }
+        fn gen_textures(&mut self, textures: &mut [rosebed_gl::GLuint]) {
+            self.null.gen_textures(textures)
+        }
+        fn delete_textures(&mut self, textures: &[rosebed_gl::GLuint]) {
+            self.null.delete_textures(textures)
+        }
+        fn tex_parameter_i(
+            &mut self,
+            target: rosebed_gl::GLenum,
+            pname: rosebed_gl::GLenum,
+            param: rosebed_gl::GLint,
+        ) {
+            self.null.tex_parameter_i(target, pname, param)
+        }
+        fn tex_parameter_f(
+            &mut self,
+            target: rosebed_gl::GLenum,
+            pname: rosebed_gl::GLenum,
+            param: rosebed_gl::GLfloat,
+        ) {
+            self.null.tex_parameter_f(target, pname, param)
+        }
+        fn tex_image_2d(
+            &mut self,
+            target: rosebed_gl::GLenum,
+            level: rosebed_gl::GLint,
+            internal_format: rosebed_gl::GLint,
+            width: rosebed_gl::GLsizei,
+            height: rosebed_gl::GLsizei,
+            border: rosebed_gl::GLint,
+            format: rosebed_gl::GLenum,
+            ty: rosebed_gl::GLenum,
+            pixels: Option<&[u8]>,
+        ) {
+            self.null
+                .tex_image_2d(target, level, internal_format, width, height, border, format, ty, pixels)
+        }
+        fn tex_sub_image_2d(
+            &mut self,
+            target: rosebed_gl::GLenum,
+            level: rosebed_gl::GLint,
+            x_offset: rosebed_gl::GLint,
+            y_offset: rosebed_gl::GLint,
+            width: rosebed_gl::GLsizei,
+            height: rosebed_gl::GLsizei,
+            format: rosebed_gl::GLenum,
+            ty: rosebed_gl::GLenum,
+            pixels: &[u8],
+        ) {
+            self.null
+                .tex_sub_image_2d(target, level, x_offset, y_offset, width, height, format, ty, pixels)
+        }
+        fn read_pixels(
+            &mut self,
+            x: rosebed_gl::GLint,
+            y: rosebed_gl::GLint,
+            width: rosebed_gl::GLsizei,
+            height: rosebed_gl::GLsizei,
+            format: rosebed_gl::GLenum,
+            ty: rosebed_gl::GLenum,
+            pixels: &mut [u8],
+        ) {
+            self.null.read_pixels(x, y, width, height, format, ty, pixels)
+        }
+        fn gen_buffers(&mut self, buffers: &mut [rosebed_gl::GLuint]) {
+            self.null.gen_buffers(buffers)
+        }
+        fn delete_buffers(&mut self, buffers: &[rosebed_gl::GLuint]) {
+            self.null.delete_buffers(buffers)
+        }
+        fn bind_buffer(&mut self, target: rosebed_gl::GLenum, buffer: rosebed_gl::GLuint) {
+            self.null.bind_buffer(target, buffer)
+        }
+        fn buffer_data(&mut self, target: rosebed_gl::GLenum, data: &[u8], usage: rosebed_gl::GLenum) {
+            self.null.buffer_data(target, data, usage)
+        }
+        fn gen_vertex_arrays(&mut self, arrays: &mut [rosebed_gl::GLuint]) {
+            self.null.gen_vertex_arrays(arrays)
+        }
+        fn delete_vertex_arrays(&mut self, arrays: &[rosebed_gl::GLuint]) {
+            self.null.delete_vertex_arrays(arrays)
+        }
+        fn bind_vertex_array(&mut self, array: rosebed_gl::GLuint) {
+            self.null.bind_vertex_array(array)
+        }
+        fn enable_vertex_attrib_array(&mut self, index: rosebed_gl::GLuint) {
+            self.null.enable_vertex_attrib_array(index)
+        }
+        fn vertex_attrib_pointer(
+            &mut self,
+            index: rosebed_gl::GLuint,
+            size: rosebed_gl::GLint,
+            ty: rosebed_gl::GLenum,
+            normalized: rosebed_gl::GLboolean,
+            stride: rosebed_gl::GLsizei,
+            offset: usize,
+        ) {
+            self.null
+                .vertex_attrib_pointer(index, size, ty, normalized, stride, offset)
+        }
+        fn gen_queries(&mut self, ids: &mut [rosebed_gl::GLuint]) {
+            self.null.gen_queries(ids)
+        }
+        fn delete_queries(&mut self, ids: &[rosebed_gl::GLuint]) {
+            self.null.delete_queries(ids)
+        }
+        fn begin_query(&mut self, target: rosebed_gl::GLenum, id: rosebed_gl::GLuint) {
+            self.null.begin_query(target, id)
+        }
+        fn end_query(&mut self, target: rosebed_gl::GLenum) {
+            self.null.end_query(target)
+        }
+        fn get_query_object_uiv(
+            &mut self,
+            id: rosebed_gl::GLuint,
+            pname: rosebed_gl::GLenum,
+            params: &mut rosebed_gl::GLuint,
+        ) {
+            self.null.get_query_object_uiv(id, pname, params)
+        }
+        fn create_shader(&mut self, kind: rosebed_gl::GLenum) -> rosebed_gl::GLuint {
+            self.null.create_shader(kind)
+        }
+        fn shader_source(&mut self, shader: rosebed_gl::GLuint, source: &str) {
+            self.null.shader_source(shader, source)
+        }
+        fn compile_shader(&mut self, shader: rosebed_gl::GLuint) {
+            self.null.compile_shader(shader)
+        }
+        fn get_shader_info_log(
+            &mut self,
+            shader: rosebed_gl::GLuint,
+            log: &mut [u8],
+        ) -> rosebed_gl::GLsizei {
+            self.null.get_shader_info_log(shader, log)
+        }
+        fn delete_shader(&mut self, shader: rosebed_gl::GLuint) {
+            self.null.delete_shader(shader)
+        }
+        fn create_program(&mut self) -> rosebed_gl::GLuint {
+            self.null.create_program()
+        }
+        fn attach_shader(&mut self, program: rosebed_gl::GLuint, shader: rosebed_gl::GLuint) {
+            self.null.attach_shader(program, shader)
+        }
+        fn link_program(&mut self, program: rosebed_gl::GLuint) {
+            self.null.link_program(program)
+        }
+        fn get_program_info_log(
+            &mut self,
+            program: rosebed_gl::GLuint,
+            log: &mut [u8],
+        ) -> rosebed_gl::GLsizei {
+            self.null.get_program_info_log(program, log)
+        }
+        fn get_uniform_location(
+            &mut self,
+            program: rosebed_gl::GLuint,
+            name: &str,
+        ) -> rosebed_gl::GLint {
+            self.null.get_uniform_location(program, name)
+        }
+        fn use_program(&mut self, program: rosebed_gl::GLuint) {
+            self.null.use_program(program)
+        }
+        fn delete_program(&mut self, program: rosebed_gl::GLuint) {
+            self.null.delete_program(program)
+        }
+        fn uniform_1f(&mut self, location: rosebed_gl::GLint, v0: rosebed_gl::GLfloat) {
+            self.null.uniform_1f(location, v0)
+        }
+        fn uniform_1i(&mut self, location: rosebed_gl::GLint, v0: rosebed_gl::GLint) {
+            self.null.uniform_1i(location, v0)
+        }
+        fn uniform_3f(
+            &mut self,
+            location: rosebed_gl::GLint,
+            v0: rosebed_gl::GLfloat,
+            v1: rosebed_gl::GLfloat,
+            v2: rosebed_gl::GLfloat,
+        ) {
+            self.null.uniform_3f(location, v0, v1, v2)
+        }
+        fn uniform_4f(
+            &mut self,
+            location: rosebed_gl::GLint,
+            v0: rosebed_gl::GLfloat,
+            v1: rosebed_gl::GLfloat,
+            v2: rosebed_gl::GLfloat,
+            v3: rosebed_gl::GLfloat,
+        ) {
+            self.null.uniform_4f(location, v0, v1, v2, v3)
+        }
+        fn uniform_matrix_4fv(
+            &mut self,
+            location: rosebed_gl::GLint,
+            count: rosebed_gl::GLsizei,
+            transpose: rosebed_gl::GLboolean,
+            value: &[rosebed_gl::GLfloat],
+        ) {
+            self.null.uniform_matrix_4fv(location, count, transpose, value)
+        }
+        fn get_integerv(&mut self, pname: rosebed_gl::GLenum, data: &mut [rosebed_gl::GLint]) {
+            self.null.get_integerv(pname, data)
+        }
+        fn get_floatv(&mut self, pname: rosebed_gl::GLenum, data: &mut [rosebed_gl::GLfloat]) {
+            self.null.get_floatv(pname, data)
+        }
+        fn get_string_i(
+            &mut self,
+            name: rosebed_gl::GLenum,
+            index: rosebed_gl::GLuint,
+        ) -> Option<String> {
+            self.null.get_string_i(name, index)
+        }
+    }
+
+    #[test]
+    fn the_title_draws_dirt_then_logo_then_buttons_then_text() {
+        use rosebed_atlas::atlas::{Atlas, TileSet};
+        use rosebed_font::font::Font;
+
+        let mut gl = RecordingGl::default();
+        let shader = rosebed_render_gl::shader::Shader::init(&mut gl, "vertex", "fragment")
+            .expect("the recording context reports a linked program");
+
+        let atlas = |texture| Atlas {
+            texture,
+            free_tiles: TileSet::EMPTY,
+            mip_levels: 0,
+        };
+        let mut textures = render::empty_textures();
+        textures.dirt = atlas(11);
+        textures.logo = atlas(12);
+        textures.gui = atlas(13);
+        let font = Font {
+            texture: 14,
+            char_width: [6; 256],
+        };
+        let res = render::gui::scaled_resolution(2400.0, 1080.0, 2.0);
+        let ui = render::Ui {
+            shader,
+            textures,
+            font,
+            mouse_x: 0.0,
+            mouse_y: 0.0,
+            res,
+        };
+
+        rosebed_screens_misc::title::draw(&mut gl, &ui, b"hello", 0, None);
+
+        // One textured draw per mesh, in the title's order: the dirt
+        // background, the logo, the button backgrounds and the text.
+        assert_eq!(vec![11, 12, 13, 14], gl.binds);
+        assert_eq!(4, gl.draws.len());
+        for count in &gl.draws {
+            assert!(*count > 0);
+        }
+        // res is 1200x540 at factor 2: five buttons, each two quads.
+        assert!(gl.draws[2] >= 5 * 2 * 6);
     }
 }
