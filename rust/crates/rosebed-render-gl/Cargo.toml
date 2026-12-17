@@ -10,3 +10,12 @@ repository = "https://github.com/LissChenskie/rosebed-rust"
 rosebed-assets = { path = "../rosebed-assets" }
 rosebed-core = { path = "../rosebed-core" }
 rosebed-gl = { path = "../rosebed-gl" }
+# Only pulled in by `sdl-runtime`: the real SDL surface and the low-level
+# bindings used to copy its pixels back out.
+rosebed-sdl3 = { path = "../rosebed-sdl3", default-features = false, optional = true }
+sdl3-sys = { version = "0.7.4", default-features = false, optional = true }
+
+[features]
+# Decode the color-table PNGs through the real `rosebed_sdl3::surface::Surface`
+# instead of the local stub. Off by default so tests never need SDL3.
+sdl-runtime = ["dep:rosebed-sdl3", "rosebed-sdl3/runtime", "dep:sdl3-sys"]

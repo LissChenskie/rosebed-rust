@@ -50,3 +50,25 @@ rosebed-worldgen = { path = "../rosebed-worldgen" }
 # default) is kept because this machine has no SDL3 library to link against;
 # a final game binary must add one of the link-* features.
 rosebed-sdl3 = { path = "../rosebed-sdl3", features = ["runtime"] }
+
+[features]
+default = []
+# Turns on the real SDL-backed PNG decoding in the render/texture crates (the
+# adapters' `sdl-runtime` features). Build the game with this on, e.g.
+# `cargo ndk ... build -p rosebed-client --features rosebed-client-app/sdl-runtime`.
+# It stays off by default so `cargo test` never needs an SDL3 library.
+sdl-runtime = [
+    "rosebed-atlas/sdl-runtime",
+    "rosebed-font/sdl-runtime",
+    "rosebed-render-gl/sdl-runtime",
+    "rosebed-textures/sdl-runtime",
+]
+
+# The Android APK links libSDL3.so at runtime, so its build always enables the
+# real surface adapters. Other targets keep the stub unless the `sdl-runtime`
+# feature above is requested.
+[target.'cfg(target_os = "android")'.dependencies]
+rosebed-atlas = { path = "../rosebed-atlas", features = ["sdl-runtime"] }
+rosebed-font = { path = "../rosebed-font", features = ["sdl-runtime"] }
+rosebed-render-gl = { path = "../rosebed-render-gl", features = ["sdl-runtime"] }
+rosebed-textures = { path = "../rosebed-textures", features = ["sdl-runtime"] }

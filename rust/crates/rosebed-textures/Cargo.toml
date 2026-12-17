@@ -16,3 +16,8 @@ rosebed-item = { path = "../rosebed-item" }
 rosebed-sdl3 = { path = "../rosebed-sdl3" }
 rosebed-weather-render = { path = "../rosebed-weather-render" }
 
+[features]
+# Decode PNGs for real: rosebed-atlas's adapter uses
+# `rosebed_sdl3::surface::Surface` when this is on. Off by default so the
+# no-link test build keeps the stub.
+sdl-runtime = ["rosebed-sdl3/runtime", "rosebed-atlas/sdl-runtime"]

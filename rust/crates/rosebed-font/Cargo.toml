@@ -13,3 +13,9 @@ rosebed-gl = { path = "../rosebed-gl" }
 rosebed-atlas = { path = "../rosebed-atlas" }
 rosebed-sdl3 = { path = "../rosebed-sdl3" }
 rosebed-weather-render = { path = "../rosebed-weather-render" }
+
+[features]
+# Provide a real `Sdl` surface source backed by `rosebed_sdl3::surface::Surface`
+# (through rosebed-atlas, which owns the PNG decode). Off by default: the
+# no-link test build keeps the injection-point stub.
+sdl-runtime = ["rosebed-sdl3/runtime", "rosebed-atlas/sdl-runtime"]

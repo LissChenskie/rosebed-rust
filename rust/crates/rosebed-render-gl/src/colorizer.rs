@@ -35,9 +35,12 @@ const fn unpack(color: u32) -> [u8; 3] {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ColorizerError {
-    /// PORT-STUB: `sdl3` has no Rust port yet, so the shim surface cannot
-    /// decode PNG bytes.
+    /// PNG decoding needs `rosebed_sdl3::surface::Surface`: enable the
+    /// `sdl-runtime` feature.
     PngDecodeUnavailable,
+    /// SDL could not decode the color table (only produced with
+    /// `sdl-runtime`).
+    PngDecodeFailed,
     UnexpectedColorTableSize,
     SurfaceNotAccessible,
 }
@@ -45,7 +48,10 @@ pub enum ColorizerError {
 impl std::fmt::Display for ColorizerError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            ColorizerError::PngDecodeUnavailable => f.write_str("png decoding is not ported yet"),
+            ColorizerError::PngDecodeUnavailable => {
+                f.write_str("png decoding requires the sdl3 runtime feature")
+            }
+            ColorizerError::PngDecodeFailed => f.write_str("png decoding failed"),
             ColorizerError::UnexpectedColorTableSize => {
                 f.write_str("unexpected color table size")
             }
@@ -56,10 +62,12 @@ impl std::fmt::Display for ColorizerError {
 
 impl std::error::Error for ColorizerError {}
 
-// PORT-STUB: minimal `sdl3.surface` shim, extracted from the `sdl3` bindings.
-// `Colorizer.zig` reads a PNG from memory, converts it to ARRAY_RGBA32 and
-// then queries width/height/pixels. The real binding is an external dependency
-// that must become a Rust crate later.
+// The `sdl3.surface` shim. `Colorizer.zig` reads a PNG from memory, converts
+// it to ARRAY_RGBA32 and then queries width/height/pixels. The adapter keeps
+// that owned RGBA32 shape: with `sdl-runtime` it is filled from the real
+// `rosebed_sdl3::surface::Surface`, otherwise the stub reports
+// [`ColorizerError::PngDecodeUnavailable`] and [`Surface::from_rgba32`] feeds
+// already-decoded pixels through the rest of the pipeline.
 pub mod sdl3 {
     pub mod surface {
         use super::super::ColorizerError;
@@ -80,13 +88,19 @@ pub mod sdl3 {
         impl Surface {
             /// `Surface.initFromPngIo(try .initFromConstMem(data), true)`.
             ///
-            /// PORT-STUB: PNG decoding lives in the external sdl3 binding, so
-            /// this reports [`ColorizerError::PngDecodeUnavailable`] until it is
-            /// ported. [`Surface::from_rgba32`] feeds already-decoded pixels
-            /// through the rest of the pipeline for now.
+            /// With `sdl-runtime` this decodes through the real
+            /// `rosebed_sdl3::surface::Surface`; otherwise it reports
+            /// [`ColorizerError::PngDecodeUnavailable`].
             pub fn init_from_png_io(data: &[u8]) -> Result<Surface, ColorizerError> {
-                let _ = data;
-                Err(ColorizerError::PngDecodeUnavailable)
+                #[cfg(feature = "sdl-runtime")]
+                {
+                    decode_png(data)
+                }
+                #[cfg(not(feature = "sdl-runtime"))]
+                {
+                    let _ = data;
+                    Err(ColorizerError::PngDecodeUnavailable)
+                }
             }
 
             /// An already-converted ARRAY_RGBA32 surface: the shape
@@ -131,6 +145,90 @@ pub mod sdl3 {
 
             /// `Surface.deinit`: the pixels are owned and freed on drop.
             pub fn deinit(self) {}
+        }
+
+        /// Decodes a PNG through SDL and copies the RGBA32 conversion into
+        /// the owned [`Surface`].
+        #[cfg(feature = "sdl-runtime")]
+        fn decode_png(data: &[u8]) -> Result<Surface, ColorizerError> {
+            use rosebed_sdl3::iostream::Stream;
+            use rosebed_sdl3::surface::Surface as SdlSurface;
+
+            // The real surface keeps a pointer into its stream, so hand it a
+            // dynamic-memory stream SDL owns instead of borrowing `data` for
+            // 'static.
+            let stream =
+                Stream::from_dynamic_mem().map_err(|_| ColorizerError::PngDecodeFailed)?;
+            // SAFETY: the stream is live and `data` is valid for the write.
+            let written = unsafe {
+                sdl3_sys::iostream::SDL_WriteIO(stream.raw(), data.as_ptr().cast(), data.len())
+            };
+            if written != data.len() {
+                return Err(ColorizerError::PngDecodeFailed);
+            }
+            // SAFETY: the stream is live; rewind so the decoder reads from the
+            // start.
+            let seek = unsafe {
+                sdl3_sys::iostream::SDL_SeekIO(
+                    stream.raw(),
+                    0,
+                    sdl3_sys::iostream::SDL_IO_SEEK_SET,
+                )
+            };
+            if seek < 0 {
+                return Err(ColorizerError::PngDecodeFailed);
+            }
+
+            let decoded = SdlSurface::from_png_io(stream, true)
+                .map_err(|_| ColorizerError::PngDecodeFailed)?;
+            let converted = decoded
+                .convert_format(rosebed_sdl3::surface::PixelFormat::RGBA32)
+                .map_err(|_| ColorizerError::PngDecodeFailed)?;
+            surface_from_sdl(&converted).ok_or(ColorizerError::PngDecodeFailed)
+        }
+
+        /// Copies the pixels of an SDL RGBA32 surface into an owned [`Surface`].
+        #[cfg(feature = "sdl-runtime")]
+        fn surface_from_sdl(surface: &rosebed_sdl3::surface::Surface) -> Option<Surface> {
+            let raw = surface.raw();
+            if raw.is_null() {
+                return None;
+            }
+            // SAFETY: `raw` is a live SDL surface owned by `surface`.
+            unsafe {
+                let locked = sdl3_sys::surface::SDL_MUSTLOCK(raw);
+                if locked && !sdl3_sys::surface::SDL_LockSurface(raw) {
+                    return None;
+                }
+                let width = (*raw).w.max(0) as u32;
+                let height = (*raw).h.max(0) as u32;
+                let pitch = (*raw).pitch.max(0) as usize;
+                let source = (*raw).pixels.cast::<u8>();
+                let row_bytes = width as usize * 4;
+                let copied =
+                    if source.is_null() || width == 0 || height == 0 || pitch < row_bytes {
+                        None
+                    } else {
+                        let mut pixels = Vec::with_capacity(row_bytes * height as usize);
+                        for row in 0..height as usize {
+                            // SAFETY: the surface has `height` rows of at
+                            // least `pitch` bytes, and `row_bytes <= pitch`.
+                            pixels.extend_from_slice(std::slice::from_raw_parts(
+                                source.add(row * pitch),
+                                row_bytes,
+                            ));
+                        }
+                        Some(Surface {
+                            width,
+                            height,
+                            pixels,
+                        })
+                    };
+                if locked {
+                    sdl3_sys::surface::SDL_UnlockSurface(raw);
+                }
+                copied
+            }
         }
     }
 }

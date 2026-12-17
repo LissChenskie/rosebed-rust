@@ -11,4 +11,11 @@ rosebed-core = { path = "../rosebed-core" }
 rosebed-gl = { path = "../rosebed-gl" }
 rosebed-sdl3 = { path = "../rosebed-sdl3" }
 rosebed-weather-render = { path = "../rosebed-weather-render" }
+# Only for reading SDL's surface pixels back; enabled by `sdl-runtime`.
+sdl3-sys = { version = "0.7.4", default-features = false, optional = true }
 
+[features]
+# Decode PNGs through the real `rosebed_sdl3::surface::Surface` (rosebed-sdl3's
+# `runtime` feature, which calls into SDL3). Off by default: the no-link test
+# build keeps the stub that reports `PngDecodeUnavailable`.
+sdl-runtime = ["rosebed-sdl3/runtime", "dep:sdl3-sys"]

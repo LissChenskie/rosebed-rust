@@ -2,9 +2,9 @@
 //!
 //! The GL entry points come from the workspace [`rosebed_gl`] crate, the glyph
 //! UVs from [`rosebed_atlas`] and the anaglyph tint from
-//! [`rosebed_weather_render`]. Decoding the PNG needs `rosebed-sdl3`'s surface
-//! handle, which is gated behind its `runtime` feature (it links native SDL3),
-//! so only that entry point stays a thin local adapter marked `PORT-STUB:`.
+//! [`rosebed_weather_render`]. Decoding the PNG goes through the [`Sdl`] seam:
+//! the `sdl-runtime` feature provides the real `rosebed-sdl3` surface source,
+//! the default build leaves it to the caller (tests inject mocks).
 
 use std::fmt;
 
@@ -21,15 +21,13 @@ pub use rosebed_atlas::atlas::Uv;
 
 const COLS_PER_ROW: usize = 16;
 
-// PORT-STUB: `rosebed_sdl3::surface::Surface` only exists with rosebed-sdl3's
-// `runtime` feature, which calls into native SDL3; the workspace test build
-// keeps the default `no-link` feature, so the real handle cannot be
-// constructed or linked here. `Font.zig` builds an `IoStream` from the PNG
-// bytes and hands it to `Surface.initFromPngIo`; only that combined entry
-// point is extracted here, plus the surface methods the loader calls
-// afterwards. `PixelFormat` is already the real `rosebed_sdl3` type. Replace
-// this adapter with `Surface` once the app enables `runtime` plus a linking
-// feature.
+// The SDL surface seam. `Font.zig` builds an `IoStream` from the PNG bytes and
+// hands it to `Surface.initFromPngIo`; only that combined entry point is
+// extracted here, plus the surface methods the loader calls afterwards.
+// `PixelFormat` is already the real `rosebed_sdl3` type. The default build has
+// no SDL, so callers inject an implementation (tests use mocks); with the
+// `sdl-runtime` feature [`Sdl3`] decodes through the real
+// `rosebed_sdl3::surface::Surface` (via rosebed-atlas's adapter).
 pub trait Sdl {
     fn init_from_png_io(
         &mut self,
@@ -47,9 +45,9 @@ pub trait Surface {
     fn deinit(&mut self);
 }
 
-/// PORT-STUB: `sdl3` error entries. The real error set lives in
-/// `rosebed_sdl3::Error`, but the gated surface adapter above mirrors the Zig
-/// surface API shape, so it keeps an opaque message type of its own.
+/// An `sdl3` error entry. The real error set lives in `rosebed_sdl3::Error`,
+/// but this seam mirrors the Zig surface API shape, so it keeps an opaque
+/// message type of its own.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SdlError {
     pub message: String,
@@ -97,6 +95,57 @@ impl fmt::Display for FontError {
 }
 
 impl std::error::Error for FontError {}
+
+/// The real SDL surface source: decodes PNGs through
+/// `rosebed_sdl3::surface::Surface`, reusing rosebed-atlas's shared adapter
+/// (the same one the atlas and texture loaders use).
+#[cfg(feature = "sdl-runtime")]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Sdl3;
+
+#[cfg(feature = "sdl-runtime")]
+struct AtlasSurface(rosebed_atlas::atlas::Surface);
+
+#[cfg(feature = "sdl-runtime")]
+impl Surface for AtlasSurface {
+    fn convert_format(&self, format: PixelFormat) -> Result<Box<dyn Surface>, SdlError> {
+        let converted = self
+            .0
+            .convert_format(format)
+            .map_err(|error| SdlError::new(error.to_string()))?;
+        Ok(Box::new(AtlasSurface(converted)))
+    }
+
+    fn get_width(&self) -> usize {
+        self.0.get_width() as usize
+    }
+
+    fn get_height(&self) -> usize {
+        self.0.get_height() as usize
+    }
+
+    fn get_pixels(&mut self) -> Option<&mut [u8]> {
+        self.0.get_pixels()
+    }
+
+    fn deinit(&mut self) {}
+}
+
+#[cfg(feature = "sdl-runtime")]
+impl Sdl for Sdl3 {
+    fn init_from_png_io(
+        &mut self,
+        data: &[u8],
+        _close_io: bool,
+    ) -> Result<Box<dyn Surface>, SdlError> {
+        use rosebed_atlas::atlas::SurfaceSource as _;
+        let mut source = rosebed_atlas::atlas::Sdl3SurfaceSource;
+        let surface = source
+            .init_from_png_io(data)
+            .map_err(|error| SdlError::new(error.to_string()))?;
+        Ok(Box::new(AtlasSurface(surface)))
+    }
+}
 
 fn scan_char_width(pixels: &[u8], tex_width: usize, c: usize) -> u8 {
     let col0 = (c % COLS_PER_ROW) * 8;

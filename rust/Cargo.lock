@@ -276,6 +276,7 @@ dependencies = [
  "rosebed-gl",
  "rosebed-sdl3",
  "rosebed-weather-render",
+ "sdl3-sys",
 ]
 
 [[package]]
@@ -945,6 +946,8 @@ dependencies = [
  "rosebed-assets",
  "rosebed-core",
  "rosebed-gl",
+ "rosebed-sdl3",
+ "sdl3-sys",
 ]
 
 [[package]]

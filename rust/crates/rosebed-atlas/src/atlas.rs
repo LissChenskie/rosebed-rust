@@ -8,9 +8,10 @@
 //! The GL entry points come from the workspace [`rosebed_gl`] crate ([`Gl`]
 //! plus [`rosebed_gl::constants`]) and the anaglyph tint from
 //! [`rosebed_weather_render::anaglyph`]. The SDL surface stays a thin local
-//! adapter over [`rosebed_sdl3::surface::PixelFormat`]: the real
-//! `rosebed_sdl3::surface::Surface` is gated behind rosebed-sdl3's `runtime`
-//! feature, which links native SDL3, while the test build uses `no-link`.
+//! adapter over [`rosebed_sdl3::surface::PixelFormat`]: with the `sdl-runtime`
+//! feature [`init_from_png_io`] decodes through the real
+//! `rosebed_sdl3::surface::Surface`, while the default no-link test build keeps
+//! the stub that reports [`AtlasError::PngDecodeUnavailable`].
 
 use std::sync::OnceLock;
 
@@ -107,9 +108,11 @@ pub enum AtlasError {
     SurfaceNotAccessible,
     /// The surface is not in the RGBA32 layout the atlas uploads.
     UnsupportedPixelFormat,
-    /// PORT-STUB: PNG decoding needs `rosebed_sdl3::surface::Surface`, which is
-    /// gated behind rosebed-sdl3's `runtime` feature (native SDL3 linking).
+    /// PNG decoding needs `rosebed_sdl3::surface::Surface`, which is gated
+    /// behind rosebed-sdl3's `runtime` feature: enable `sdl-runtime` to decode.
     PngDecodeUnavailable,
+    /// SDL could not decode the PNG (only produced with `sdl-runtime`).
+    PngDecodeFailed,
 }
 
 impl std::fmt::Display for AtlasError {
@@ -120,19 +123,18 @@ impl std::fmt::Display for AtlasError {
             AtlasError::PngDecodeUnavailable => {
                 f.write_str("png decoding requires the sdl3 runtime feature")
             }
+            AtlasError::PngDecodeFailed => f.write_str("png decoding failed"),
         }
     }
 }
 
 impl std::error::Error for AtlasError {}
 
-// PORT-STUB: `rosebed_sdl3::surface::Surface` only exists with rosebed-sdl3's
-// `runtime` feature, which calls into native SDL3; the workspace test build
-// keeps the default `no-link` feature, so the real handle cannot be
-// constructed or linked here. This adapter keeps exactly the decoded RGBA32
-// surface the atlas consumes (the format type is already the sdl3 crate's);
-// replace it with `Surface` once the app enables `runtime` plus a linking
-// feature.
+// The SDL-facing adapter used by the atlas pipeline. It always owns exactly
+// the decoded RGBA32 pixels the atlas consumes: with the `sdl-runtime` feature
+// [`init_from_png_io`] fills it from the real `rosebed_sdl3::surface::Surface`,
+// without it the no-link build keeps the stub and callers inject pixels through
+// [`Surface::from_rgba32`]. The format type is already the sdl3 crate's.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Surface {
     width: u32,
@@ -186,22 +188,108 @@ impl Surface {
 }
 
 /// `Surface.initFromPngIo(try .initFromConstMem(data), true)`.
-// PORT-STUB: PNG decoding lives behind rosebed-sdl3's `runtime` feature, so
-// the no-link build reports [`AtlasError::PngDecodeUnavailable`];
-// [`Surface::from_rgba32`] feeds already-decoded pixels through the pipeline.
+///
+/// With the `sdl-runtime` feature this decodes through the real
+/// [`rosebed_sdl3::surface::Surface`] and copies the converted RGBA32 pixels
+/// into the owned [`Surface`]; the default no-link build reports
+/// [`AtlasError::PngDecodeUnavailable`] and [`Surface::from_rgba32`] feeds
+/// already-decoded pixels through the pipeline instead.
 pub fn init_from_png_io(data: &[u8]) -> Result<Surface, AtlasError> {
-    let _ = data;
-    Err(AtlasError::PngDecodeUnavailable)
+    #[cfg(feature = "sdl-runtime")]
+    {
+        decode_png(data)
+    }
+    #[cfg(not(feature = "sdl-runtime"))]
+    {
+        let _ = data;
+        Err(AtlasError::PngDecodeUnavailable)
+    }
 }
 
-// PORT-STUB: stand-in for `Surface.initFromPngIo` on the real sdl3 surface.
-// PNG decoding needs rosebed-sdl3's `runtime` feature; until the app enables
-// it, callers inject an implementation.
+/// Decodes a PNG through SDL and copies the RGBA32 conversion into an owned
+/// [`Surface`].
+#[cfg(feature = "sdl-runtime")]
+fn decode_png(data: &[u8]) -> Result<Surface, AtlasError> {
+    use rosebed_sdl3::iostream::Stream;
+    use rosebed_sdl3::surface::Surface as SdlSurface;
+
+    // The real surface keeps a pointer into its stream, so hand it a
+    // dynamic-memory stream SDL owns instead of borrowing `data` for 'static.
+    let stream = Stream::from_dynamic_mem().map_err(|_| AtlasError::PngDecodeFailed)?;
+    // SAFETY: the stream is live and `data` is valid for the whole write.
+    let written = unsafe {
+        sdl3_sys::iostream::SDL_WriteIO(stream.raw(), data.as_ptr().cast(), data.len())
+    };
+    if written != data.len() {
+        return Err(AtlasError::PngDecodeFailed);
+    }
+    // SAFETY: the stream is live; rewind so the decoder reads from the start.
+    let seek = unsafe {
+        sdl3_sys::iostream::SDL_SeekIO(stream.raw(), 0, sdl3_sys::iostream::SDL_IO_SEEK_SET)
+    };
+    if seek < 0 {
+        return Err(AtlasError::PngDecodeFailed);
+    }
+
+    let decoded = SdlSurface::from_png_io(stream, true).map_err(|_| AtlasError::PngDecodeFailed)?;
+    let converted = decoded
+        .convert_format(PixelFormat::RGBA32)
+        .map_err(|_| AtlasError::PngDecodeFailed)?;
+    surface_from_sdl(&converted).ok_or(AtlasError::PngDecodeFailed)
+}
+
+/// Copies the pixels of an SDL RGBA32 surface into an owned [`Surface`].
+#[cfg(feature = "sdl-runtime")]
+fn surface_from_sdl(surface: &rosebed_sdl3::surface::Surface) -> Option<Surface> {
+    let raw = surface.raw();
+    if raw.is_null() {
+        return None;
+    }
+    // SAFETY: `raw` is a live SDL surface owned by `surface` for the borrow.
+    unsafe {
+        let locked = sdl3_sys::surface::SDL_MUSTLOCK(raw);
+        if locked && !sdl3_sys::surface::SDL_LockSurface(raw) {
+            return None;
+        }
+        let width = (*raw).w.max(0) as u32;
+        let height = (*raw).h.max(0) as u32;
+        let pitch = (*raw).pitch.max(0) as usize;
+        let source = (*raw).pixels.cast::<u8>();
+        let row_bytes = width as usize * 4;
+        let copied = if source.is_null() || width == 0 || height == 0 || pitch < row_bytes {
+            None
+        } else {
+            let mut pixels = Vec::with_capacity(row_bytes * height as usize);
+            for row in 0..height as usize {
+                // SAFETY: the surface has `height` rows of at least `pitch`
+                // bytes each, and `row_bytes <= pitch`.
+                pixels.extend_from_slice(std::slice::from_raw_parts(
+                    source.add(row * pitch),
+                    row_bytes,
+                ));
+            }
+            Some(Surface {
+                width,
+                height,
+                pixels,
+            })
+        };
+        if locked {
+            sdl3_sys::surface::SDL_UnlockSurface(raw);
+        }
+        copied
+    }
+}
+
+/// Stand-in for `Surface.initFromPngIo` on the real sdl3 surface.
+///
+/// With `sdl-runtime` [`Sdl3SurfaceSource`] decodes PNGs for real; without it
+/// callers inject an implementation (the no-link build cannot decode).
 pub trait SurfaceSource {
     fn init_from_png_io(&mut self, data: &[u8]) -> Result<Surface, AtlasError>;
 }
 
-/// The default source: the adapter above, which cannot decode PNG yet.
+/// The default source: the adapter above.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Sdl3SurfaceSource;
 

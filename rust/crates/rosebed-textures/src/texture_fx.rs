@@ -5,8 +5,9 @@
 //!
 //! The GL upload at the bottom goes through `rosebed-gl` and the sprite
 //! loading through the surface adapter `rosebed-atlas` exposes over
-//! `rosebed-sdl3`'s pixel format; everything else is self-contained and
-//! mirrors the Zig operation for operation.
+//! `rosebed-sdl3`'s pixel format (the `sdl-runtime` feature makes that adapter
+//! decode PNGs for real); everything else is self-contained and mirrors the
+//! Zig operation for operation.
 
 use rosebed_atlas::atlas::{self, Atlas};
 use rosebed_block::block::{Block, Side};
