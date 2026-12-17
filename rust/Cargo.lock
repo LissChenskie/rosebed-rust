@@ -386,15 +386,19 @@ dependencies = [
  "rosebed-atlas",
  "rosebed-block",
  "rosebed-chunk",
+ "rosebed-chunk-mesher",
  "rosebed-core",
  "rosebed-entities",
  "rosebed-entity",
  "rosebed-gl",
+ "rosebed-gui",
+ "rosebed-held-item",
  "rosebed-inventory",
  "rosebed-item",
  "rosebed-level",
  "rosebed-light",
  "rosebed-map",
+ "rosebed-map-render",
  "rosebed-mob-model",
  "rosebed-mobs",
  "rosebed-net",
@@ -406,6 +410,7 @@ dependencies = [
  "rosebed-sdl3",
  "rosebed-sky",
  "rosebed-terrain",
+ "rosebed-textures",
  "rosebed-weather-render",
  "rosebed-world",
  "rosebed-worldgen",
@@ -678,14 +683,17 @@ dependencies = [
  "rosebed-block",
  "rosebed-chunk",
  "rosebed-core",
+ "rosebed-entities",
  "rosebed-entity",
  "rosebed-game-physics",
  "rosebed-inventory",
  "rosebed-mobs",
+ "rosebed-monsters",
  "rosebed-nether",
  "rosebed-player",
  "rosebed-terrain",
  "rosebed-world",
+ "rosebed-worldgen",
 ]
 
 [[package]]
@@ -1014,6 +1022,7 @@ dependencies = [
 name = "rosebed-server"
 version = "0.1.0"
 dependencies = [
+ "rosebed-animal",
  "rosebed-block",
  "rosebed-chunk",
  "rosebed-commands",
@@ -1022,9 +1031,13 @@ dependencies = [
  "rosebed-inventory",
  "rosebed-item",
  "rosebed-map",
+ "rosebed-mobs",
  "rosebed-net",
+ "rosebed-player",
  "rosebed-stats",
  "rosebed-tiles",
+ "rosebed-world",
+ "rosebed-worldgen",
 ]
 
 [[package]]

@@ -7,10 +7,10 @@
 //!
 //! This crate is a hub, so most of what Level.zig imports now comes from the
 //! real workspace ports: `rosebed-block`, `rosebed-item`, `rosebed-inventory`,
-//! `rosebed-entity`, `rosebed-animal`, `rosebed-mobs` (the mob registry ids),
-//! `rosebed-player`, `rosebed-world`, `rosebed-chunk`, `rosebed-terrain` and
-//! `rosebed-game-physics`. The pieces whose real crates are still typed over
-//! their own shim families (the entity collection, the mob spawners, redstone,
+//! `rosebed-entity`, `rosebed-animal`, `rosebed-entities` (the entity
+//! manager), `rosebed-player`, `rosebed-world`, `rosebed-chunk`,
+//! `rosebed-terrain` and `rosebed-game-physics`. The pieces whose real crates
+//! are still typed over their own shim families (the mob spawners, redstone,
 //! farming, portals and TNT) stay as thin adapters at the bottom of this file,
 //! each marked `// PORT-STUB:` with the exact reason.
 //!
@@ -463,7 +463,7 @@ impl Level {
             return;
         }
         self.entities.spawn_redstone_ore_particles(
-            &self.world_map,
+            &mut self.world_map,
             BlockPos::new(at[0], at[1], at[2]),
         );
         world::redstone::light_redstone_ore(
@@ -510,11 +510,11 @@ impl Level {
         self.tick_boats();
         self.tick_minecarts();
         self.drop_stale_rides();
-        self.entities.tick_hooks(&self.world_map, &self.roster);
-        self.entities.tick_arrows(&self.world_map, &self.roster);
-        self.entities.tick_fireballs(&self.world_map, &self.roster);
-        self.entities.tick_thrown(&self.world_map, &self.roster);
-        self.entities.tick_items(&self.world_map, &self.roster);
+        self.entities.tick_hooks(&mut self.world_map, &self.roster);
+        self.entities.tick_arrows(&mut self.world_map, &self.roster);
+        self.entities.tick_fireballs(&mut self.world_map, &self.roster);
+        self.entities.tick_thrown(&mut self.world_map, &self.roster);
+        self.entities.tick_items(&mut self.world_map, &self.roster);
         self.entities.tick_primed(&mut self.world_map, &self.roster);
         self.tick_falling_blocks();
 
@@ -664,44 +664,6 @@ pub mod inventory {
     pub use rosebed_inventory::inventory::{Id, Id as ItemId, Inventory, Stack as ItemStack};
 }
 
-/// Adapter over the real `rosebed-mobs` registry: the mob type ids and kinds
-/// come straight from `rosebed_mobs::mob`. [`Mob`] stays a plain value pair
-/// because the real registry stores heap-pinned `*mut Animal` bodies through
-/// its own shim types instead of this hub's value list.
-#[allow(dead_code, non_upper_case_globals)]
-pub mod mob {
-    use rosebed_animal::animal::Animal;
-    use rosebed_mobs::mob as real;
-
-    pub use real::Id;
-
-    pub const pig: Id = real::PIG;
-    pub const sheep: Id = real::SHEEP;
-    pub const cow: Id = real::COW;
-    pub const chicken: Id = real::CHICKEN;
-    pub const slime: Id = real::SLIME;
-    pub const wolf: Id = real::WOLF;
-    pub const ghast: Id = real::GHAST;
-    pub const creeper: Id = real::CREEPER;
-    pub const skeleton: Id = real::SKELETON;
-    pub const spider: Id = real::SPIDER;
-    pub const zombie: Id = real::ZOMBIE;
-    pub const pig_zombie: Id = real::PIG_ZOMBIE;
-    pub const squid: Id = real::SQUID;
-    pub const giant: Id = real::GIANT;
-
-    pub struct Mob {
-        pub animal: Animal,
-        pub type_id: Id,
-    }
-
-    impl Mob {
-        pub fn new(type_id: Id, animal: Animal) -> Mob {
-            Mob { animal, type_id }
-        }
-    }
-}
-
 /// Adapter over the real `rosebed-world`, `rosebed-chunk` and
 /// `rosebed-terrain` ports. The types are re-exported under the names
 /// Level.zig uses; the submodules whose real crates still carry their own
@@ -760,6 +722,46 @@ pub mod world {
 
         pub fn world_seed(&self) -> i64 {
             self.inner.world_seed()
+        }
+    }
+
+    /// The level's generator also drives the real `World`: `World`'s chunk
+    /// generation calls through its own [`rosebed_world::generator_shim::Generator`]
+    /// trait, and the terrain generator behind this wrapper has the same
+    /// passes. The containers differ (`rosebed_world::World` versus
+    /// `rosebed_terrain`'s shim), so each call mirrors the chunk / world into
+    /// the terrain container, runs the real pass and copies the result back.
+    impl rosebed_world::generator_shim::Generator for Generator {
+        fn generate_shape(&mut self, chunk: &mut rosebed_chunk::chunk::Chunk) {
+            let mut mirror = rosebed_terrain::shim::chunk::Chunk::new(chunk.x, chunk.z);
+            *mirror = chunk.clone();
+            self.inner.generate_shape(&mut mirror);
+            *chunk = (*mirror).clone();
+        }
+
+        fn decorate_chunk(
+            &mut self,
+            world: &mut rosebed_world::world::World,
+            chunk_x: i32,
+            chunk_z: i32,
+        ) {
+            let mut mirror = rosebed_terrain::shim::world::World::new();
+            for (coord, chunk) in &world.chunks {
+                let mut wrapped = rosebed_terrain::shim::chunk::Chunk::new(coord.x, coord.z);
+                *wrapped = chunk.clone();
+                mirror.chunks.insert((coord.x, coord.z), wrapped);
+            }
+            let _ = self.inner.decorate_chunk(&mut mirror, chunk_x, chunk_z);
+            for (coord, chunk) in &mut world.chunks {
+                let Some(source) = mirror.chunks.get(&(coord.x, coord.z)) else {
+                    continue;
+                };
+                *chunk = (**source).clone();
+            }
+        }
+
+        fn sample_climate(&mut self, x: i32, z: i32) -> rosebed_worldgen::climate::Sample {
+            self.inner.sample_climate(x, z)
         }
     }
 
@@ -913,429 +915,7 @@ pub mod world {
     }
 }
 
-/// PORT-STUB: adapter for the entity collection from `src/game/Entities.zig`.
-///
-/// The real port (`rosebed-entities`) is typed over its own `shim` family,
-/// not this hub's types: its per-mob body is a heap-pinned
-/// `*mut shim::animal::Animal` (`rosebed-entities`' own reduced `Animal`, with
-/// its own `shim::entity::Entity`), its `tick_*`/`apply_piston_shoves` rosters
-/// are `&[*mut shim::player::Player]`, and its world payloads
-/// (`shim::world::{EntityIo, Dispensed, PrimedTnt}`) are local records. This
-/// hub holds `rosebed_animal::animal::Animal` values (the ported tests index
-/// `mobs[i].animal.base` directly) and `rosebed_player::Player` refs.
-/// Adopting the real manager would fork the animal type or turn every access
-/// in the tests into an unsafe pointer dereference, so only the lists and
-/// methods Level.zig calls stay here. The per-entity ticking routines are
-/// no-ops, exactly as before; the ones whose Zig signature takes a
-/// `*JavaRandom` alongside the world drop it (the world owns the RNG here).
-#[allow(dead_code)]
-pub mod entities {
-    use rosebed_core::math::{Aabb, Vec3};
-    use rosebed_core::world::java_random::JavaRandom;
-    use rosebed_core::world::nbt::{Compound, Tag};
-    use rosebed_entity::entity::{Entity, Id, NO_ID};
-    use rosebed_player::player::{self, Player};
-    use rosebed_world::world::{Dispensed, EntityIo, PrimedTnt, World};
-
-    use rosebed_animal::animal::{self, PlayerView, Players, Spec};
-    use super::inventory::ItemStack;
-    use super::mob::{self, Mob};
-    use super::world::Block;
-    use super::{BlockPos, PlayerRef};
-
-    #[derive(Clone, Copy, Debug)]
-    pub struct BoatRider {
-        pub id: Id,
-        pub motion: Vec3,
-    }
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub enum FallingOutcome {
-        Falling,
-        Landed,
-        GaveUp,
-    }
-
-    #[derive(Clone, Debug)]
-    pub struct ItemEntity {
-        pub base: Entity,
-        pub stack: ItemStack,
-    }
-
-    #[derive(Clone, Debug)]
-    pub struct FallingBlockEntity {
-        pub base: Entity,
-        pub block_id: Block,
-        pub fall_time: u32,
-    }
-
-    impl FallingBlockEntity {
-        pub const SIZE: f64 = 0.98;
-        const GRAVITY: f64 = 0.04;
-        const DRAG: f64 = 0.98;
-        const GIVE_UP_AFTER_TICKS: u32 = 100;
-
-        pub fn spawn(position: Vec3, block_id: Block) -> FallingBlockEntity {
-            FallingBlockEntity {
-                base: Entity::init(position, Self::SIZE, Self::SIZE),
-                block_id,
-                fall_time: 0,
-            }
-        }
-
-        /// PORT-STUB: a simplified gravity fall; the real entity moves through
-        /// the world's collision. Good enough for the block to land and turn
-        /// back into a block.
-        pub fn tick(&mut self, world_map: &World) -> FallingOutcome {
-            self.fall_time += 1;
-            self.base.motion.y -= Self::GRAVITY;
-            self.base.position.y += self.base.motion.y;
-            self.base.motion.y *= Self::DRAG;
-
-            let below = world_map.get_block(BlockPos::new(
-                self.base.position.x.floor() as i32,
-                self.base.position.y.floor() as i32 - 1,
-                self.base.position.z.floor() as i32,
-            ));
-            if below.is_solid() && self.base.motion.y <= 0.0 {
-                self.base.motion.y *= -0.5;
-                return FallingOutcome::Landed;
-            }
-            if self.fall_time > Self::GIVE_UP_AFTER_TICKS {
-                return FallingOutcome::GaveUp;
-            }
-            FallingOutcome::Falling
-        }
-    }
-
-    #[derive(Clone, Debug)]
-    pub struct PrimedTntEntity {
-        pub base: Entity,
-        pub fuse: i32,
-    }
-
-    #[derive(Clone, Debug)]
-    pub struct Hook {
-        pub base: Entity,
-    }
-
-    #[derive(Clone, Debug)]
-    pub struct Boat {
-        pub base: Entity,
-        pub dead: bool,
-    }
-
-    impl Boat {
-        /// PORT-STUB: the real seat is computed from the boat's shape.
-        pub fn rider_position(&self) -> Vec3 {
-            Vec3::new(
-                self.base.position.x,
-                self.base.position.y + 0.5,
-                self.base.position.z,
-            )
-        }
-    }
-
-    #[derive(Clone, Debug)]
-    pub struct Minecart {
-        pub base: Entity,
-        pub rider: Id,
-        pub dead: bool,
-    }
-
-    impl Minecart {
-        /// PORT-STUB: the real seat is computed from the cart's shape.
-        pub fn player_position(&self) -> Vec3 {
-            Vec3::new(
-                self.base.position.x,
-                self.base.position.y + 0.5,
-                self.base.position.z,
-            )
-        }
-
-        pub fn rider_position(&self) -> Vec3 {
-            Vec3::new(
-                self.base.position.x,
-                self.base.position.y + 0.5,
-                self.base.position.z,
-            )
-        }
-    }
-
-    pub struct Entities {
-        pub items: Vec<ItemEntity>,
-        pub falling_blocks: Vec<FallingBlockEntity>,
-        pub primed: Vec<PrimedTntEntity>,
-        pub mobs: Vec<Mob>,
-        pub boats: Vec<Boat>,
-        pub minecarts: Vec<Minecart>,
-        pub hooks: Vec<Hook>,
-        pub next_entity_id: Id,
-    }
-
-    impl Default for Entities {
-        fn default() -> Entities {
-            Entities {
-                items: Vec::new(),
-                falling_blocks: Vec::new(),
-                primed: Vec::new(),
-                mobs: Vec::new(),
-                boats: Vec::new(),
-                minecarts: Vec::new(),
-                hooks: Vec::new(),
-                next_entity_id: 1,
-            }
-        }
-    }
-
-    pub fn view_of(player: &Player) -> PlayerView {
-        let held = player
-            .inventory
-            .selected_stack()
-            .and_then(|stack| match stack.id {
-                rosebed_inventory::inventory::Id::Item(id) => Some(id),
-                rosebed_inventory::inventory::Id::Block(_) => None,
-            });
-
-        PlayerView {
-            id: player.base.id,
-            position: player.base.position,
-            eye_height: player::EYE_HEIGHT,
-            alive: player.health > 0,
-            height: player::HEIGHT,
-            held,
-            ..PlayerView::default()
-        }
-    }
-
-    fn collect_entities(_: *mut (), _: i32, _: i32, _: &mut Vec<Tag>) {}
-
-    fn restore_entity(_: *mut (), _: Compound) {}
-
-    impl Entities {
-        pub fn take_id(&mut self) -> Id {
-            let id = self.next_entity_id;
-            self.next_entity_id += 1;
-            id
-        }
-
-        pub fn stamp_ids(&mut self) {
-            let mut next = self.next_entity_id;
-            for entity in &mut self.items {
-                if entity.base.id == NO_ID {
-                    entity.base.id = next;
-                    next += 1;
-                }
-            }
-            for entity in &mut self.falling_blocks {
-                if entity.base.id == NO_ID {
-                    entity.base.id = next;
-                    next += 1;
-                }
-            }
-            for entity in &mut self.primed {
-                if entity.base.id == NO_ID {
-                    entity.base.id = next;
-                    next += 1;
-                }
-            }
-            for entity in &mut self.boats {
-                if entity.base.id == NO_ID {
-                    entity.base.id = next;
-                    next += 1;
-                }
-            }
-            for entity in &mut self.minecarts {
-                if entity.base.id == NO_ID {
-                    entity.base.id = next;
-                    next += 1;
-                }
-            }
-            for entity in &mut self.hooks {
-                if entity.base.id == NO_ID {
-                    entity.base.id = next;
-                    next += 1;
-                }
-            }
-            self.next_entity_id = next;
-        }
-
-        pub fn deinit(&mut self) {
-            self.items.clear();
-            self.falling_blocks.clear();
-            self.primed.clear();
-            self.mobs.clear();
-            self.boats.clear();
-            self.minecarts.clear();
-            self.hooks.clear();
-        }
-
-        pub fn entity_io(&mut self) -> EntityIo {
-            EntityIo {
-                context: self as *mut Entities as *mut (),
-                collect: collect_entities,
-                restore: restore_entity,
-            }
-        }
-
-        pub fn any_in_box(&self, box_: Aabb, _living_only: bool) -> bool {
-            for entry in &self.mobs {
-                if entry.animal.base.bounding_box().intersects(box_) {
-                    return true;
-                }
-            }
-            false
-        }
-
-        pub fn drop_stack(&mut self, pos: BlockPos, stack: ItemStack, rand: &mut JavaRandom) {
-            let position = Vec3::new(
-                pos.x as f64 + rand.next_float() as f64 * 0.7 + 0.15,
-                pos.y as f64 + rand.next_float() as f64 * 0.7 + 0.15,
-                pos.z as f64 + rand.next_float() as f64 * 0.7 + 0.15,
-            );
-            self.items.push(ItemEntity {
-                base: Entity::init(position, 0.25, 0.25),
-                stack,
-            });
-        }
-
-        pub fn spawn_falling_block(&mut self, pos: BlockPos, block_id: Block) {
-            let position = Vec3::new(pos.x as f64 + 0.5, pos.y as f64, pos.z as f64 + 0.5);
-            self.falling_blocks
-                .push(FallingBlockEntity::spawn(position, block_id));
-        }
-
-        pub fn prime_tnt(&mut self, lit: PrimedTnt, _rand: &mut JavaRandom) {
-            self.primed.push(PrimedTntEntity {
-                base: Entity::init(
-                    Vec3::new(lit.pos.x as f64 + 0.5, lit.pos.y as f64, lit.pos.z as f64 + 0.5),
-                    0.98,
-                    0.98,
-                ),
-                fuse: lit.fuse,
-            });
-        }
-
-        pub fn dispense(&mut self, _shot: Dispensed, _rand: &mut JavaRandom) {}
-
-        pub fn spawn_torch_burnout_smoke(&mut self, _pos: BlockPos, _rand: &mut JavaRandom) {}
-
-        pub fn spawn_evaporation_smoke(&mut self, _pos: BlockPos, _rand: &mut JavaRandom) {}
-
-        pub fn spawn_redstone_ore_particles(&mut self, _world_map: &World, _pos: BlockPos) {}
-
-        pub fn tick_boats(&mut self, _world_map: &mut World, _rider: Option<BoatRider>) {}
-
-        pub fn boat_by_id(&mut self, id: Id) -> Option<&mut Boat> {
-            self.boats
-                .iter_mut()
-                .find(|boat| boat.base.id == id && !boat.dead)
-        }
-
-        pub fn minecart_by_id(&mut self, id: Id) -> Option<&mut Minecart> {
-            self.minecarts
-                .iter_mut()
-                .find(|cart| cart.base.id == id && !cart.dead)
-        }
-
-        pub fn mob_index_by_id(&self, id: Id) -> Option<usize> {
-            self.mobs
-                .iter()
-                .position(|entry| entry.animal.base.id == id)
-        }
-
-        pub fn tick_minecarts(&mut self, _world_map: &mut World, _roster: &[PlayerRef]) {}
-
-        pub fn tick_hooks(&mut self, _world_map: &World, _roster: &[PlayerRef]) {}
-
-        pub fn tick_arrows(&mut self, _world_map: &World, _roster: &[PlayerRef]) {}
-
-        pub fn tick_fireballs(&mut self, _world_map: &World, _roster: &[PlayerRef]) {}
-
-        pub fn tick_thrown(&mut self, _world_map: &World, _roster: &[PlayerRef]) {}
-
-        pub fn tick_items(&mut self, _world_map: &World, _roster: &[PlayerRef]) {}
-
-        pub fn tick_primed(&mut self, _world_map: &mut World, _roster: &[PlayerRef]) {}
-
-        pub fn tick_lightning(&mut self, _world_map: &mut World, _roster: &[PlayerRef]) {}
-
-        pub fn strike_lightning(&mut self, _world_map: &mut World, _at: Vec3) {}
-
-        pub fn apply_piston_shoves(&mut self, _world_map: &mut World, _roster: &[PlayerRef]) {}
-
-        pub fn tick_mobs(
-            &mut self,
-            _world_map: &mut World,
-            _roster: &[PlayerRef],
-            _players: Players<'_>,
-        ) {
-        }
-
-        pub fn tick_paintings(&mut self, _world_map: &mut World) {}
-
-        pub fn spawn_pig(&mut self, position: Vec3) {
-            let mut spawned = animal::spawn(position, pig_spec());
-            spawned.base.id = self.take_id();
-            self.mobs.push(Mob::new(mob::pig, spawned));
-        }
-
-        pub fn spawn_spider(&mut self, position: Vec3) {
-            let mut spawned = animal::spawn(position, spider_spec());
-            spawned.mounted_offset = -0.5;
-            spawned.base.id = self.take_id();
-            self.mobs.push(Mob::new(mob::spider, spawned));
-        }
-
-        pub fn spawn_skeleton(&mut self, position: Vec3) {
-            let mut spawned = animal::spawn(position, skeleton_spec());
-            spawned.base.id = self.take_id();
-            self.mobs.push(Mob::new(mob::skeleton, spawned));
-        }
-
-        pub fn animal_count(&self) -> usize {
-            self.mobs
-                .iter()
-                .filter(|entry| {
-                    matches!(
-                        entry.type_id,
-                        mob::pig | mob::sheep | mob::cow | mob::chicken | mob::wolf
-                    )
-                })
-                .count()
-        }
-    }
-
-    fn pig_spec() -> Spec {
-        Spec {
-            width: 0.9,
-            height: 0.9,
-            max_health: 10,
-            step_height: 0.5,
-            ..Spec::default()
-        }
-    }
-
-    fn spider_spec() -> Spec {
-        Spec {
-            width: 1.4,
-            height: 0.9,
-            max_health: 20,
-            step_height: 0.5,
-            ..Spec::default()
-        }
-    }
-
-    fn skeleton_spec() -> Spec {
-        Spec {
-            width: 0.6,
-            height: 1.8,
-            max_health: 20,
-            step_height: 0.5,
-            ..Spec::default()
-        }
-    }
-}
+pub mod entities;
 
 /// PORT-STUB: `rosebed-mobs`' `mob_spawner` ticks through its own internal
 /// shim types: `Context` needs a `Gpa`, a `&mut shim::entities::Entities`
@@ -1462,6 +1042,18 @@ mod tests {
         for _ in 0..8 {
             assert_eq!(expected.next_int(), actual.next_int());
         }
+    }
+
+    #[test]
+    fn the_level_generator_drives_the_real_world_generation() {
+        let mut level = Level::init(world::Generator::init(world::Dimension::Overworld, 1));
+
+        let chunk = level
+            .world_map
+            .get_or_generate_chunk(&mut level.generator, 0, 0);
+
+        assert_eq!(world::Block::bedrock, chunk.get_block(8, 0, 8));
+        level.deinit();
     }
 
     #[test]
