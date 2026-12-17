@@ -178,7 +178,20 @@ pub extern "C" fn SDL_main(
     _argv: *mut *mut std::ffi::c_char,
 ) -> std::ffi::c_int {
     log_line(&format!("rosebed: SDL_main entered (argc={_argc})"));
-    run()
+    // SDL's Android thread has about a megabyte of stack, and the ported app's
+    // init/render call chains can exceed it (crashes from stack overflow were
+    // seen in the sine table and in Surface::init). Run the SDL callbacks on a
+    // thread with a generous stack; the SDL contract only requires every
+    // callback to run on one thread, which this preserves.
+    let spawned = std::thread::Builder::new()
+        .name("rosebed-main".to_owned())
+        .stack_size(64 * 1024 * 1024)
+        .spawn(run);
+    match spawned {
+        Ok(handle) => handle.join().unwrap_or(1),
+        // Could not spawn (e.g. resource limits): fall back to this thread.
+        Err(_) => run(),
+    }
 }
 
 #[cfg(test)]
