@@ -5,9 +5,11 @@
 //! uses a trait object (`Box<dyn MobEntity>`) instead, since the owning mob
 //! cannot be recovered from an embedded `Animal` without `@fieldParentPtr`.
 //! `rosebed-mobs` is the real port of `mob.zig`, but its registry is bound to
-//! `rosebed_mobs::shim`'s own `Animal`/`Player`/`World` types, which are not
-//! the types this crate's carried-over mobs use, so adopting it would mean
-//! moving all four monsters onto that stack.
+//! its own `shim::animal::Animal` (with that shim's `Players`, `PlayerView`
+//! and `Attacker`) rather than this crate's local `Animal` adapter; its `Tick`
+//! roster is also `&[&Player]`, while the monster attack path needs
+//! `&mut Player`. Adopting it would mean moving all four monsters onto that
+//! stack.
 
 use std::any::Any;
 

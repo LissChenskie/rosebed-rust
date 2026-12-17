@@ -2,7 +2,8 @@
 //!
 //! Modules whose real port is usable from this crate are thin adapters over
 //! it (`assets` over the generated `rosebed-assets` registry, `entity`,
-//! `item`, `light`, `pathfinder`, `physics`, `player`, `raycast`, `world`).
+//! `item`, `light`, `pathfinder`, `physics`, `player`, `raycast`, `testing`
+//! over `rosebed-chunk-view`, `world`).
 //! The rest are minimal local stand-ins for modules that either have no real
 //! port yet or whose port is tied to its own private shim stack; each is
 //! marked `PORT-STUB:` with the exact reason.

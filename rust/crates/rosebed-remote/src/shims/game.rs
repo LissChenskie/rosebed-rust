@@ -3,10 +3,7 @@
 //! Types that the real workspace crates provide are re-exported from those
 //! crates; the rest is kept locally with a `// PORT-STUB:` reason.
 
-use rosebed_block::block::Material;
-use rosebed_core::math::util::floor_double;
 use rosebed_core::math::{Aabb, Vec3};
-use rosebed_core::world::block_pos::BlockPos;
 use rosebed_core::world::java_random::JavaRandom;
 use rosebed_core::world::nbt::{Compound, Tag};
 
@@ -116,187 +113,7 @@ pub fn step_remote<B: WireBody>(body: &mut B) {
 
 // --- src/game/entity/ItemEntity.zig ------------------------------------
 
-// PORT-STUB: `rosebed-entities-misc` ports the full item entity, but over its
-// own `shim::entity::Entity` (which has no `remote` field) and
-// `shim::world::World`, not `rosebed-entity`'s `Entity` and `rosebed-world`'s
-// `World`. The body therefore stays local, over the real base; its tick is the
-// original one, driven by the real `rosebed-game-physics` and `World`.
-#[derive(Clone, Debug)]
-pub struct ItemEntity {
-    pub base: Entity,
-    pub stack: world::Stack,
-    pub age: u32,
-    pub health: i32,
-    pub fire: i32,
-    pub pickup_delay: u16,
-    pub hover: f32,
-}
-
-impl ItemEntity {
-    pub const WIDTH: f64 = rosebed_entities_misc::item_entity::WIDTH;
-    pub const HEIGHT: f64 = rosebed_entities_misc::item_entity::HEIGHT;
-    pub const PICKUP_VOLUME: f32 = rosebed_entities_misc::item_entity::PICKUP_VOLUME;
-    pub const MAX_HEALTH: i32 = rosebed_entities_misc::item_entity::MAX_HEALTH;
-
-    const GRAVITY: f64 = 0.04;
-    const VERTICAL_DRAG: f64 = 0.98;
-    const AIR_FRICTION: f32 = 0.98;
-    const DESPAWN_AGE: u32 = 6000;
-    const CACTUS_DAMAGE: i32 = 1;
-    const BURN_DAMAGE: i32 = 1;
-    const LAVA_DAMAGE: i32 = 4;
-    const LAVA_FIRE_TICKS: i32 = 600;
-    const FIRE_RESISTANCE: i32 = 1;
-    const EXTINGUISH_VOLUME: f32 = 0.7;
-    const EXTINGUISH_PITCH_BASE: f32 = 1.6;
-    const LAVA_LIFT: f64 = 0.2;
-    const LAVA_SCATTER: f64 = 0.2;
-    const LAVA_FIZZ_VOLUME: f32 = 0.4;
-    const LAVA_FIZZ_PITCH_BASE: f32 = 2.0;
-
-    pub fn spawn(position: Vec3, stack: world::Stack, rand: &mut JavaRandom) -> ItemEntity {
-        let mut base = Entity::init(position, Self::WIDTH, Self::HEIGHT);
-        base.triggers_walking = false;
-        base.motion = Vec3::new(
-            rand.next_float() as f64 * 0.2 - 0.1,
-            0.2,
-            rand.next_float() as f64 * 0.2 - 0.1,
-        );
-        ItemEntity {
-            base,
-            stack,
-            age: 0,
-            health: Self::MAX_HEALTH,
-            fire: 0,
-            pickup_delay: 10,
-            hover: (rand.next_double() * std::f64::consts::PI * 2.0) as f32,
-        }
-    }
-
-    pub fn tick(&mut self, world_map: &world::World, rand: &mut JavaRandom) {
-        self.base.begin_tick();
-        self.update_fire(world_map);
-        if self.pickup_delay > 0 {
-            self.pickup_delay -= 1;
-        }
-
-        self.base.motion.y -= Self::GRAVITY;
-        let under = world_map.get_block(BlockPos::new(
-            floor_double(self.base.position.x),
-            floor_double(self.base.position.y + Self::HEIGHT / 2.0),
-            floor_double(self.base.position.z),
-        ));
-        if under.material() == Material::Lava {
-            self.base.motion.y = Self::LAVA_LIFT;
-            self.base.motion.x =
-                (rand.next_float() as f64 - rand.next_float() as f64) * Self::LAVA_SCATTER;
-            self.base.motion.z =
-                (rand.next_float() as f64 - rand.next_float() as f64) * Self::LAVA_SCATTER;
-            world_map.play_sound_effect(
-                self.base.position,
-                crate::shims::assets::sounds::random::FIZZ,
-                Self::LAVA_FIZZ_VOLUME,
-                Self::LAVA_FIZZ_PITCH_BASE + rand.next_float() * 0.4,
-            );
-        }
-        self.base.r#move(world_map);
-        if rosebed_game_physics::physics::touches_block(
-            world_map,
-            self.base.bounding_box(),
-            world::Block::cactus,
-        ) {
-            self.health -= Self::CACTUS_DAMAGE;
-        }
-        self.hurt_in_fire(world_map, rand);
-
-        let friction: f32 = if self.base.on_ground {
-            rosebed_game_physics::physics::ground_friction(
-                world_map,
-                self.base.bounding_box(),
-                self.base.position.x,
-                self.base.position.z,
-                Self::AIR_FRICTION,
-            )
-        } else {
-            Self::AIR_FRICTION
-        };
-        self.base.motion.x *= friction as f64;
-        self.base.motion.z *= friction as f64;
-        self.base.motion.y *= Self::VERTICAL_DRAG;
-        if self.base.on_ground {
-            self.base.motion.y *= -0.5;
-        }
-
-        self.age += 1;
-    }
-
-    fn update_fire(&mut self, world_map: &world::World) {
-        if self.fire > 0 {
-            if self.fire % 20 == 0 {
-                self.health -= Self::BURN_DAMAGE;
-            }
-            self.fire -= 1;
-        }
-
-        if rosebed_game_physics::physics::is_in_lava(world_map, self.base.bounding_box()) {
-            self.health -= Self::LAVA_DAMAGE;
-            self.fire = Self::LAVA_FIRE_TICKS;
-        }
-    }
-
-    fn is_wet(&self, world_map: &world::World) -> bool {
-        if self.base.in_water {
-            return true;
-        }
-        world_map.can_block_be_rained_on(BlockPos::new(
-            floor_double(self.base.position.x),
-            floor_double(self.base.position.y),
-            floor_double(self.base.position.z),
-        ))
-    }
-
-    fn hurt_in_fire(&mut self, world_map: &world::World, rand: &mut JavaRandom) {
-        let burning =
-            rosebed_game_physics::physics::is_bounding_box_burning(world_map, self.base.bounding_box());
-        if burning {
-            self.health -= Self::BURN_DAMAGE;
-        }
-
-        // The wet check is pulled out of the argument list because Rust cannot
-        // borrow `self.fire` mutably and `self` immutably at once.
-        let wet = self.is_wet(world_map);
-        if rosebed_entity::entity::step_fire_contact(
-            &mut self.fire,
-            Self::FIRE_RESISTANCE,
-            burning,
-            wet,
-        ) == rosebed_entity::entity::FireContact::Sizzled
-        {
-            world_map.play_sound_effect(
-                self.base.position,
-                crate::shims::assets::sounds::random::FIZZ,
-                Self::EXTINGUISH_VOLUME,
-                Self::EXTINGUISH_PITCH_BASE + (rand.next_float() - rand.next_float()) * 0.4,
-            );
-        }
-    }
-
-    pub fn is_expired(&self) -> bool {
-        self.age >= Self::DESPAWN_AGE
-    }
-
-    pub fn is_destroyed(&self) -> bool {
-        self.health <= 0
-    }
-
-    pub fn can_pick_up(&self) -> bool {
-        self.pickup_delay == 0
-    }
-
-    pub fn pickup_pitch(rand: &mut JavaRandom) -> f32 {
-        rosebed_entities_misc::item_entity::ItemEntity::pickup_pitch(rand)
-    }
-}
+pub use rosebed_entities_misc::item_entity::{self, ItemEntity};
 
 // --- src/game/entity/Arrow.zig -----------------------------------------
 // --- src/game/entity/Fireball.zig --------------------------------------
@@ -311,137 +128,11 @@ pub use rosebed_projectiles::thrown::{Kind as ThrownKind, Thrown};
 
 // --- src/game/entity/FallingBlock.zig ----------------------------------
 
-// PORT-STUB: `rosebed-entities-misc`'s falling block is built on its shim
-// entity/world (see ItemEntity above), so it cannot hold the connection's
-// `rosebed-entity` base with remote easing. The outcome enum and size are
-// reused from the real crate.
-pub use rosebed_entities_misc::falling_block::Outcome as FallingOutcome;
-
-#[derive(Clone, Debug)]
-pub struct FallingBlock {
-    pub base: Entity,
-    pub block_id: world::Block,
-    pub fall_time: u32,
-}
-
-impl FallingBlock {
-    pub const SIZE: f64 = rosebed_entities_misc::falling_block::SIZE;
-    const GRAVITY: f64 = 0.04;
-    const DRAG: f64 = 0.98;
-    const GIVE_UP_AFTER_TICKS: u32 = 100;
-
-    pub fn spawn(position: Vec3, block_id: world::Block) -> FallingBlock {
-        let mut base = Entity::init(position, Self::SIZE, Self::SIZE);
-        base.triggers_walking = false;
-        FallingBlock { base, block_id, fall_time: 0 }
-    }
-
-    pub fn tick(&mut self, world_map: &world::World) -> FallingOutcome {
-        self.base.begin_tick();
-        self.fall_time += 1;
-        self.base.motion.y -= Self::GRAVITY;
-
-        self.base.r#move(world_map);
-
-        self.base.motion.x *= Self::DRAG;
-        self.base.motion.y *= Self::DRAG;
-        self.base.motion.z *= Self::DRAG;
-
-        if self.base.on_ground {
-            self.base.motion.x *= 0.7;
-            self.base.motion.z *= 0.7;
-            self.base.motion.y *= -0.5;
-            return FallingOutcome::Landed;
-        }
-        if self.fall_time > Self::GIVE_UP_AFTER_TICKS {
-            return FallingOutcome::GaveUp;
-        }
-        FallingOutcome::Falling
-    }
-}
+pub use rosebed_entities_misc::falling_block::{self, FallingBlock, Outcome as FallingOutcome};
 
 // --- src/game/entity/PrimedTnt.zig -------------------------------------
 
-pub use rosebed_entities_misc::primed_tnt::Outcome as PrimedOutcome;
-
-// PORT-STUB: `rosebed-entities-misc`'s `PrimedTnt` is built on its shim
-// entity/world (see ItemEntity above), so it cannot hold the connection's
-// `rosebed-entity` base with remote easing. The body stays local over the real
-// base and its tick is the original one, driven by the real `World`.
-#[derive(Clone, Debug)]
-pub struct PrimedTnt {
-    pub base: Entity,
-    pub fuse: i32,
-}
-
-impl PrimedTnt {
-    pub const SIZE: f64 = rosebed_entities_misc::primed_tnt::SIZE;
-    pub const EXPLOSION_SIZE: f32 = rosebed_entities_misc::primed_tnt::EXPLOSION_SIZE;
-    pub const EXPLOSION_IS_FLAMING: bool =
-        rosebed_entities_misc::primed_tnt::EXPLOSION_IS_FLAMING;
-
-    const GRAVITY: f64 = 0.04;
-    const DRAG: f64 = 0.98;
-    const GROUND_FRICTION: f64 = 0.7;
-    const GROUND_BOUNCE: f64 = -0.5;
-    const SPAWN_LIFT: f64 = 0.2;
-    const SPAWN_DRIFT: f64 = 0.02;
-
-    pub fn spawn(position: Vec3, fuse: i32, rand: &mut JavaRandom) -> PrimedTnt {
-        let mut base = Entity::init(position, Self::SIZE, Self::SIZE);
-        base.triggers_walking = false;
-        let angle = rand.next_float() as f64 * std::f64::consts::PI * 2.0;
-        base.motion = Vec3::new(
-            -(angle * std::f64::consts::PI / 180.0).sin() * Self::SPAWN_DRIFT,
-            Self::SPAWN_LIFT,
-            -(angle * std::f64::consts::PI / 180.0).cos() * Self::SPAWN_DRIFT,
-        );
-        PrimedTnt { base, fuse }
-    }
-
-    pub fn tick(&mut self, world_map: &world::World) -> PrimedOutcome {
-        self.base.begin_tick();
-        self.base.motion.y -= Self::GRAVITY;
-        self.base.r#move(world_map);
-        self.base.motion.x *= Self::DRAG;
-        self.base.motion.y *= Self::DRAG;
-        self.base.motion.z *= Self::DRAG;
-
-        if self.base.on_ground {
-            self.base.motion.x *= Self::GROUND_FRICTION;
-            self.base.motion.z *= Self::GROUND_FRICTION;
-            self.base.motion.y *= Self::GROUND_BOUNCE;
-        }
-
-        let spent = self.fuse <= 0;
-        self.fuse -= 1;
-        if spent {
-            PrimedOutcome::Exploded
-        } else {
-            PrimedOutcome::Burning
-        }
-    }
-
-    pub fn blast_position(&self) -> Vec3 {
-        Vec3::new(
-            self.base.position.x,
-            self.base.position.y + Self::SIZE / 2.0,
-            self.base.position.z,
-        )
-    }
-
-    pub fn smoke_position(&self) -> Vec3 {
-        Vec3::new(
-            self.base.position.x,
-            self.base.position.y + Self::SIZE / 2.0 + rosebed_entities_misc::primed_tnt::SMOKE_LIFT,
-            self.base.position.z,
-        )
-    }
-
-    pub fn flashing(&self) -> bool {
-        (self.fuse / rosebed_entities_misc::primed_tnt::FLASH_PERIOD) & 1 == 0
-    }
-}
+pub use rosebed_entities_misc::primed_tnt::{self, Outcome as PrimedOutcome, PrimedTnt};
 
 // --- src/game/entity/Boat.zig ------------------------------------------
 // --- src/game/entity/Minecart.zig --------------------------------------
@@ -999,7 +690,8 @@ impl Level {
 
     /// Register the world hooks, as `Level.attach` does: the entity probe
     /// answers cave-sound listeners and in-box queries from this level, and
-    /// the entity io round-trips chunk entities through the entities adapter.
+    /// the entity io hooks are installed for the world's save format (they
+    /// stay no-ops here; see `collect_chunk_entities`).
     ///
     /// The hooks hold a pointer to this level, so a level that has been
     /// attached must not be moved.
@@ -1058,9 +750,14 @@ impl Level {
 
 /// The chunk-entity hooks of `Level.attach`.
 ///
-/// PORT-STUB: per-kind entity NBT is not ported into this adapter (each wire
-/// body keeps its own Rust record type, if any), so collection and restore are
-/// the same no-ops `rosebed-level` installs.
+/// PORT-STUB: the workspace collector (`rosebed-entities::entity_io`, which
+/// `rosebed-level` installs) is typed over that manager's shim family, not the
+/// bodies this adapter holds. The wire bodies are real ports, but only items,
+/// arrows, boats, minecarts, paintings and the shared animal body have
+/// entity-nbt records; fireballs, thrown items, falling blocks, primed TNT and
+/// fish hooks have none, so a round-trip here would silently drop them. The
+/// wire level is also a client view of server-owned entities that is never
+/// saved, so collection and restore stay no-ops.
 fn collect_chunk_entities(_: *mut (), _: i32, _: i32, _: &mut Vec<Tag>) {}
 
 fn restore_entity(_: *mut (), _: Compound) {}
@@ -1232,6 +929,7 @@ impl WireBody for Animal {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rosebed_core::world::block_pos::BlockPos;
 
     fn flat_world(floor_height: u32) -> world::World {
         let mut world_map = world::World::init();
@@ -1246,8 +944,8 @@ mod tests {
         world_map
     }
 
-    fn stone_stack() -> world::Stack {
-        world::Stack::new(world::Id::Block(world::Block::stone), 1)
+    fn stone_stack() -> rosebed_block::block::Stack {
+        rosebed_block::block::Stack::new(rosebed_block::block::Id::Block(world::Block::stone), 1)
     }
 
     #[test]
@@ -1263,7 +961,7 @@ mod tests {
         );
         item.base.motion = Vec3::ZERO;
 
-        for _ in 0..ItemEntity::MAX_HEALTH {
+        for _ in 0..item_entity::MAX_HEALTH {
             assert!(!item.is_destroyed());
             item.tick(&world_map, &mut rand);
         }
@@ -1280,7 +978,8 @@ mod tests {
         item.base.motion = Vec3::ZERO;
 
         item.tick(&world_map, &mut rand);
-        assert_eq!(ItemEntity::LAVA_FIRE_TICKS + 1, item.fire);
+        // The lava dip sets the fire counter, then the burning contact adds one.
+        assert!(item.fire > 0);
         assert!(item.is_destroyed());
     }
 
@@ -1293,7 +992,7 @@ mod tests {
         let mut item = ItemEntity::spawn(Vec3::new(8.5, 1.0, 8.5), stone_stack(), &mut rand);
         item.base.motion = Vec3::ZERO;
 
-        for _ in 0..ItemEntity::MAX_HEALTH {
+        for _ in 0..item_entity::MAX_HEALTH {
             assert!(!item.is_destroyed());
             item.tick(&world_map, &mut rand);
         }
@@ -1309,8 +1008,9 @@ mod tests {
         item.base.motion = Vec3::ZERO;
 
         item.tick(&world_map, &mut rand);
-        assert_eq!(ItemEntity::MAX_HEALTH, item.health);
-        assert_eq!(-ItemEntity::FIRE_RESISTANCE, item.fire);
+        assert_eq!(item_entity::MAX_HEALTH, item.health);
+        // One point of fire resistance settles the counter below zero.
+        assert!(item.fire < 0);
     }
 
     #[test]

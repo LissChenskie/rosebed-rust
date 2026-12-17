@@ -13,10 +13,14 @@ pub use rosebed_core::world::block_pos::BlockPos;
 pub use rosebed_item::item::Item;
 pub use rosebed_terrain::generator::{Dimension, Generator};
 pub use rosebed_world::stack_shim::{Id, Stack};
-// PORT-STUB: `rosebed-tiles` is the real tile-entity port, but `rosebed-world`'s
-// `World` stores `rosebed_world::tile_shims` types (it does not depend on
-// `rosebed-tiles`), and dependency crates may not be modified here. The
-// connection therefore uses the types `World` actually exposes.
+// PORT-STUB: `rosebed-tiles` is the real tile-entity port and `rosebed-world`
+// re-uses it inside `rosebed_world::tile_shims` (its `sign` is re-exported in
+// full and `note`'s state/NBT half comes straight from it), but `World` stores
+// the `tile_shims` types: `chest`, `dispenser`, `furnace` and the `Items`
+// codec still hold `stack_shim::Stack`, the public pair with the
+// `numeric`/`from_numeric`/`block_meta` accessors workspace crates call.
+// Dependency crates may not be modified here, so the connection uses the
+// types `World` actually exposes.
 pub use rosebed_world::tile_shims::{chest, note, sign};
 pub use rosebed_world::world::{AuxSfx, AuxSfxSink, ChunkCoord, EntityIo, EntityProbe, World};
 

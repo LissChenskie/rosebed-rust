@@ -1,13 +1,14 @@
 //! PORT-STUB: stands in for `src/world/rail.zig`.
 //!
 //! Only `canStay` is extracted: `block_update.zig`'s `canStayAt` asks the rail
-//! module whether a rail still has the ground and curve support it needs. The
-//! rail connection logic, placement helpers and the rest of `rail.zig` are
-//! ported elsewhere.
+//! module whether a rail still has the ground and curve support it needs.
+//! `rosebed-piston-rail` is the real port, but its `rail` module drives that
+//! crate's own world shim, so this local copy is kept for this crate's
+//! `World` container.
 
+use rosebed_block::block;
 use rosebed_core::world::block_pos::BlockPos;
 
-use crate::shims::block;
 use crate::shims::world::World;
 
 pub fn can_stay(world: &World, pos: BlockPos) -> bool {

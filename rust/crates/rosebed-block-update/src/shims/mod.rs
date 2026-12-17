@@ -1,11 +1,12 @@
-//! PORT-STUB: local stand-ins for the world modules `block_update.zig`
-//! imports. Each submodule extracts only the surface the port uses from the
-//! real Zig source; see the module docs for what was left out.
+//! Local stand-ins for the world modules `block_update.zig` imports that are
+//! still bound to this crate's own `World` container.
+//!
+//! The crate uses the real `rosebed-block`, `rosebed-chunk`, `rosebed-fluid`,
+//! `rosebed-item` and `rosebed-light` ports directly. Each module kept here is
+//! marked `PORT-STUB` with the reason its real port cannot be reused:
+//! `portal`, `rail`, `testing` and `world` because the real ports drive a
+//! different world type.
 
-pub mod block;
-pub mod chunk;
-pub mod item;
-pub mod light;
 pub mod portal;
 pub mod rail;
 pub mod testing;

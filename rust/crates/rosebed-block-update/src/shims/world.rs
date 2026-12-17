@@ -4,8 +4,16 @@
 //! storage with world-coordinate block/metadata/light access, the notify path
 //! (`setBlock*WithNotify` -> neighbour changes), scheduled block updates and
 //! the queues that updates fill (`dropped`, `falling`, `evaporated`), signs and
-//! the random source. The rest of `World.zig` (entities, saving, fluids, TNT,
+//! the random source. The rest of `World.zig` (entities, saving, TNT,
 //! redstone, map data, sounds...) is not needed by this port.
+//!
+//! `rosebed-world` is the real port of `World.zig`, but it is still
+//! shim-bound for block behavior: its `behavior_shims::block_update` is a
+//! reduced copy (`can_stay_at` covers only the support checks whose
+//! dependencies exist there, and its hooks call each other inside that crate),
+//! so this crate's complete `block_update` port cannot drive it without
+//! changing that crate. The container below is therefore kept, built on the
+//! real `rosebed-chunk` storage and `rosebed-block` ids.
 //!
 //! Allocation-error return values in the Zig signatures become infallible
 //! here, matching the other Rust ports in this repository: Rust's `Vec`/`Box`
@@ -13,12 +21,14 @@
 
 use std::collections::{HashMap, HashSet};
 
+use rosebed_block::block::{Block, Stack};
+use rosebed_block::world::WorldAccess;
+use rosebed_chunk::chunk::{self, Chunk};
 use rosebed_core::world::block_pos::BlockPos;
 use rosebed_core::world::JavaRandom;
+use rosebed_fluid::fluid as fluid_sim;
 
 use crate::block_update;
-use crate::shims::block::{Block, Stack};
-use crate::shims::chunk::{self, Chunk};
 
 pub const LOAD_RADIUS: i32 = 8;
 pub const MAX_TICKS_PER_UPDATE: usize = 1000;
@@ -112,7 +122,7 @@ impl World {
         }
     }
 
-    /// PORT-STUB: Rust frees the collections on drop, so there is nothing to do.
+    /// Rust frees the collections on drop, so there is nothing to do.
     pub fn deinit(&mut self) {}
 
     // -- chunks -------------------------------------------------------------
@@ -128,7 +138,7 @@ impl World {
     pub fn create_chunk(&mut self, chunk_x: i32, chunk_z: i32) -> &mut Chunk {
         self.chunks
             .entry((chunk_x, chunk_z))
-            .or_insert_with(Chunk::init)
+            .or_insert_with(|| Chunk::init(chunk_x, chunk_z))
     }
 
     // -- block access -------------------------------------------------------
@@ -348,12 +358,17 @@ impl World {
             (previous, previous_meta)
         };
         // PORT-STUB: `redstone.onBlockRemoved(self, pos, previous, previous_meta)`
-        // would run here when `previous != id`; redstone is ported elsewhere.
+        // would run here when `previous != id`. `rosebed-redstone` is a real
+        // port, but its entry points take `redstone::world::World`, a wrapper
+        // around `rosebed_world::world::World`, so it cannot be called with
+        // this container without copying the world state in and out.
         self.get_chunk_mut(chunk_x, chunk_z)
             .unwrap()
             .set_block_metadata(local_x, y, local_z, meta);
         // PORT-STUB: `leaf_decay.onBlockRemoved(self, pos, previous)` would run
-        // here when `previous != id`; leaf decay is ported elsewhere.
+        // here when `previous != id`. `rosebed-leaf-decay` likewise takes its
+        // own test-double `World` (`crate::shims::world`), built on
+        // `rosebed-chunk`.
         self.on_block_added(pos, id);
         self.notify_block_change(pos);
     }
@@ -376,9 +391,15 @@ impl World {
     }
 
     fn on_block_added(&mut self, pos: BlockPos, id: Block) {
-        // PORT-STUB: World.zig also runs the fire/portal, fluid, dispenser,
-        // rail, TNT and redstone added-block hooks here. `block_update.zig`
-        // only needs the falling-block schedule.
+        // `rosebed-fluid` is driven through its `FluidWorld` trait, which this
+        // container implements below. The fire/portal, dispenser, rail, TNT
+        // and redstone hooks remain PORT-STUBs: `rosebed-nether`,
+        // `rosebed-piston-rail` and `rosebed-bed-tnt` each take their own
+        // world shim, and `rosebed-redstone` takes its wrapper around
+        // `rosebed_world::world::World`.
+        if id.is_liquid() {
+            fluid_sim::on_block_added(self, pos);
+        }
         if id.is_falling() {
             self.schedule_block_update(pos, id, id.tick_rate());
         }
@@ -408,7 +429,12 @@ impl World {
 
     fn on_neighbor_block_change(&mut self, pos: BlockPos, _source: Block) {
         let id = self.get_block(pos);
-        // PORT-STUB: fluid, TNT and redstone neighbour hooks are omitted.
+        // PORT-STUB: the TNT and redstone neighbour hooks are omitted for the
+        // same reason as the added-block hooks above: each takes its own
+        // World type.
+        if id.is_liquid() {
+            fluid_sim::on_neighbor_change(self, pos);
+        }
         if id.is_falling() {
             self.schedule_block_update(pos, id, id.tick_rate());
         }
@@ -434,11 +460,14 @@ impl World {
             if self.get_block(pos) != id {
                 return;
             }
-            // PORT-STUB: `fluid.tick` for liquids is omitted.
+            if id.is_liquid() {
+                fluid_sim::tick(self, pos);
+            }
             if id.is_falling() {
                 block_update::tick_falling(self, pos);
             }
-            // PORT-STUB: `redstone.tick` is omitted.
+            // PORT-STUB: `redstone.tick` is omitted (rosebed-redstone takes
+            // its own World wrapper).
             return;
         }
 
@@ -492,7 +521,11 @@ impl World {
             if self.get_block(pos) != entry.id {
                 continue;
             }
-            // PORT-STUB: `fluid.tick` and `redstone.tick` are omitted.
+            // PORT-STUB: `redstone.tick` is omitted (rosebed-redstone takes
+            // its own World wrapper).
+            if entry.id.is_liquid() {
+                fluid_sim::tick(self, pos);
+            }
             if entry.id.is_falling() {
                 block_update::tick_falling(self, pos);
             }
@@ -504,11 +537,13 @@ impl World {
 
     // -- sounds -------------------------------------------------------------
 
-    /// PORT-STUB: the aux-sfx sink is not part of this shim.
+    /// PORT-STUB: the shim has no aux-sfx sink (the real `World` keeps an
+    /// optional one), so the door-toggle effect is dropped.
     pub fn play_door_toggle(&self, _pos: BlockPos) {}
 
-    /// PORT-STUB: no sound sink here, but the two random draws the real
-    /// `playFizzAt` makes are kept so the RNG stays in step.
+    /// PORT-STUB: no sound sink here (the real `World` has an optional one),
+    /// but the two random draws the real `playFizzAt` makes are kept so the
+    /// RNG stays in step.
     pub fn play_fizz_at(&mut self, _pos: BlockPos) {
         let _pitch = 2.6 + (self.rand.next_float() - self.rand.next_float()) * 0.8;
     }
@@ -525,5 +560,111 @@ impl World {
 
     pub fn remove_sign(&mut self, pos: BlockPos) -> Option<Sign> {
         self.signs.remove(&pos)
+    }
+}
+
+/// The real `rosebed-light` engine is generic over this trait, so the
+/// container drives it directly instead of carrying a local `levelAt` copy.
+impl rosebed_light::light::LightWorld for World {
+    fn get_block(&self, pos: BlockPos) -> Block {
+        World::get_block(self, pos)
+    }
+
+    fn get_sky_light(&self, pos: BlockPos) -> u8 {
+        World::get_sky_light(self, pos)
+    }
+
+    fn set_sky_light(&mut self, pos: BlockPos, value: u8) {
+        World::set_sky_light(self, pos, value);
+    }
+
+    fn get_block_light(&self, pos: BlockPos) -> u8 {
+        World::get_block_light(self, pos)
+    }
+
+    fn set_block_light(&mut self, pos: BlockPos, value: u8) {
+        World::set_block_light(self, pos, value);
+    }
+
+    fn get_chunk(&self, chunk_x: i32, chunk_z: i32) -> Option<&Chunk> {
+        World::get_chunk(self, chunk_x, chunk_z)
+    }
+
+    fn get_chunk_mut(&mut self, chunk_x: i32, chunk_z: i32) -> Option<&mut Chunk> {
+        World::get_chunk_mut(self, chunk_x, chunk_z)
+    }
+
+    fn skylight_subtracted(&self) -> u8 {
+        self.skylight_subtracted
+    }
+
+    fn brightness(&self, level: u8) -> f32 {
+        rosebed_light::light::BRIGHTNESS_TABLE[level as usize]
+    }
+}
+
+impl fluid_sim::BlockView for World {
+    fn get_block(&self, pos: BlockPos) -> Block {
+        World::get_block(self, pos)
+    }
+
+    fn get_block_metadata(&self, pos: BlockPos) -> u8 {
+        World::get_block_metadata(self, pos)
+    }
+}
+
+impl fluid_sim::FluidWorld for World {
+    fn set_block(&mut self, pos: BlockPos, id: Block) {
+        World::set_block(self, pos, id);
+    }
+
+    fn set_block_metadata(&mut self, pos: BlockPos, value: u8) {
+        World::set_block_metadata(self, pos, value);
+    }
+
+    fn set_block_with_notify(&mut self, pos: BlockPos, id: Block) {
+        World::set_block_with_notify(self, pos, id);
+    }
+
+    fn set_block_and_metadata_with_notify(&mut self, pos: BlockPos, id: Block, meta: u8) {
+        World::set_block_and_metadata_with_notify(self, pos, id, meta);
+    }
+
+    fn set_block_metadata_with_notify(&mut self, pos: BlockPos, meta: u8) {
+        World::set_block_metadata_with_notify(self, pos, meta);
+    }
+
+    fn mark_changed(&mut self, pos: BlockPos) {
+        World::mark_changed(self, pos);
+    }
+
+    fn notify_blocks_of_neighbor_change(&mut self, pos: BlockPos, source: Block) {
+        World::notify_blocks_of_neighbor_change(self, pos, source);
+    }
+
+    fn schedule_block_update(&mut self, pos: BlockPos, id: Block, delay: u32) {
+        World::schedule_block_update(self, pos, id, delay);
+    }
+
+    fn drop_block(&mut self, pos: BlockPos, stack: Stack) {
+        self.dropped.push(DroppedBlock { pos, stack });
+    }
+
+    fn rand(&mut self) -> &mut JavaRandom {
+        &mut self.rand
+    }
+
+    fn has_sky(&self) -> bool {
+        self.has_sky
+    }
+
+    fn play_fizz_at(&mut self, pos: BlockPos) {
+        World::play_fizz_at(self, pos);
+    }
+}
+
+impl WorldAccess for World {
+    fn set_block_with_notify(&mut self, pos: BlockPos, block: Block) {
+        World::set_block_with_notify(self, pos, block);
     }
 }

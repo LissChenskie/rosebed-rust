@@ -179,8 +179,11 @@ impl Animal {
         !physics::is_box_obstructed(world_map, box_) && !physics::is_any_liquid(world_map, box_)
     }
 
-    /// PORT-STUB: the full damage bookkeeping (knockback, sounds, death hook)
-    /// is not needed by these three files; only the health arithmetic.
+    /// PORT-STUB: the real bookkeeping (knockback, damage sounds, the death
+    /// hook) lives in `rosebed-animal`'s `hurt`, which this crate cannot
+    /// depend on because `rosebed-animal` depends on it. Only the health
+    /// arithmetic is needed: `mob::hurt_base` is the sole caller and no test
+    /// drives damage.
     pub fn hurt(
         &mut self,
         _world_map: &World,
@@ -196,10 +199,10 @@ impl Animal {
     }
 
     pub fn play_living_sound(&mut self, _world_map: &World, _rand: &mut JavaRandom) {
-        // PORT-STUB: the shim Animal carries no living-sound identity, and the
-        // real `rosebed-animal` is bound to this crate (dependency cycle), so
-        // nothing here can select a sound. None of the three ported files
-        // depends on hearing one.
+        // PORT-STUB: the shim Animal carries no living-sound identity; the
+        // sound table lives on `rosebed-animal`'s Animal, which this crate
+        // cannot depend on (it depends on this crate). The spawner's calls only
+        // trigger the audible side effect, which nothing observes or tests.
     }
 }
 

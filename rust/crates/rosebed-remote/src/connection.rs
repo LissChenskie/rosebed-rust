@@ -1001,14 +1001,13 @@ impl Connection {
         else {
             return;
         };
-        let dropped = level.entities.items[index].clone();
+        let dropped = level.entities.items.remove(index);
         level.entities.pickups.push(game::spawn_pickup(&dropped));
-        level.entities.items.remove(index);
         let pitch = game::ItemEntity::pickup_pitch(&mut level.world_map.rand);
         level.world_map.play_sound_effect(
             dropped.base.position,
             assets::sounds::random::POP,
-            game::ItemEntity::PICKUP_VOLUME,
+            game::item_entity::PICKUP_VOLUME,
             pitch,
         );
     }
@@ -1710,14 +1709,20 @@ fn spawn_item(
     level.entities.remove_by_id(id);
 
     let mut dropped = game::ItemEntity {
-        base: game::Entity::init(Vec3::ZERO, game::ItemEntity::WIDTH, game::ItemEntity::HEIGHT),
-        stack: world::Stack {
-            id: world::Id::from_numeric(item_id),
+        base: game::Entity::init(
+            Vec3::ZERO,
+            game::item_entity::WIDTH,
+            game::item_entity::HEIGHT,
+        ),
+        // The wire id space and `rosebed-block`'s are both the vanilla numeric
+        // id space (`world::Id` is the world shim's pair over it).
+        stack: rosebed_block::block::Stack {
+            id: rosebed_block::block::Id::from_numeric(item_id),
             count: count.max(0) as u8,
             meta: damage as u16,
         },
         age: 0,
-        health: game::ItemEntity::MAX_HEALTH,
+        health: game::item_entity::MAX_HEALTH,
         fire: 0,
         pickup_delay: 10,
         hover: 0.0,

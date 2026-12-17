@@ -2,14 +2,15 @@
 //!
 //! Only `onNeighborChange` is extracted: `block_update.zig` hands neighbor
 //! changes on portal blocks to the portal module, which tears down portal
-//! blocks whose frame is gone. `tryCreate`, the portal search and placement
-//! are ported elsewhere.
+//! blocks whose frame is gone. `rosebed-nether` is the real port, but its
+//! `portal` module drives that crate's own world shim, so this local copy is
+//! kept for this crate's `World` container.
 
 #![allow(non_upper_case_globals)]
 
+use rosebed_block::block::Block;
 use rosebed_core::world::block_pos::BlockPos;
 
-use crate::shims::block::Block;
 use crate::shims::world::World;
 
 pub const frame_width: i32 = 2;

@@ -9,9 +9,10 @@
 //!   `rosebed-world` with `rosebed-block`, `rosebed-chunk`, `rosebed-light`
 //!   and `rosebed-worldgen`.
 //! - Still local with a `// PORT-STUB:` reason: `animal`, `entities` and
-//!   `mobs` (their real crates depend on `rosebed-mobs`, so adopting them here
-//!   would be a dependency cycle), plus the `block_update` helper inside the
-//!   `world` adapter.
+//!   `mobs`. `rosebed-animal`, `rosebed-animals`, `rosebed-monsters-rare` and
+//!   `rosebed-entities` all depend on `rosebed-mobs`, so adopting them here
+//!   would be a dependency cycle; `rosebed-monsters` is not cyclic but is
+//!   built on its own animal/`Type` model, so it cannot fill this registry.
 
 pub mod mob;
 pub mod mob_spawner;

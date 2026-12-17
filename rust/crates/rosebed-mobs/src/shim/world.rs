@@ -2,9 +2,9 @@
 //! `rosebed-light` ports.
 //!
 //! `World`, `Chunk`, `Block`, `Material`, `Difficulty`, `ChunkCoord`, `Stack`,
-//! `Biome` and `Dimension` are the real types now. Only the pieces the ported
-//! `world` package modules still lack a shared home for stay local, each marked
-//! `// PORT-STUB:` with the exact reason.
+//! `Biome` and `Dimension` are the real types now. The only piece still kept
+//! local is the declaration-order `Biome` list, marked `// PORT-STUB:` with
+//! the exact reason.
 
 pub use rosebed_block::block::{Block, Material};
 pub use rosebed_chunk::chunk::{Chunk, HEIGHT, WIDTH};
@@ -99,68 +99,13 @@ pub mod testing {
 pub mod block_update {
     //! Only `bedRespawnSpot` from `src/world/block_update.zig`.
     //!
-    //! PORT-STUB: `rosebed-block-update` is the real port of
-    //! `block_update.zig`, but it is bound to its own local `World` shim (it
-    //! does not depend on `rosebed-world`), so its `bed_respawn_spot` cannot
-    //! take a `rosebed-world::World`; `rosebed-world`'s
-    //! `behavior_shims::block_update` does not carry it either. The small
-    //! search stays here, unchanged from the Zig original.
+    //! `rosebed-block-update` is the real port, but it is bound to its own
+    //! `World` container (it does not depend on `rosebed-world`), and
+    //! `rosebed-world`'s `behavior_shims::block_update` does not carry the bed
+    //! helpers. `rosebed-player`'s shim does, over this same
+    //! `rosebed-world::World`, so it is re-exported instead of duplicated.
 
-    use rosebed_core::world::block_pos::BlockPos;
-
-    use super::{Block, World};
-
-    const BED_FACING_MASK: u8 = 3;
-
-    fn bed_facing(metadata: u8) -> u8 {
-        metadata & BED_FACING_MASK
-    }
-
-    fn bed_step(facing: u8) -> [i32; 2] {
-        match facing {
-            0 => [0, 1],
-            1 => [-1, 0],
-            2 => [0, -1],
-            _ => [1, 0],
-        }
-    }
-
-    pub fn bed_respawn_spot(world_map: &World, pos: BlockPos, skip: i32) -> Option<[i32; 3]> {
-        if world_map.get_block(pos) != Block::bed {
-            return None;
-        }
-
-        let step = bed_step(bed_facing(world_map.get_block_metadata(pos)));
-        let mut remaining = skip;
-
-        let mut ring: i32 = 0;
-        while ring <= 1 {
-            let from_x = pos.x - step[0] * ring - 1;
-            let from_z = pos.z - step[1] * ring - 1;
-
-            let mut sx = from_x;
-            while sx <= from_x + 2 {
-                let mut sz = from_z;
-                while sz <= from_z + 2 {
-                    if world_map
-                        .get_block(BlockPos::new(sx, pos.y - 1, sz))
-                        .is_opaque_cube()
-                        && world_map.get_block(BlockPos::new(sx, pos.y, sz)) == Block::air
-                        && world_map.get_block(BlockPos::new(sx, pos.y + 1, sz)) == Block::air
-                    {
-                        if remaining <= 0 {
-                            return Some([sx, pos.y, sz]);
-                        }
-                        remaining -= 1;
-                    }
-                    sz += 1;
-                }
-                sx += 1;
-            }
-            ring += 1;
-        }
-        None
-    }
+    pub use rosebed_player::shims::block_update::bed_respawn_spot;
 }
 
 pub mod pathfinder {

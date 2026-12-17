@@ -6,12 +6,12 @@
 //! returns because the shim World's operations cannot fail; both mappings
 //! match the other Rust ports in this repository.
 
+use rosebed_block::block::{self, Block};
+use rosebed_chunk::chunk;
 use rosebed_core::world::block_pos::BlockPos;
+use rosebed_item::item;
+use rosebed_light::light;
 
-use crate::shims::block::{self, Block};
-use crate::shims::chunk;
-use crate::shims::item;
-use crate::shims::light;
 use crate::shims::portal;
 use crate::shims::rail;
 use crate::shims::world::World;
@@ -1132,7 +1132,10 @@ mod tests {
 
         assert_eq!(Block::air, w.get_block(at(8, 12, 8)));
         assert_eq!(1, w.dropped.len());
-        assert_eq!(block::Id::Item(item::Item::door_wood), w.dropped[0].stack.id);
+        assert_eq!(
+            block::Id::Item(rosebed_block::item::Item::door_wood),
+            w.dropped[0].stack.id
+        );
     }
 
     #[test]
@@ -1145,7 +1148,10 @@ mod tests {
         assert_eq!(Block::air, w.get_block(at(8, 12, 8)));
         assert_eq!(Block::air, w.get_block(at(8, 13, 8)));
         assert_eq!(1, w.dropped.len());
-        assert_eq!(block::Id::Item(item::Item::door_wood), w.dropped[0].stack.id);
+        assert_eq!(
+            block::Id::Item(rosebed_block::item::Item::door_wood),
+            w.dropped[0].stack.id
+        );
     }
 
     #[test]
@@ -1407,7 +1413,11 @@ mod tests {
 
         let mut beds: usize = 0;
         for drop in &w.dropped {
-            if drop.stack.id.eql(block::Id::Item(item::Item::bed)) {
+            if drop
+                .stack
+                .id
+                .eql(block::Id::Item(rosebed_block::item::Item::bed))
+            {
                 beds += 1;
             }
         }
@@ -1463,7 +1473,12 @@ mod tests {
 
         assert_eq!(Block::air, w.get_block(at(8, 2, 8)));
         assert_eq!(1, w.dropped.len());
-        assert!(w.dropped[0].stack.id.eql(block::Id::Item(item::Item::sign)));
+        assert!(
+            w.dropped[0]
+                .stack
+                .id
+                .eql(block::Id::Item(rosebed_block::item::Item::sign))
+        );
         assert!(w.sign_at(at(8, 2, 8)).is_none());
     }
 

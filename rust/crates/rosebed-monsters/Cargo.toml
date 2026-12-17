@@ -8,6 +8,7 @@ description = "Rust port of rosebed's hostile mobs: Creeper, Skeleton, Spider an
 rosebed-assets = { path = "../rosebed-assets" }
 rosebed-block = { path = "../rosebed-block" }
 rosebed-chunk = { path = "../rosebed-chunk" }
+rosebed-chunk-view = { path = "../rosebed-chunk-view" }
 rosebed-core = { path = "../rosebed-core" }
 rosebed-entity = { path = "../rosebed-entity" }
 rosebed-entity-nbt = { path = "../rosebed-entity-nbt" }
