@@ -5,6 +5,7 @@
 //! catch-all: any raw id is representable. The per-id [`Def`] registry and the
 //! vanilla definition tables are ported one switch arm at a time.
 
+use std::convert::Infallible;
 use std::sync::{LazyLock, Mutex, MutexGuard};
 
 use rosebed_core::world::block_pos::BlockPos;
@@ -19,24 +20,23 @@ use rosebed_core::world::block_pos::BlockPos;
 
 pub use rosebed_block::block::{Block, Material, Side};
 
-/// PORT-STUB: `World` from `src/world/World.zig`, named only by `on_use`.
+/// PORT-STUB (kept): `World` from `src/world/World.zig`, named only by `on_use`.
 ///
-/// The real port lives in `rosebed-world`, but that crate depends on
-/// `rosebed-item`, so using its `World` here would be a dependency cycle.
-/// `item.zig` only names the type in the hook signature, and no ported item
-/// registers an `on_use` hook, so an empty stand-in is all this crate needs.
+/// The real port is `rosebed_world::world::World`, but `rosebed-world` depends
+/// on `rosebed-item` (item ids, tile metadata, the stack shim), so naming its
+/// `World` here would be a Cargo dependency cycle. `item.zig` only names the
+/// type in the hook signature, no ported item registers an `on_use` hook, and
+/// `rosebed-client-app` constructs this unit value when it invokes the hook,
+/// so an empty stand-in is all this crate can provide.
 pub struct World;
 
-/// PORT-STUB: the analogue of `std.mem.Allocator.Error` (Zig's `OutOfMemory`).
-///
-/// Rust's global allocator aborts on allocation failure instead of returning
-/// an error, so no value of this type is ever produced. It exists so the
-/// `on_use` hook keeps the shape of the Zig error union.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct AllocError;
-
 /// The `on_use` hook: `std.mem.Allocator.Error!bool` becomes a `Result`.
-pub type OnUse = fn(&mut World, BlockPos, Side, Item, u16) -> Result<bool, AllocError>;
+///
+/// `std.mem.Allocator.Error` only holds `OutOfMemory`, and Rust's global
+/// allocator aborts on allocation failure instead of returning an error, so
+/// the error type is [`Infallible`]: no error value can ever be produced.
+/// (`std::alloc::AllocError` is still unstable behind `allocator_api`.)
+pub type OnUse = fn(&mut World, BlockPos, Side, Item, u16) -> Result<bool, Infallible>;
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -1303,5 +1303,23 @@ mod tests {
         assert_eq!(Some(55), custom.icon_tile(9));
         assert_eq!("Marble", custom.display_name(3));
         assert!(custom.def().on_use.is_none());
+    }
+
+    fn always_use(_: &mut World, _: BlockPos, _: Side, _: Item, _: u16) -> Result<bool, Infallible> {
+        Ok(true)
+    }
+
+    #[test]
+    fn a_registered_on_use_hook_keeps_the_shape_of_the_zig_error_union() {
+        let _lock = registry_test_lock();
+        let custom = Item::from_raw(402);
+        let restore = custom.def();
+        let _restore = RestoreDef(custom, restore);
+
+        custom.register(Def { on_use: Some(always_use), ..Def::default() });
+
+        let hook = custom.def().on_use.expect("on_use hook is registered");
+        let mut world = World;
+        assert_eq!(Ok(true), hook(&mut world, BlockPos::new(1, 2, 3), Side::Up, custom, 0));
     }
 }
