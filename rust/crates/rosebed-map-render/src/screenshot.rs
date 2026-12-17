@@ -3,9 +3,17 @@
 //! Reads the framebuffer back with `glReadPixels`, encodes it through SDL's
 //! PNG surface/stream helpers and writes it to `screenshots/<timestamp>.png`,
 //! numbering repeats that land in the same second.
+//!
+//! `rosebed-gl` provides the GL entry points and `rosebed-sdl3` the calendar
+//! time. SDL's `Surface`/`Stream` are runtime-gated in `rosebed-sdl3` (they
+//! call into SDL3), so the pure-Rust stand-ins at the bottom of this file are
+//! kept, marked `PORT-STUB:`.
 
 use std::io::Write;
 use std::path::Path;
+
+use rosebed_gl::constants as gl;
+use rosebed_gl::{GLsizei, Gl};
 
 pub const DIR_NAME: &str = "screenshots";
 pub const SAVED_PREFIX: &str = "Saved screenshot as ";
@@ -36,7 +44,7 @@ pub fn file_name(buf: &mut [u8; MAX_NAME_LEN], at: sdl3::time::DateTime, index: 
 #[derive(Debug)]
 pub enum SaveError {
     Io(std::io::Error),
-    SdlError,
+    Sdl(rosebed_sdl3::Error),
 }
 
 impl From<std::io::Error> for SaveError {
@@ -45,9 +53,9 @@ impl From<std::io::Error> for SaveError {
     }
 }
 
-impl From<sdl3::SdlError> for SaveError {
-    fn from(_error: sdl3::SdlError) -> SaveError {
-        SaveError::SdlError
+impl From<rosebed_sdl3::Error> for SaveError {
+    fn from(error: rosebed_sdl3::Error) -> SaveError {
+        SaveError::Sdl(error)
     }
 }
 
@@ -55,7 +63,7 @@ impl std::fmt::Display for SaveError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             SaveError::Io(error) => write!(f, "{error}"),
-            SaveError::SdlError => f.write_str("SDL error"),
+            SaveError::Sdl(error) => write!(f, "{error}"),
         }
     }
 }
@@ -63,8 +71,8 @@ impl std::fmt::Display for SaveError {
 impl std::error::Error for SaveError {}
 
 /// `@intCast` to `gl.sizei`: Zig's checked narrowing, which traps on overflow.
-fn gl_size(value: usize) -> gl::GlSizei {
-    gl::GlSizei::try_from(value).expect("integer does not fit in GLsizei")
+fn gl_size(value: usize) -> GLsizei {
+    GLsizei::try_from(value).expect("integer does not fit in GLsizei")
 }
 
 pub fn save(
@@ -72,14 +80,14 @@ pub fn save(
     width: usize,
     height: usize,
     name_buf: &mut [u8; MAX_NAME_LEN],
-    gl: &mut dyn gl::Gl,
+    gl: &mut dyn Gl,
 ) -> Result<String, SaveError> {
     let dir = base.join(DIR_NAME);
     std::fs::create_dir_all(&dir)?;
 
     let mut pixels = vec![0u8; width * height * 3];
 
-    gl.pixel_storei(gl::PACK_ALIGNMENT, 1);
+    gl.pixel_store_i(gl::PACK_ALIGNMENT, 1);
     gl.read_pixels(
         0,
         0,
@@ -93,13 +101,10 @@ pub fn save(
     let mut surface = sdl3::surface::Surface::init_from(
         width,
         height,
-        sdl3::surface::PixelFormat::ArrayRgb24,
+        sdl3::surface::PixelFormat::RGB24,
         &pixels,
     )?;
-    surface.flip(sdl3::surface::Flip {
-        vertical: true,
-        ..sdl3::surface::Flip::default()
-    })?;
+    surface.flip(sdl3::surface::FlipMode::VERTICAL)?;
 
     let mut stream = sdl3::io_stream::Stream::init_from_dynamic_mem()?;
     surface.save_png_io(&mut stream, false)?;
@@ -108,14 +113,14 @@ pub fn save(
     let memory = stream
         .get_properties()?
         .dynamic_memory
-        .ok_or(SaveError::SdlError)?;
+        .ok_or(rosebed_sdl3::Error::Null)?;
     let encoded = &memory[..encoded_len];
 
     let at = sdl3::time::DateTime::from_time(sdl3::time::Time::get_current()?, true)?;
     let mut index: u32 = 1;
     loop {
         let name = file_name(name_buf, at, index);
-        let name = std::str::from_utf8(name).map_err(|_| SaveError::SdlError)?;
+        let name = std::str::from_utf8(name).map_err(|_| rosebed_sdl3::Error::Utf8)?;
         let path = dir.join(name);
         if std::fs::metadata(&path).is_ok() {
             index += 1;
@@ -130,214 +135,20 @@ pub fn save(
 
 // ---------------------------------------------------------------------------
 // PORT-STUB shims
-//
-// `gl` and `sdl3` are external dependencies that are not ported yet. Each stub
-// below extracts only the surface `screenshot.zig` touches.
 // ---------------------------------------------------------------------------
-
-/// PORT-STUB: minimal `gl` shim. The OpenGL bindings are generated from the GL
-/// headers and are not ported; this trait extracts exactly the entry points
-/// `screenshot.zig` calls, with the same names in snake_case.
-pub mod gl {
-    pub type GlInt = i32;
-    pub type GlEnum = u32;
-    pub type GlSizei = i32;
-
-    pub const PACK_ALIGNMENT: GlEnum = 0x0D05;
-    pub const RGB: GlEnum = 0x1907;
-    pub const UNSIGNED_BYTE: GlEnum = 0x1401;
-
-    pub trait Gl {
-        fn pixel_storei(&mut self, pname: GlEnum, param: GlInt);
-        #[allow(clippy::too_many_arguments)]
-        fn read_pixels(
-            &mut self,
-            x: GlInt,
-            y: GlInt,
-            width: GlSizei,
-            height: GlSizei,
-            format: GlEnum,
-            ty: GlEnum,
-            pixels: &mut [u8],
-        );
-    }
-}
-
-/// PORT-STUB: minimal `sdl3` shim, extracted from the external zig-sdl3
-/// bindings. Only `time.DateTime`, `time.Time`, `surface.Surface` and
-/// `io_stream.Stream` are covered, and PNG encoding is done locally because
-/// SDL's zlib-backed encoder is not available.
+// `sdl3` is the external zig-sdl3 bindings. `rosebed-sdl3` ports the parts this
+// module needs, but its `Surface` and `Stream` wrappers are behind the
+// `runtime` feature that calls into SDL3, and `cargo test` must run without an
+// SDL3 install. The always-available `time` types are re-exported from the real
+// crate; the surface/stream below are the pure-Rust stand-ins.
 pub mod sdl3 {
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub struct SdlError;
-
-    impl std::fmt::Display for SdlError {
-        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            f.write_str("SDL error")
-        }
-    }
-
-    impl std::error::Error for SdlError {}
-
-    pub mod time {
-        use super::SdlError;
-
-        #[repr(u8)]
-        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-        pub enum Month {
-            #[default]
-            January = 1,
-            February = 2,
-            March = 3,
-            April = 4,
-            May = 5,
-            June = 6,
-            July = 7,
-            August = 8,
-            September = 9,
-            October = 10,
-            November = 11,
-            December = 12,
-        }
-
-        impl Month {
-            fn from_u8(value: u8) -> Month {
-                match value {
-                    1 => Month::January,
-                    2 => Month::February,
-                    3 => Month::March,
-                    4 => Month::April,
-                    5 => Month::May,
-                    6 => Month::June,
-                    7 => Month::July,
-                    8 => Month::August,
-                    9 => Month::September,
-                    10 => Month::October,
-                    11 => Month::November,
-                    12 => Month::December,
-                    _ => panic!("invalid month"),
-                }
-            }
-        }
-
-        #[repr(u8)]
-        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-        pub enum DayOfWeek {
-            #[default]
-            Sunday = 0,
-            Monday = 1,
-            Tuesday = 2,
-            Wednesday = 3,
-            Thursday = 4,
-            Friday = 5,
-            Saturday = 6,
-        }
-
-        impl DayOfWeek {
-            fn from_u8(value: u8) -> DayOfWeek {
-                match value {
-                    0 => DayOfWeek::Sunday,
-                    1 => DayOfWeek::Monday,
-                    2 => DayOfWeek::Tuesday,
-                    3 => DayOfWeek::Wednesday,
-                    4 => DayOfWeek::Thursday,
-                    5 => DayOfWeek::Friday,
-                    6 => DayOfWeek::Saturday,
-                    _ => panic!("invalid day of week"),
-                }
-            }
-        }
-
-        /// `SDL_DateTime`, field for field.
-        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-        pub struct DateTime {
-            pub year: i32,
-            pub month: Month,
-            pub day: i32,
-            pub hour: i32,
-            pub minute: i32,
-            pub second: i32,
-            pub nanosecond: i32,
-            pub day_of_week: DayOfWeek,
-            pub utc_offset: i32,
-        }
-
-        /// `SDL_Time`: nanoseconds since the Unix epoch.
-        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-        pub struct Time {
-            pub value: i64,
-        }
-
-        impl Time {
-            /// `Time.getCurrent`.
-            pub fn get_current() -> Result<Time, SdlError> {
-                let now = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_err(|_| SdlError)?;
-                Ok(Time {
-                    value: now.as_nanos() as i64,
-                })
-            }
-        }
-
-        impl DateTime {
-            /// `DateTime.fromTime(time, local)`.
-            ///
-            /// PORT-STUB: converting to the local timezone needs SDL's
-            /// platform clock, which is not ported; the shim always reports
-            /// UTC fields with `utc_offset` 0 and ignores `local`.
-            pub fn from_time(time: Time, local: bool) -> Result<DateTime, SdlError> {
-                let _ = local;
-                let seconds = time.value.div_euclid(1_000_000_000);
-                let nanosecond = time.value.rem_euclid(1_000_000_000) as i32;
-                let days = seconds.div_euclid(86_400);
-                let seconds_of_day = seconds.rem_euclid(86_400);
-                let (year, month, day) = civil_from_days(days);
-                Ok(DateTime {
-                    year,
-                    month,
-                    day,
-                    hour: (seconds_of_day / 3600) as i32,
-                    minute: (seconds_of_day % 3600 / 60) as i32,
-                    second: (seconds_of_day % 60) as i32,
-                    nanosecond,
-                    day_of_week: DayOfWeek::from_u8((days + 4).rem_euclid(7) as u8),
-                    utc_offset: 0,
-                })
-            }
-        }
-
-        /// Howard Hinnant's `civil_from_days`, with 1970-01-01 as day 0.
-        fn civil_from_days(days: i64) -> (i32, Month, i32) {
-            let z = days + 719_468;
-            let era = z.div_euclid(146_097);
-            let doe = z.rem_euclid(146_097);
-            let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-            let y = yoe + era * 400;
-            let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-            let mp = (5 * doy + 2) / 153;
-            let day = doy - (153 * mp + 2) / 5 + 1;
-            let month = if mp < 10 { mp + 3 } else { mp - 9 };
-            let year = if month <= 2 { y + 1 } else { y };
-            (year as i32, Month::from_u8(month as u8), day as i32)
-        }
-    }
+    pub use rosebed_sdl3::time;
 
     pub mod surface {
-        use super::SdlError;
+        use rosebed_sdl3::Error;
+        pub use rosebed_sdl3::surface::{FlipMode, PixelFormat};
+
         use super::io_stream::Stream;
-
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub enum PixelFormat {
-            /// `SDL_PIXELFORMAT_ARRAY_RGB24`.
-            ArrayRgb24,
-        }
-
-        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-        pub struct Flip {
-            pub vertical: bool,
-            pub horizontal: bool,
-        }
 
         #[derive(Clone, Debug, PartialEq, Eq)]
         pub struct Surface {
@@ -352,12 +163,12 @@ pub mod sdl3 {
                 height: usize,
                 format: PixelFormat,
                 pixels: &[u8],
-            ) -> Result<Surface, SdlError> {
-                match format {
-                    PixelFormat::ArrayRgb24 => {}
+            ) -> Result<Surface, Error> {
+                if format != PixelFormat::RGB24 {
+                    return Err(Error::sdl("unsupported surface format"));
                 }
                 if pixels.len() != width * height * 3 {
-                    return Err(SdlError);
+                    return Err(Error::sdl("pixel buffer is smaller than the surface"));
                 }
                 Ok(Surface {
                     width,
@@ -368,7 +179,7 @@ pub mod sdl3 {
 
             /// `Surface.flip`: mirrors `SDL_FlipSurface` for the flags used
             /// here (whole rows, and whole pixels within a row).
-            pub fn flip(&mut self, flip: Flip) -> Result<(), SdlError> {
+            pub fn flip(&mut self, flip: FlipMode) -> Result<(), Error> {
                 let width = self.width;
                 let height = self.height;
                 let stride = width * 3;
@@ -399,11 +210,11 @@ pub mod sdl3 {
 
             /// `Surface.savePngIo(stream, close_io)`.
             ///
-            /// PORT-STUB: SDL encodes with zlib; the shim writes a valid PNG
+            /// PORT-STUB: SDL encodes with zlib; this writes a valid PNG
             /// using stored (uncompressed) deflate blocks instead, so the file
             /// is readable but not byte-identical to SDL's output. `close_io`
             /// is a no-op because the Rust `Stream` owns its buffer.
-            pub fn save_png_io(&self, stream: &mut Stream, close_io: bool) -> Result<(), SdlError> {
+            pub fn save_png_io(&self, stream: &mut Stream, close_io: bool) -> Result<(), Error> {
                 let _ = close_io;
                 stream.write_all(&encode_png(self.width, self.height, &self.pixels));
                 Ok(())
@@ -484,7 +295,7 @@ pub mod sdl3 {
     }
 
     pub mod io_stream {
-        use super::SdlError;
+        use rosebed_sdl3::Error;
 
         #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
         pub struct Properties<'a> {
@@ -499,18 +310,18 @@ pub mod sdl3 {
         }
 
         impl Stream {
-            pub fn init_from_dynamic_mem() -> Result<Stream, SdlError> {
+            pub fn init_from_dynamic_mem() -> Result<Stream, Error> {
                 Ok(Stream { data: Vec::new() })
             }
 
             /// `Stream.deinit`: the buffer is owned and freed on drop.
             pub fn deinit(self) {}
 
-            pub fn get_size(&self) -> Result<usize, SdlError> {
+            pub fn get_size(&self) -> Result<usize, Error> {
                 Ok(self.data.len())
             }
 
-            pub fn get_properties(&self) -> Result<Properties<'_>, SdlError> {
+            pub fn get_properties(&self) -> Result<Properties<'_>, Error> {
                 Ok(Properties {
                     dynamic_memory: Some(&self.data),
                 })
@@ -591,16 +402,11 @@ mod tests {
         let mut surface = sdl3::surface::Surface::init_from(
             2,
             2,
-            sdl3::surface::PixelFormat::ArrayRgb24,
+            sdl3::surface::PixelFormat::RGB24,
             &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
         )
         .unwrap();
-        surface
-            .flip(sdl3::surface::Flip {
-                vertical: true,
-                horizontal: false,
-            })
-            .unwrap();
+        surface.flip(sdl3::surface::FlipMode::VERTICAL).unwrap();
         let mut stream = sdl3::io_stream::Stream::init_from_dynamic_mem().unwrap();
         surface.save_png_io(&mut stream, false).unwrap();
 
@@ -624,7 +430,7 @@ mod tests {
         let surface = sdl3::surface::Surface::init_from(
             2,
             1,
-            sdl3::surface::PixelFormat::ArrayRgb24,
+            sdl3::surface::PixelFormat::RGB24,
             &[1, 2, 3, 4, 5, 6],
         )
         .unwrap();

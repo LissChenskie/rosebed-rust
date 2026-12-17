@@ -610,14 +610,17 @@ version = "0.1.0"
 dependencies = [
  "rosebed-atlas",
  "rosebed-block",
+ "rosebed-chunk",
  "rosebed-core",
  "rosebed-font",
  "rosebed-inventory",
  "rosebed-item",
+ "rosebed-light",
  "rosebed-mob-model",
  "rosebed-render-core",
  "rosebed-render-gl",
  "rosebed-tiles",
+ "rosebed-world",
 ]
 
 [[package]]
@@ -691,6 +694,7 @@ dependencies = [
  "rosebed-map",
  "rosebed-render-core",
  "rosebed-sdl3",
+ "rosebed-weather-render",
 ]
 
 [[package]]

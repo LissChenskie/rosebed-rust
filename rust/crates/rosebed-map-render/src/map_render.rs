@@ -4,11 +4,19 @@
 //! white background around it, the marker quads, the name label, and the
 //! swing/bob matrices that pose the board and the arm holding it.
 //!
-//! `gl`, `anaglyph`, `Font`, `MeshBuilder` and `world` are not ported yet, so
-//! the smallest shims for exactly what this module uses live at the bottom of
-//! the file, each marked `PORT-STUB:`.
+//! The ported dependencies are the real workspace crates: `rosebed-gl` for
+//! the GL entry points, `rosebed-block` for the map palette, `rosebed-map`
+//! for markers, `rosebed-weather-render` for the anaglyph tint, `rosebed-font`
+//! for glyph metrics, and `rosebed-render-core` for the mesh builder.
 
+use rosebed_block::block::MapColor;
 use rosebed_core::math::{Mat4, util};
+use rosebed_font::font::Font;
+use rosebed_gl::constants as gl;
+use rosebed_gl::{GLint, GLsizei, GLuint, Gl};
+use rosebed_map::map::Marker;
+use rosebed_render_core::mesh_builder::MeshBuilder;
+use rosebed_weather_render::anaglyph;
 
 pub const FACE_SIZE: f32 = 128.0;
 pub const BACKGROUND_MARGIN: f32 = 7.0;
@@ -46,7 +54,7 @@ const fn exact_degrees(amount: f64) -> f32 {
 const WHITE: [u8; 4] = [255, 255, 255, 255];
 
 pub struct Surface {
-    pub texture: gl::GlUint,
+    pub texture: GLuint,
     pub pixels: [u8; FACE_PIXELS],
 }
 
@@ -60,20 +68,28 @@ impl Default for Surface {
 }
 
 impl Surface {
-    pub fn init(gl: &mut dyn gl::Gl) -> Surface {
+    pub fn init(gl: &mut dyn Gl) -> Surface {
         let mut surface = Surface::default();
-        gl.gen_textures(1, std::slice::from_mut(&mut surface.texture));
+        gl.gen_textures(std::slice::from_mut(&mut surface.texture));
         gl.bind_texture(gl::TEXTURE_2D, surface.texture);
-        gl.tex_parameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, gl::NEAREST);
-        gl.tex_parameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, gl::NEAREST);
-        gl.tex_parameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_S, gl::CLAMP_TO_EDGE);
-        gl.tex_parameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_T, gl::CLAMP_TO_EDGE);
+        gl.tex_parameter_i(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, gl::NEAREST as GLint);
+        gl.tex_parameter_i(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, gl::NEAREST as GLint);
+        gl.tex_parameter_i(
+            gl::TEXTURE_2D,
+            gl::TEXTURE_WRAP_S,
+            gl::CLAMP_TO_EDGE as GLint,
+        );
+        gl.tex_parameter_i(
+            gl::TEXTURE_2D,
+            gl::TEXTURE_WRAP_T,
+            gl::CLAMP_TO_EDGE as GLint,
+        );
         gl.tex_image_2d(
             gl::TEXTURE_2D,
             0,
-            gl::RGBA8,
-            FACE_SIZE as gl::GlSizei,
-            FACE_SIZE as gl::GlSizei,
+            gl::RGBA8 as GLint,
+            FACE_SIZE as GLsizei,
+            FACE_SIZE as GLsizei,
             0,
             gl::RGBA,
             gl::UNSIGNED_BYTE,
@@ -82,29 +98,55 @@ impl Surface {
         surface
     }
 
-    pub fn deinit(&self, gl: &mut dyn gl::Gl) {
-        gl.delete_textures(1, &[self.texture]);
+    pub fn deinit(&self, gl: &mut dyn Gl) {
+        gl.delete_textures(&[self.texture]);
     }
 
-    pub fn bind(&self, gl: &mut dyn gl::Gl) {
+    pub fn bind(&self, gl: &mut dyn Gl) {
         gl.bind_texture(gl::TEXTURE_2D, self.texture);
     }
 
-    pub fn upload(&mut self, gl: &mut dyn gl::Gl, colors: &[u8], desaturate: bool) {
+    pub fn upload(&mut self, gl: &mut dyn Gl, colors: &[u8], desaturate: bool) {
         paint(&mut self.pixels, colors, desaturate);
         self.bind(gl);
-        gl.pixel_storei(gl::UNPACK_ALIGNMENT, 1);
+        gl.pixel_store_i(gl::UNPACK_ALIGNMENT, 1);
         gl.tex_sub_image_2d(
             gl::TEXTURE_2D,
             0,
             0,
             0,
-            FACE_SIZE as gl::GlSizei,
-            FACE_SIZE as gl::GlSizei,
+            FACE_SIZE as GLsizei,
+            FACE_SIZE as GLsizei,
             gl::RGBA,
             gl::UNSIGNED_BYTE,
             &self.pixels,
         );
+    }
+}
+
+/// `@fromBackingInt(@intCast(tone))` for `world.block.MapColor`.
+///
+/// `rosebed-block`'s `MapColor` is a plain enum with no integer conversion,
+/// so the 14 palette tones are matched explicitly. The Zig cast to the `u4`
+/// backing type traps on any value outside the enum, which the catch-all
+/// `panic!` mirrors.
+fn map_color_from_tone(tone: u8) -> MapColor {
+    match tone {
+        0 => MapColor::Air,
+        1 => MapColor::Grass,
+        2 => MapColor::Sand,
+        3 => MapColor::Cloth,
+        4 => MapColor::Tnt,
+        5 => MapColor::Ice,
+        6 => MapColor::Iron,
+        7 => MapColor::Foliage,
+        8 => MapColor::Snow,
+        9 => MapColor::Clay,
+        10 => MapColor::Dirt,
+        11 => MapColor::Stone,
+        12 => MapColor::Water,
+        13 => MapColor::Wood,
+        _ => panic!("invalid enum value"),
     }
 }
 
@@ -120,7 +162,7 @@ pub fn paint(pixels: &mut [u8], colors: &[u8], desaturate: bool) {
             continue;
         }
 
-        let rgb = world::block::MapColor::from_backing_int(tone).rgb();
+        let rgb = map_color_from_tone(tone).rgb();
         let shade: u32 = match shaded & 3 {
             2 => SHADE_LIT,
             0 => SHADE_DARK,
@@ -188,7 +230,7 @@ pub fn board_matrix(swing: f32) -> Mat4 {
 }
 
 fn quad(
-    mesh: &mut dyn MeshBuilder,
+    mesh: &mut MeshBuilder,
     corners: [[f32; 2]; 4],
     uvs: [[f32; 2]; 4],
     z: f32,
@@ -201,7 +243,7 @@ fn quad(
     mesh.quad(positions, uvs, color);
 }
 
-pub fn append_background(mesh: &mut dyn MeshBuilder) {
+pub fn append_background(mesh: &mut MeshBuilder) {
     let low = 0.0 - BACKGROUND_MARGIN;
     let high = FACE_SIZE + BACKGROUND_MARGIN;
     quad(
@@ -213,7 +255,7 @@ pub fn append_background(mesh: &mut dyn MeshBuilder) {
     );
 }
 
-pub fn append_face(mesh: &mut dyn MeshBuilder) {
+pub fn append_face(mesh: &mut MeshBuilder) {
     quad(
         mesh,
         [
@@ -228,7 +270,7 @@ pub fn append_face(mesh: &mut dyn MeshBuilder) {
     );
 }
 
-pub fn append_markers(mesh: &mut dyn MeshBuilder, markers: &[world::map::Marker]) {
+pub fn append_markers(mesh: &mut MeshBuilder, markers: &[Marker]) {
     for marker in markers {
         let centre_x = f32::from(marker.x) / 2.0 + FACE_SIZE / 2.0;
         let centre_y = f32::from(marker.z) / 2.0 + FACE_SIZE / 2.0;
@@ -265,17 +307,17 @@ pub fn append_markers(mesh: &mut dyn MeshBuilder, markers: &[world::map::Marker]
     }
 }
 
-pub fn append_label(mesh: &mut dyn MeshBuilder, font: &dyn font::Font, text: &[u8]) {
+pub fn append_label(mesh: &mut MeshBuilder, font: &Font, text: &[u8]) {
     let mut cursor: f32 = 0.0;
     for &c in text {
-        let uv = font::glyph_uv(c);
+        let uv = Font::glyph_uv(c);
         quad(
             mesh,
             [
                 [cursor, 0.0],
-                [cursor + font::GLYPH_DRAW_SIZE, 0.0],
-                [cursor + font::GLYPH_DRAW_SIZE, font::GLYPH_DRAW_SIZE],
-                [cursor, font::GLYPH_DRAW_SIZE],
+                [cursor + Font::GLYPH_DRAW_SIZE, 0.0],
+                [cursor + Font::GLYPH_DRAW_SIZE, Font::GLYPH_DRAW_SIZE],
+                [cursor, Font::GLYPH_DRAW_SIZE],
             ],
             [
                 [uv.u0, uv.v0],
@@ -286,7 +328,7 @@ pub fn append_label(mesh: &mut dyn MeshBuilder, font: &dyn font::Font, text: &[u
             LABEL_DEPTH,
             [0, 0, 0, 255],
         );
-        cursor += f32::from(font.char_width(c));
+        cursor += f32::from(font.char_width[usize::from(c)]);
     }
 }
 
@@ -300,315 +342,122 @@ pub fn label_text(buffer: &mut [u8], id: i16) -> &[u8] {
     &buffer[..bytes.len()]
 }
 
-// ---------------------------------------------------------------------------
-// PORT-STUB shims
-//
-// `gl`, `anaglyph`, `Font`, `MeshBuilder` and `world` are being ported in
-// parallel elsewhere. Each stub below extracts only the surface `map_render.zig`
-// touches, keeping the original behaviour so this module can later be pointed
-// at the real types without changing the ported logic.
-// ---------------------------------------------------------------------------
-
-/// PORT-STUB: minimal `gl` shim. The OpenGL bindings are generated from the
-/// GL headers and are not ported; this trait extracts exactly the entry points
-/// `map_render.zig` calls, with the same names in snake_case. Constants are
-/// typed by the argument they are passed as in the Zig calls.
-pub mod gl {
-    pub type GlUint = u32;
-    pub type GlInt = i32;
-    pub type GlEnum = u32;
-    pub type GlSizei = i32;
-
-    pub const TEXTURE_2D: GlEnum = 0x0DE1;
-    pub const TEXTURE_MIN_FILTER: GlEnum = 0x2801;
-    pub const TEXTURE_MAG_FILTER: GlEnum = 0x2800;
-    pub const NEAREST: GlInt = 0x2600;
-    pub const TEXTURE_WRAP_S: GlEnum = 0x2802;
-    pub const TEXTURE_WRAP_T: GlEnum = 0x2803;
-    pub const CLAMP_TO_EDGE: GlInt = 0x812F;
-    pub const RGBA8: GlInt = 0x8058;
-    pub const RGBA: GlEnum = 0x1908;
-    pub const UNSIGNED_BYTE: GlEnum = 0x1401;
-    pub const UNPACK_ALIGNMENT: GlEnum = 0x0CF5;
-
-    pub trait Gl {
-        fn gen_textures(&mut self, n: GlSizei, textures: &mut [GlUint]);
-        fn bind_texture(&mut self, target: GlEnum, texture: GlUint);
-        fn tex_parameteri(&mut self, target: GlEnum, pname: GlEnum, param: GlInt);
-        #[allow(clippy::too_many_arguments)]
-        fn tex_image_2d(
-            &mut self,
-            target: GlEnum,
-            level: GlInt,
-            internalformat: GlInt,
-            width: GlSizei,
-            height: GlSizei,
-            border: GlInt,
-            format: GlEnum,
-            ty: GlEnum,
-            pixels: Option<&[u8]>,
-        );
-        fn delete_textures(&mut self, n: GlSizei, textures: &[GlUint]);
-        fn pixel_storei(&mut self, pname: GlEnum, param: GlInt);
-        #[allow(clippy::too_many_arguments)]
-        fn tex_sub_image_2d(
-            &mut self,
-            target: GlEnum,
-            level: GlInt,
-            xoffset: GlInt,
-            yoffset: GlInt,
-            width: GlSizei,
-            height: GlSizei,
-            format: GlEnum,
-            ty: GlEnum,
-            pixels: &[u8],
-        );
-    }
-}
-
-/// PORT-STUB: minimal `world` shim, extracted from `src/world/root.zig`'s
-/// re-exports of `block.zig` and `map.zig`. `MapColor` keeps the `enum(u4)`
-/// backing values and the vanilla RGB palette; `Marker` keeps the four wire
-/// fields.
-pub mod world {
-    pub mod block {
-        #[repr(u8)]
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub enum MapColor {
-            Air = 0,
-            Grass = 1,
-            Sand = 2,
-            Cloth = 3,
-            Tnt = 4,
-            Ice = 5,
-            Iron = 6,
-            Foliage = 7,
-            Snow = 8,
-            Clay = 9,
-            Dirt = 10,
-            Stone = 11,
-            Water = 12,
-            Wood = 13,
-        }
-
-        impl MapColor {
-            /// `@fromBackingInt(@intCast(tone))`: the cast to the `u4` backing
-            /// type and the enum validity check both trap on bad values, which
-            /// `panic!` mirrors.
-            pub fn from_backing_int(value: u8) -> MapColor {
-                match value {
-                    0 => MapColor::Air,
-                    1 => MapColor::Grass,
-                    2 => MapColor::Sand,
-                    3 => MapColor::Cloth,
-                    4 => MapColor::Tnt,
-                    5 => MapColor::Ice,
-                    6 => MapColor::Iron,
-                    7 => MapColor::Foliage,
-                    8 => MapColor::Snow,
-                    9 => MapColor::Clay,
-                    10 => MapColor::Dirt,
-                    11 => MapColor::Stone,
-                    12 => MapColor::Water,
-                    13 => MapColor::Wood,
-                    _ => panic!("invalid enum value"),
-                }
-            }
-
-            pub fn rgb(self) -> u32 {
-                match self {
-                    MapColor::Air => 0,
-                    MapColor::Grass => 8368696,
-                    MapColor::Sand => 16247203,
-                    MapColor::Cloth => 10987431,
-                    MapColor::Tnt => 16711680,
-                    MapColor::Ice => 10526975,
-                    MapColor::Iron => 10987431,
-                    MapColor::Foliage => 31744,
-                    MapColor::Snow => 16777215,
-                    MapColor::Clay => 10791096,
-                    MapColor::Dirt => 12020271,
-                    MapColor::Stone => 7368816,
-                    MapColor::Water => 4210943,
-                    MapColor::Wood => 6837042,
-                }
-            }
-        }
-    }
-
-    pub mod map {
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub struct Marker {
-            pub icon: u8,
-            pub x: i8,
-            pub z: i8,
-            pub rotation: u8,
-        }
-    }
-}
-
-/// PORT-STUB: minimal `anaglyph` shim, extracted from
-/// `src/render/anaglyph.zig`. `map_render.zig` only calls `tint`; the pass and
-/// GL masking helpers are not needed here.
-pub mod anaglyph {
-    pub fn tint(enabled: bool, rgb: [u8; 3]) -> [u8; 3] {
-        if !enabled {
-            return rgb;
-        }
-        let r = u32::from(rgb[0]);
-        let g = u32::from(rgb[1]);
-        let b = u32::from(rgb[2]);
-        [
-            ((r * 30 + g * 59 + b * 11) / 100) as u8,
-            ((r * 30 + g * 70) / 100) as u8,
-            ((r * 30 + b * 70) / 100) as u8,
-        ]
-    }
-}
-
-/// PORT-STUB: minimal `Font` shim, extracted from `src/render/Font.zig`.
-/// `map_render.zig` reads the glyph atlas UVs, the glyph draw size and each
-/// glyph's advance; the atlas texture and loading code are not needed.
-pub mod font {
-    pub const GLYPH_SIZE: f32 = 8.0;
-    pub const GLYPH_DRAW_SIZE: f32 = 7.99;
-    pub const TEXTURE_SIZE: f32 = 128.0;
-    const COLS_PER_ROW: u8 = 16;
-
-    /// `Atlas.Uv`.
-    #[derive(Clone, Copy, Debug, Default, PartialEq)]
-    pub struct Uv {
-        pub u0: f32,
-        pub v0: f32,
-        pub u1: f32,
-        pub v1: f32,
-    }
-
-    pub fn glyph_uv(c: u8) -> Uv {
-        let col = f32::from(c % COLS_PER_ROW);
-        let row = f32::from(c / COLS_PER_ROW);
-        Uv {
-            u0: col * GLYPH_SIZE / TEXTURE_SIZE,
-            v0: row * GLYPH_SIZE / TEXTURE_SIZE,
-            u1: (col * GLYPH_SIZE + GLYPH_DRAW_SIZE) / TEXTURE_SIZE,
-            v1: (row * GLYPH_SIZE + GLYPH_DRAW_SIZE) / TEXTURE_SIZE,
-        }
-    }
-
-    pub trait Font {
-        fn char_width(&self, c: u8) -> u8;
-    }
-}
-
-/// PORT-STUB: minimal `MeshBuilder` shim, extracted from
-/// `src/render/MeshBuilder.zig`. `map_render.zig` only appends quads; the real
-/// vertex/index port lives in `rosebed-render-core`, so this keeps the trait
-/// surface and a recording implementation for tests.
-pub mod mesh {
-    #[derive(Clone, Copy, Debug, PartialEq)]
-    pub struct Quad {
-        pub positions: [[f32; 3]; 4],
-        pub uvs: [[f32; 2]; 4],
-        pub color: [u8; 4],
-    }
-
-    pub trait MeshBuilder {
-        fn quad(&mut self, positions: [[f32; 3]; 4], uvs: [[f32; 2]; 4], color: [u8; 4]);
-    }
-
-    /// A `MeshBuilder` that just records the quads it is given.
-    #[derive(Default)]
-    pub struct QuadMesh {
-        pub quads: Vec<Quad>,
-    }
-
-    impl MeshBuilder for QuadMesh {
-        fn quad(&mut self, positions: [[f32; 3]; 4], uvs: [[f32; 2]; 4], color: [u8; 4]) {
-            self.quads.push(Quad {
-                positions,
-                uvs,
-                color,
-            });
-        }
-    }
-}
-
-use mesh::MeshBuilder;
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rosebed_gl::{GLbitfield, GLboolean, GLenum, GLfloat, NullGl};
+
+    /// The quad shape the ported append helpers produce, rebuilt from the
+    /// [`MeshBuilder`]'s vertices so the original assertions still read the
+    /// same fields.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    struct Quad {
+        positions: [[f32; 3]; 4],
+        uvs: [[f32; 2]; 4],
+        color: [u8; 4],
+    }
+
+    struct Recorded {
+        quads: Vec<Quad>,
+    }
+
+    /// Every append helper emits whole 4-vertex quads, so chunking the vertex
+    /// list recovers them.
+    fn recorded(mesh: &MeshBuilder) -> Recorded {
+        Recorded {
+            quads: mesh
+                .vertices
+                .chunks_exact(4)
+                .map(|vertices| Quad {
+                    positions: std::array::from_fn(|index| {
+                        let vertex = vertices[index];
+                        [vertex.x, vertex.y, vertex.z]
+                    }),
+                    uvs: std::array::from_fn(|index| {
+                        let vertex = vertices[index];
+                        [vertex.u, vertex.v]
+                    }),
+                    color: vertices[0].color,
+                })
+                .collect(),
+        }
+    }
 
     #[derive(Debug, PartialEq)]
     enum Call {
-        GenTextures(i32),
-        BindTexture(u32, u32),
-        TexParameteri(u32, u32, i32),
+        GenTextures(GLsizei),
+        BindTexture(GLenum, GLuint),
+        TexParameteri(GLenum, GLenum, GLenum),
         TexImage2D {
-            target: u32,
-            level: i32,
-            internalformat: i32,
-            width: i32,
-            height: i32,
-            border: i32,
-            format: u32,
-            ty: u32,
+            target: GLenum,
+            level: GLint,
+            internalformat: GLenum,
+            width: GLsizei,
+            height: GLsizei,
+            border: GLint,
+            format: GLenum,
+            ty: GLenum,
             pixels: Option<usize>,
         },
-        DeleteTextures(Vec<u32>),
-        PixelStorei(u32, i32),
+        DeleteTextures(Vec<GLuint>),
+        PixelStorei(GLenum, GLint),
         TexSubImage2D {
-            target: u32,
-            level: i32,
-            xoffset: i32,
-            yoffset: i32,
-            width: i32,
-            height: i32,
-            format: u32,
-            ty: u32,
+            target: GLenum,
+            level: GLint,
+            xoffset: GLint,
+            yoffset: GLint,
+            width: GLsizei,
+            height: GLsizei,
+            format: GLenum,
+            ty: GLenum,
             pixels: usize,
         },
     }
 
+    /// Records the GL calls the map renderer makes and delegates everything
+    /// else to [`NullGl`].
     #[derive(Default)]
     struct MockGl {
+        null: NullGl,
         calls: Vec<Call>,
-        next_texture: gl::GlUint,
+        next_texture: GLuint,
     }
 
-    impl gl::Gl for MockGl {
-        fn gen_textures(&mut self, n: gl::GlSizei, textures: &mut [gl::GlUint]) {
-            self.calls.push(Call::GenTextures(n));
+    impl Gl for MockGl {
+        fn gen_textures(&mut self, textures: &mut [GLuint]) {
+            self.calls
+                .push(Call::GenTextures(textures.len() as GLsizei));
             for texture in textures {
                 self.next_texture += 1;
                 *texture = self.next_texture;
             }
         }
 
-        fn bind_texture(&mut self, target: gl::GlEnum, texture: gl::GlUint) {
+        fn bind_texture(&mut self, target: GLenum, texture: GLuint) {
             self.calls.push(Call::BindTexture(target, texture));
         }
 
-        fn tex_parameteri(&mut self, target: gl::GlEnum, pname: gl::GlEnum, param: gl::GlInt) {
-            self.calls.push(Call::TexParameteri(target, pname, param));
+        fn tex_parameter_i(&mut self, target: GLenum, pname: GLenum, param: GLint) {
+            self.calls
+                .push(Call::TexParameteri(target, pname, param as GLenum));
         }
 
         fn tex_image_2d(
             &mut self,
-            target: gl::GlEnum,
-            level: gl::GlInt,
-            internalformat: gl::GlInt,
-            width: gl::GlSizei,
-            height: gl::GlSizei,
-            border: gl::GlInt,
-            format: gl::GlEnum,
-            ty: gl::GlEnum,
+            target: GLenum,
+            level: GLint,
+            internal_format: GLint,
+            width: GLsizei,
+            height: GLsizei,
+            border: GLint,
+            format: GLenum,
+            ty: GLenum,
             pixels: Option<&[u8]>,
         ) {
             self.calls.push(Call::TexImage2D {
                 target,
                 level,
-                internalformat,
+                internalformat: internal_format as GLenum,
                 width,
                 height,
                 border,
@@ -618,38 +467,234 @@ mod tests {
             });
         }
 
-        fn delete_textures(&mut self, n: gl::GlSizei, textures: &[gl::GlUint]) {
-            assert_eq!(n as usize, textures.len());
+        fn delete_textures(&mut self, textures: &[GLuint]) {
             self.calls.push(Call::DeleteTextures(textures.to_vec()));
         }
 
-        fn pixel_storei(&mut self, pname: gl::GlEnum, param: gl::GlInt) {
+        fn pixel_store_i(&mut self, pname: GLenum, param: GLint) {
             self.calls.push(Call::PixelStorei(pname, param));
         }
 
         fn tex_sub_image_2d(
             &mut self,
-            target: gl::GlEnum,
-            level: gl::GlInt,
-            xoffset: gl::GlInt,
-            yoffset: gl::GlInt,
-            width: gl::GlSizei,
-            height: gl::GlSizei,
-            format: gl::GlEnum,
-            ty: gl::GlEnum,
+            target: GLenum,
+            level: GLint,
+            x_offset: GLint,
+            y_offset: GLint,
+            width: GLsizei,
+            height: GLsizei,
+            format: GLenum,
+            ty: GLenum,
             pixels: &[u8],
         ) {
             self.calls.push(Call::TexSubImage2D {
                 target,
                 level,
-                xoffset,
-                yoffset,
+                xoffset: x_offset,
+                yoffset: y_offset,
                 width,
                 height,
                 format,
                 ty,
                 pixels: pixels.len(),
             });
+        }
+
+        // --- everything the map renderer never calls: forward to NullGl ---
+        fn enable(&mut self, cap: GLenum) {
+            self.null.enable(cap)
+        }
+        fn disable(&mut self, cap: GLenum) {
+            self.null.disable(cap)
+        }
+        fn blend_func(&mut self, sfactor: GLenum, dfactor: GLenum) {
+            self.null.blend_func(sfactor, dfactor)
+        }
+        fn depth_func(&mut self, func: GLenum) {
+            self.null.depth_func(func)
+        }
+        fn depth_mask(&mut self, flag: GLboolean) {
+            self.null.depth_mask(flag)
+        }
+        fn color_mask(
+            &mut self,
+            red: GLboolean,
+            green: GLboolean,
+            blue: GLboolean,
+            alpha: GLboolean,
+        ) {
+            self.null.color_mask(red, green, blue, alpha)
+        }
+        fn line_width(&mut self, width: GLfloat) {
+            self.null.line_width(width)
+        }
+        fn polygon_offset(&mut self, factor: GLfloat, units: GLfloat) {
+            self.null.polygon_offset(factor, units)
+        }
+        fn scissor(&mut self, x: GLint, y: GLint, width: GLsizei, height: GLsizei) {
+            self.null.scissor(x, y, width, height)
+        }
+        fn viewport(&mut self, x: GLint, y: GLint, width: GLsizei, height: GLsizei) {
+            self.null.viewport(x, y, width, height)
+        }
+        fn clear_color(&mut self, red: GLfloat, green: GLfloat, blue: GLfloat, alpha: GLfloat) {
+            self.null.clear_color(red, green, blue, alpha)
+        }
+        fn clear(&mut self, mask: GLbitfield) {
+            self.null.clear(mask)
+        }
+        fn active_texture(&mut self, texture: GLenum) {
+            self.null.active_texture(texture)
+        }
+        fn tex_parameter_f(&mut self, target: GLenum, pname: GLenum, param: GLfloat) {
+            self.null.tex_parameter_f(target, pname, param)
+        }
+        fn read_pixels(
+            &mut self,
+            x: GLint,
+            y: GLint,
+            width: GLsizei,
+            height: GLsizei,
+            format: GLenum,
+            ty: GLenum,
+            pixels: &mut [u8],
+        ) {
+            self.null
+                .read_pixels(x, y, width, height, format, ty, pixels)
+        }
+        fn gen_buffers(&mut self, buffers: &mut [GLuint]) {
+            self.null.gen_buffers(buffers)
+        }
+        fn delete_buffers(&mut self, buffers: &[GLuint]) {
+            self.null.delete_buffers(buffers)
+        }
+        fn bind_buffer(&mut self, target: GLenum, buffer: GLuint) {
+            self.null.bind_buffer(target, buffer)
+        }
+        fn buffer_data(&mut self, target: GLenum, data: &[u8], usage: GLenum) {
+            self.null.buffer_data(target, data, usage)
+        }
+        fn gen_vertex_arrays(&mut self, arrays: &mut [GLuint]) {
+            self.null.gen_vertex_arrays(arrays)
+        }
+        fn delete_vertex_arrays(&mut self, arrays: &[GLuint]) {
+            self.null.delete_vertex_arrays(arrays)
+        }
+        fn bind_vertex_array(&mut self, array: GLuint) {
+            self.null.bind_vertex_array(array)
+        }
+        fn enable_vertex_attrib_array(&mut self, index: GLuint) {
+            self.null.enable_vertex_attrib_array(index)
+        }
+        fn vertex_attrib_pointer(
+            &mut self,
+            index: GLuint,
+            size: GLint,
+            ty: GLenum,
+            normalized: GLboolean,
+            stride: GLsizei,
+            offset: usize,
+        ) {
+            self.null
+                .vertex_attrib_pointer(index, size, ty, normalized, stride, offset)
+        }
+        fn draw_elements(&mut self, mode: GLenum, count: GLsizei, ty: GLenum, offset: usize) {
+            self.null.draw_elements(mode, count, ty, offset)
+        }
+        fn gen_queries(&mut self, ids: &mut [GLuint]) {
+            self.null.gen_queries(ids)
+        }
+        fn delete_queries(&mut self, ids: &[GLuint]) {
+            self.null.delete_queries(ids)
+        }
+        fn begin_query(&mut self, target: GLenum, id: GLuint) {
+            self.null.begin_query(target, id)
+        }
+        fn end_query(&mut self, target: GLenum) {
+            self.null.end_query(target)
+        }
+        fn get_query_object_uiv(&mut self, id: GLuint, pname: GLenum, params: &mut GLuint) {
+            self.null.get_query_object_uiv(id, pname, params)
+        }
+        fn create_shader(&mut self, kind: GLenum) -> GLuint {
+            self.null.create_shader(kind)
+        }
+        fn shader_source(&mut self, shader: GLuint, source: &str) {
+            self.null.shader_source(shader, source)
+        }
+        fn compile_shader(&mut self, shader: GLuint) {
+            self.null.compile_shader(shader)
+        }
+        fn get_shader_iv(&mut self, shader: GLuint, pname: GLenum, params: &mut GLint) {
+            self.null.get_shader_iv(shader, pname, params)
+        }
+        fn get_shader_info_log(&mut self, shader: GLuint, log: &mut [u8]) -> GLsizei {
+            self.null.get_shader_info_log(shader, log)
+        }
+        fn delete_shader(&mut self, shader: GLuint) {
+            self.null.delete_shader(shader)
+        }
+        fn create_program(&mut self) -> GLuint {
+            self.null.create_program()
+        }
+        fn attach_shader(&mut self, program: GLuint, shader: GLuint) {
+            self.null.attach_shader(program, shader)
+        }
+        fn link_program(&mut self, program: GLuint) {
+            self.null.link_program(program)
+        }
+        fn get_program_iv(&mut self, program: GLuint, pname: GLenum, params: &mut GLint) {
+            self.null.get_program_iv(program, pname, params)
+        }
+        fn get_program_info_log(&mut self, program: GLuint, log: &mut [u8]) -> GLsizei {
+            self.null.get_program_info_log(program, log)
+        }
+        fn get_uniform_location(&mut self, program: GLuint, name: &str) -> GLint {
+            self.null.get_uniform_location(program, name)
+        }
+        fn use_program(&mut self, program: GLuint) {
+            self.null.use_program(program)
+        }
+        fn delete_program(&mut self, program: GLuint) {
+            self.null.delete_program(program)
+        }
+        fn uniform_1f(&mut self, location: GLint, v0: GLfloat) {
+            self.null.uniform_1f(location, v0)
+        }
+        fn uniform_1i(&mut self, location: GLint, v0: GLint) {
+            self.null.uniform_1i(location, v0)
+        }
+        fn uniform_3f(&mut self, location: GLint, v0: GLfloat, v1: GLfloat, v2: GLfloat) {
+            self.null.uniform_3f(location, v0, v1, v2)
+        }
+        fn uniform_4f(
+            &mut self,
+            location: GLint,
+            v0: GLfloat,
+            v1: GLfloat,
+            v2: GLfloat,
+            v3: GLfloat,
+        ) {
+            self.null.uniform_4f(location, v0, v1, v2, v3)
+        }
+        fn uniform_matrix_4fv(
+            &mut self,
+            location: GLint,
+            count: GLsizei,
+            transpose: GLboolean,
+            value: &[GLfloat],
+        ) {
+            self.null
+                .uniform_matrix_4fv(location, count, transpose, value)
+        }
+        fn get_integerv(&mut self, pname: GLenum, data: &mut [GLint]) {
+            self.null.get_integerv(pname, data)
+        }
+        fn get_floatv(&mut self, pname: GLenum, data: &mut [GLfloat]) {
+            self.null.get_floatv(pname, data)
+        }
+        fn get_string_i(&mut self, name: GLenum, index: GLuint) -> Option<String> {
+            self.null.get_string_i(name, index)
         }
     }
 
@@ -757,12 +802,13 @@ mod tests {
 
     #[test]
     fn append_background_quads_the_margin_around_the_face() {
-        let mut mesh = mesh::QuadMesh::default();
+        let mut mesh = MeshBuilder::default();
         append_background(&mut mesh);
+        let mesh = recorded(&mesh);
 
         assert_eq!(
             mesh.quads,
-            vec![mesh::Quad {
+            vec![Quad {
                 positions: [
                     [-7.0, 135.0, 0.0],
                     [135.0, 135.0, 0.0],
@@ -777,12 +823,13 @@ mod tests {
 
     #[test]
     fn append_face_quads_the_face_at_the_face_depth() {
-        let mut mesh = mesh::QuadMesh::default();
+        let mut mesh = MeshBuilder::default();
         append_face(&mut mesh);
+        let mesh = recorded(&mesh);
 
         assert_eq!(
             mesh.quads,
-            vec![mesh::Quad {
+            vec![Quad {
                 positions: [
                     [0.0, 128.0, FACE_DEPTH],
                     [128.0, 128.0, FACE_DEPTH],
@@ -797,16 +844,17 @@ mod tests {
 
     #[test]
     fn append_markers_centres_rotates_and_atlases_each_icon() {
-        let mut mesh = mesh::QuadMesh::default();
+        let mut mesh = MeshBuilder::default();
         append_markers(
             &mut mesh,
-            &[world::map::Marker {
+            &[Marker {
                 icon: 5,
                 x: 2,
                 z: -4,
                 rotation: 4,
             }],
         );
+        let mesh = recorded(&mesh);
 
         assert_eq!(mesh.quads.len(), 1);
         let quad = mesh.quads[0];
@@ -831,21 +879,23 @@ mod tests {
         assert_eq!(quad.color, WHITE);
     }
 
-    struct FixedFont;
-
-    impl font::Font for FixedFont {
-        fn char_width(&self, c: u8) -> u8 {
-            if c == b' ' { 3 } else { 5 }
+    fn fixed_font() -> Font {
+        let mut char_width = [5u8; 256];
+        char_width[usize::from(b' ')] = 3;
+        Font {
+            texture: 0,
+            char_width,
         }
     }
 
     #[test]
     fn append_label_advances_by_each_glyphs_width() {
-        let mut mesh = mesh::QuadMesh::default();
-        append_label(&mut mesh, &FixedFont, b"a b");
+        let mut mesh = MeshBuilder::default();
+        append_label(&mut mesh, &fixed_font(), b"a b");
+        let mesh = recorded(&mesh);
 
         assert_eq!(mesh.quads.len(), 3);
-        let first = font::glyph_uv(b'a');
+        let first = Font::glyph_uv(b'a');
         assert_eq!(
             mesh.quads[0].uvs,
             [
