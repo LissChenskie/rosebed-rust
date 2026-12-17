@@ -14815,40 +14815,6 @@ fn slot_paint_frame(app_state: &mut AppState) -> Result<()> {
     open_container_click_at(app_state, game::Click::right)
 }
 
-/// Temporary instrumentation: the first input events of a process, so a dead
-/// touch path is visible in logcat.
-fn log_input_event(event: &sdl3::events::Event) {
-    use std::sync::atomic::{AtomicU32, Ordering};
-    static EVENTS: AtomicU32 = AtomicU32::new(0);
-    if EVENTS.load(Ordering::Relaxed) >= 40 {
-        return;
-    }
-    let line = match event {
-        sdl3::events::Event::FingerDown(f) => {
-            format!("input finger down {:.3},{:.3} id={}", f.x, f.y, f.finger_id)
-        }
-        sdl3::events::Event::FingerUp(f) => {
-            format!("input finger up {:.3},{:.3} id={}", f.x, f.y, f.finger_id)
-        }
-        sdl3::events::Event::FingerMotion(f) => format!(
-            "input finger motion {:.3},{:.3} d={:.3},{:.3} id={}",
-            f.x, f.y, f.dx, f.dy, f.finger_id
-        ),
-        sdl3::events::Event::MouseButtonDown(m) => {
-            format!("input mouse down {:?} at {:.1},{:.1}", m.button, m.x, m.y)
-        }
-        sdl3::events::Event::MouseButtonUp(m) => {
-            format!("input mouse up {:?} at {:.1},{:.1}", m.button, m.x, m.y)
-        }
-        sdl3::events::Event::MouseMotion(m) => {
-            format!("input mouse motion at {:.1},{:.1}", m.x, m.y)
-        }
-        _ => return,
-    };
-    EVENTS.fetch_add(1, Ordering::Relaxed);
-    log_line(&format!("rosebed: {line}"));
-}
-
 fn dispatch(
     app_state: &mut AppState,
     curr_event: sdl3::events::Event,
@@ -14857,7 +14823,6 @@ fn dispatch(
     if TOUCH_UI {
         back_as_escape(&mut current);
     }
-    log_input_event(&current);
     match current {
         sdl3::events::Event::Quit | sdl3::events::Event::Terminating => {
             return Ok(sdl3::AppResult::Success)
@@ -15110,16 +15075,11 @@ fn dispatch(
                     achievements_click(app_state)?;
                 } else if app_state.screen == Screen::title {
                     let gui = gui_size(app_state);
-                    let action = render::screen::title::actionAt(
+                    if let Some(action) = render::screen::title::actionAt(
                         app_state.mouse_x,
                         app_state.mouse_y,
                         gui,
-                    );
-                    log_line(&format!(
-                        "rosebed: title click at {:.1},{:.1} -> {:?}",
-                        app_state.mouse_x, app_state.mouse_y, action
-                    ));
-                    if let Some(action) = action {
+                    ) {
                         click_sound(app_state);
                         match action {
                             render::screen::title::Action::singleplayer => {
