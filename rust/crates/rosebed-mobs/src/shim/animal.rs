@@ -1,11 +1,10 @@
 //! PORT-STUB: adapter for `src/game/entity/Animal.zig`.
 //!
-//! `rosebed-animal` cannot back this crate's `Animal`: its type is bound to
-//! that crate's own internal `world`, `entity` and `pathfinder` shims
-//! (`canSpawnHere`, `hurt`, `playLivingSound` and `pathMob` all take or return
-//! those types), it is neither `Clone` nor `Debug`, and its `base` is not
-//! `rosebed-entity`'s `Entity`. Adopting it would fork the world/entity types
-//! this crate has consolidated on.
+//! `rosebed-animal` is the real port, but it depends on `rosebed-mobs` (for
+//! the mob ids and metadata it registers), so this crate cannot depend back on
+//! it without a dependency cycle. Its `Animal` is also neither `Clone` nor
+//! `Debug`, which the spawner's mob values need, and its hooks are typed over
+//! its own `Players`/`Path` surface rather than this crate's.
 //!
 //! Keeps the base mob state the three ported files touch, `Players` (ported
 //! exactly, since the spawner distances depend on it) and the base

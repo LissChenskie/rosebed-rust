@@ -725,6 +725,7 @@ dependencies = [
  "rosebed-core",
  "rosebed-entity",
  "rosebed-entity-fx",
+ "rosebed-game-physics",
  "rosebed-light",
  "rosebed-net",
  "rosebed-player",
@@ -963,8 +964,17 @@ dependencies = [
 name = "rosebed-screens-simple"
 version = "0.1.0"
 dependencies = [
+ "rosebed-atlas",
+ "rosebed-block",
  "rosebed-core",
+ "rosebed-font",
+ "rosebed-gl",
+ "rosebed-gui",
+ "rosebed-held-item",
  "rosebed-render-core",
+ "rosebed-render-gl",
+ "rosebed-textures",
+ "rosebed-tiles",
 ]
 
 [[package]]

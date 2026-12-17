@@ -1,10 +1,12 @@
 //! PORT-STUB: adapter for `src/game/Entities.zig`.
 //!
-//! `rosebed-entities` only depends on `rosebed-core` and keeps its own local
-//! `Animal`/mob-registry shims, so its `Entities` cannot hold this crate's
-//! `Animal` values without forking the mob types. This keeps the mob list (a
-//! type id next to an erased `*mut Animal`, exactly like the Zig original), the
-//! particle list and the operations the three ported files call.
+//! `rosebed-entities` is the real port, but it depends on `rosebed-mobs`
+//! (directly and through `rosebed-animal`/`rosebed-animals`/the monster
+//! crates), so this crate cannot depend back on it without a dependency cycle.
+//! Its `Entities` also stores that stack's own shim `Animal` values, not this
+//! crate's. This keeps the mob list (a type id next to an erased `*mut Animal`,
+//! exactly like the Zig original), the particle list and the operations the
+//! three ported files call.
 
 use std::marker::PhantomData;
 use std::ops::{Deref, DerefMut};

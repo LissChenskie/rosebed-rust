@@ -1,13 +1,16 @@
 //! PORT-STUB: adapter for the 14 mob types `src/game/mob.zig` registers in
 //! `src/game/entity/`.
 //!
-//! The workspace's concrete mob crates (`rosebed-animals`, `rosebed-monsters`,
-//! ...) embed their own shim `Animal`/`World` instead of this crate's
-//! consolidated types, so adopting them would fork the entity model. Each
-//! module here keeps the surface the three ported files use: the mob's
-//! `spawn`/`init` constructor, `canSpawnHere`, the state fields the tests read
-//! and a `MOB_TYPE` registry entry. The full AI, drops and NBT round trips are
-//! not ported here.
+//! `rosebed-animals` (passive mobs) and `rosebed-monsters-rare` (Ghast, Giant,
+//! PigZombie, Slime, Squid, Wolf) are the real ports, but both depend on
+//! `rosebed-mobs`, so adopting them here would be a dependency cycle.
+//! `rosebed-monsters` (Creeper, Skeleton, Spider, Zombie) is not cyclic, but
+//! its mobs are built on its own local `Animal` and a trait-object `mob::Type`
+//! table, so its `MOB_TYPE` entries cannot fill this crate's function-pointer
+//! registry without forking the entity model. Each module here keeps the
+//! surface the three ported files use: the mob's `spawn`/`init` constructor,
+//! `canSpawnHere`, the state fields the tests read and a `MOB_TYPE` registry
+//! entry. The full AI, drops and NBT round trips are not ported here.
 
 use rosebed_core::math::util::floor_double;
 use rosebed_core::math::Vec3;
