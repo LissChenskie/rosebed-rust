@@ -527,6 +527,7 @@ dependencies = [
  "rosebed-assets",
  "rosebed-block",
  "rosebed-chunk",
+ "rosebed-chunk-view",
  "rosebed-core",
  "rosebed-entity-nbt",
  "rosebed-item",
@@ -599,18 +600,20 @@ dependencies = [
  "rosebed-chunk",
  "rosebed-core",
  "rosebed-item",
- "rosebed-light",
 ]
 
 [[package]]
 name = "rosebed-chat-hud"
 version = "0.1.0"
 dependencies = [
+ "rosebed-achievements",
+ "rosebed-atlas",
  "rosebed-core",
  "rosebed-font",
  "rosebed-gl",
  "rosebed-gui",
  "rosebed-inventory",
+ "rosebed-player",
  "rosebed-render-core",
  "rosebed-render-gl",
 ]
@@ -669,6 +672,7 @@ name = "rosebed-client"
 version = "0.1.0"
 dependencies = [
  "rosebed-client-app",
+ "rosebed-client-main",
  "rosebed-sdl3",
 ]
 
@@ -795,6 +799,7 @@ dependencies = [
  "rosebed-entities-misc",
  "rosebed-entity",
  "rosebed-entity-fx",
+ "rosebed-entity-nbt",
  "rosebed-game-physics",
  "rosebed-inventory",
  "rosebed-item",
@@ -966,6 +971,8 @@ dependencies = [
  "rosebed-item",
  "rosebed-map",
  "rosebed-net",
+ "rosebed-tiles",
+ "rosebed-world",
 ]
 
 [[package]]
@@ -1002,7 +1009,6 @@ dependencies = [
 name = "rosebed-item"
 version = "0.1.0"
 dependencies = [
- "rosebed-block",
  "rosebed-core",
 ]
 
@@ -1091,6 +1097,7 @@ dependencies = [
  "rosebed-game-physics",
  "rosebed-light",
  "rosebed-net",
+ "rosebed-pathfinder",
  "rosebed-player",
  "rosebed-world",
  "rosebed-worldgen",
@@ -1124,8 +1131,11 @@ dependencies = [
  "rosebed-entity-nbt",
  "rosebed-game-physics",
  "rosebed-gameplay",
+ "rosebed-item",
  "rosebed-light",
  "rosebed-net",
+ "rosebed-pathfinder",
+ "rosebed-player",
  "rosebed-world",
 ]
 
@@ -1134,6 +1144,7 @@ name = "rosebed-monsters-rare"
 version = "0.1.0"
 dependencies = [
  "rosebed-animal",
+ "rosebed-animals",
  "rosebed-assets",
  "rosebed-block",
  "rosebed-chunk",
@@ -1236,6 +1247,8 @@ name = "rosebed-redstone"
 version = "0.1.0"
 dependencies = [
  "rosebed-assets",
+ "rosebed-block",
+ "rosebed-chunk",
  "rosebed-core",
 ]
 
@@ -1252,6 +1265,7 @@ dependencies = [
  "rosebed-entities-misc",
  "rosebed-entity",
  "rosebed-entity-fx",
+ "rosebed-game-physics",
  "rosebed-gameplay",
  "rosebed-inventory",
  "rosebed-item",
@@ -1409,7 +1423,6 @@ dependencies = [
  "rosebed-net",
  "rosebed-player",
  "rosebed-stats",
- "rosebed-terrain",
  "rosebed-tiles",
  "rosebed-world",
  "rosebed-worldgen",

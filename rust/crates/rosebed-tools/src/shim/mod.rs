@@ -1,6 +1,7 @@
-//! Local stand-ins for the facilities the tools use that have no Rust std
-//! equivalent (or that belong to rosebed subsystems not ported yet). Every
-//! item is marked `PORT-STUB` at its definition and listed in the port report.
+//! Local helpers for the facilities the tools use that Rust's std does not
+//! provide (or that belong to rosebed subsystems not ported yet). The HTTP,
+//! JSON, ZIP and hash modules wrap well-known crates; `delete_tree` mirrors
+//! `std.Io.Dir.deleteTree`.
 
 use std::fs;
 use std::io;

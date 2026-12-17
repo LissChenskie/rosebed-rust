@@ -5,14 +5,13 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::fs::{self, File};
-use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 use crate::shim::delete_tree;
 use crate::shim::hash::sha1_hex;
 use crate::shim::http::{self, Client};
 use crate::shim::json;
-use crate::shim::zip::{self, ExtractOptions, MAX_PATH_BYTES};
+use crate::shim::zip;
 
 const VERSION_ID: &str = "b1.7.3";
 const MANIFEST_URL: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
@@ -73,11 +72,11 @@ impl std::error::Error for Error {}
 fn find_version_url(manifest_json: &[u8]) -> Result<String, Error> {
     let parsed = json::parse(manifest_json)?;
 
-    let versions = parsed.get("versions").unwrap().array().unwrap();
+    let versions = parsed.get("versions").unwrap().as_array().unwrap();
     for v in versions {
-        let id = v.get("id").unwrap().string().unwrap();
+        let id = v.get("id").unwrap().as_str().unwrap();
         if id == VERSION_ID {
-            return Ok(v.get("url").unwrap().string().unwrap().to_string());
+            return Ok(v.get("url").unwrap().as_str().unwrap().to_string());
         }
     }
     Err(Error::VersionNotFound)
@@ -97,8 +96,8 @@ fn find_client_download(version_json: &[u8]) -> Result<ClientDownload, Error> {
         .get("client")
         .unwrap();
     Ok(ClientDownload {
-        url: client_obj.get("url").unwrap().string().unwrap().to_string(),
-        sha1: client_obj.get("sha1").unwrap().string().unwrap().to_string(),
+        url: client_obj.get("url").unwrap().as_str().unwrap().to_string(),
+        sha1: client_obj.get("sha1").unwrap().as_str().unwrap().to_string(),
     })
 }
 
@@ -106,7 +105,7 @@ fn find_asset_index_url(version_json: &[u8]) -> Result<String, Error> {
     let parsed = json::parse(version_json)?;
 
     let index_obj = parsed.get("assetIndex").unwrap();
-    Ok(index_obj.get("url").unwrap().string().unwrap().to_string())
+    Ok(index_obj.get("url").unwrap().as_str().unwrap().to_string())
 }
 
 #[derive(Clone, Debug)]
@@ -143,7 +142,7 @@ fn find_resources(index_json: &[u8]) -> Result<Vec<Resource>, Error> {
 
     let mut list: Vec<Resource> = Vec::new();
 
-    let objects = parsed.get("objects").unwrap().object().unwrap();
+    let objects = parsed.get("objects").unwrap().as_object().unwrap();
     for (path, value) in objects {
         if !path.ends_with(".ogg") {
             continue;
@@ -156,8 +155,8 @@ fn find_resources(index_json: &[u8]) -> Result<Vec<Resource>, Error> {
         }
         list.push(Resource {
             path: path.clone(),
-            hash: value.get("hash").unwrap().string().unwrap().to_string(),
-            size: value.get("size").unwrap().integer().unwrap() as u64,
+            hash: value.get("hash").unwrap().as_str().unwrap().to_string(),
+            size: value.get("size").unwrap().as_i64().unwrap() as u64,
             pool,
         });
     }
@@ -506,27 +505,17 @@ pub fn main(args: &[String]) -> Result<(), Error> {
     let mut jar_file = File::open(&jar_path)?;
 
     let mut names: Vec<String> = Vec::new();
-    let mut iter = zip::Iterator::init(&mut jar_file)?;
-    let mut filename_buf = [0u8; MAX_PATH_BYTES];
-    while let Some(entry) = iter.next() {
-        let filename_len = entry.filename_len;
-        jar_file.seek(SeekFrom::Start(
-            entry.header_zip_offset + zip::CENTRAL_DIRECTORY_FILE_HEADER_SIZE,
-        ))?;
-        jar_file.read_exact(&mut filename_buf[..filename_len])?;
-        let name = String::from_utf8_lossy(&filename_buf[..filename_len]).into_owned();
+    let mut archive = zip::Archive::init(&mut jar_file)?;
+    for index in 0..archive.len() {
+        let name = archive.name(index)?;
         if name.ends_with(".class") {
             continue;
         }
 
         names.push(name);
-        entry.extract(
-            &mut jar_file,
-            ExtractOptions {},
-            &mut filename_buf,
-            Path::new(DEST_DIR),
-        )?;
+        archive.extract(index, Path::new(DEST_DIR))?;
     }
+    drop(archive);
     fs::remove_file(&jar_path)?;
 
     let index_url = find_asset_index_url(&version_body)?;

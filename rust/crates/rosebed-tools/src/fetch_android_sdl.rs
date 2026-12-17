@@ -4,12 +4,11 @@
 //! destination directory.
 
 use std::fs::{self, File};
-use std::io::{Read, Seek, SeekFrom};
 
+use crate::shim::delete_tree;
 use crate::shim::hash::sha256_hex;
 use crate::shim::http::{self, Client};
-use crate::shim::zip::{self, ExtractOptions, MAX_PATH_BYTES};
-use crate::shim::delete_tree;
+use crate::shim::zip;
 
 // PORT-STUB note: the Zig file composes this into `archive_url`/`aar_name` at
 // comptime; Rust const strings cannot concatenate, so the URL and AAR name
@@ -76,21 +75,15 @@ fn extract_into(
     dest: &std::path::Path,
     filter: Option<fn(&str) -> bool>,
 ) -> Result<(), Error> {
-    let mut iter = zip::Iterator::init(file)?;
-    let mut filename_buffer = [0u8; MAX_PATH_BYTES];
-    while let Some(entry) = iter.next() {
-        let filename_len = entry.filename_len;
-        file.seek(SeekFrom::Start(
-            entry.header_zip_offset + zip::CENTRAL_DIRECTORY_FILE_HEADER_SIZE,
-        ))?;
-        file.read_exact(&mut filename_buffer[..filename_len])?;
+    let mut archive = zip::Archive::init(file)?;
+    for index in 0..archive.len() {
         if let Some(accept) = filter {
-            let name = String::from_utf8_lossy(&filename_buffer[..filename_len]);
+            let name = archive.name(index)?;
             if !accept(&name) {
                 continue;
             }
         }
-        entry.extract(file, ExtractOptions {}, &mut filename_buffer, dest)?;
+        archive.extract(index, dest)?;
     }
     Ok(())
 }
