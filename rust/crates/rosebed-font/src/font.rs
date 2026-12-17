@@ -1,72 +1,35 @@
 //! Port of `src/render/Font.zig`.
 //!
-//! The original talks to the generated `gl` OpenGL bindings and to `sdl3` for
-//! PNG decoding. Neither is ported yet, so the entry points the font actually
-//! calls sit behind the [`Gl`] and [`Sdl`]/[`Surface`] traits, keeping the same
-//! names in snake_case. `Atlas.Uv` and `anaglyph.pixels` are shimmed locally
-//! too.
+//! The GL entry points come from the workspace [`rosebed_gl`] crate, the glyph
+//! UVs from [`rosebed_atlas`] and the anaglyph tint from
+//! [`rosebed_weather_render`]. Decoding the PNG needs `rosebed-sdl3`'s surface
+//! handle, which is gated behind its `runtime` feature (it links native SDL3),
+//! so only that entry point stays a thin local adapter marked `PORT-STUB:`.
 
 use std::fmt;
 
-/// `gl.uint`: GLuint.
-pub type GlUint = u32;
-/// `gl.int`: GLint.
-pub type GlInt = i32;
-/// `gl.sizei`: GLsizei.
-pub type GlSizei = i32;
-/// `gl.@"enum"`: GLenum.
-pub type GlEnum = u32;
+use rosebed_gl::constants::{
+    CLAMP_TO_EDGE, NEAREST, RGBA, RGBA8, TEXTURE_2D, TEXTURE_MAG_FILTER, TEXTURE_MIN_FILTER,
+    TEXTURE_WRAP_S, TEXTURE_WRAP_T, UNSIGNED_BYTE,
+};
+use rosebed_gl::{Gl, GLint, GLsizei, GLuint};
+use rosebed_sdl3::surface::PixelFormat;
+use rosebed_weather_render::anaglyph;
 
-/// `gl.TEXTURE_2D`.
-pub const TEXTURE_2D: GlEnum = 0x0DE1;
-/// `gl.TEXTURE_MIN_FILTER`.
-pub const TEXTURE_MIN_FILTER: GlEnum = 0x2801;
-/// `gl.TEXTURE_MAG_FILTER`.
-pub const TEXTURE_MAG_FILTER: GlEnum = 0x2800;
-/// `gl.TEXTURE_WRAP_S`.
-pub const TEXTURE_WRAP_S: GlEnum = 0x2802;
-/// `gl.TEXTURE_WRAP_T`.
-pub const TEXTURE_WRAP_T: GlEnum = 0x2803;
-/// `gl.NEAREST`.
-pub const NEAREST: GlInt = 0x2600;
-/// `gl.CLAMP_TO_EDGE`.
-pub const CLAMP_TO_EDGE: GlInt = 0x812F;
-/// `gl.RGBA8`.
-pub const RGBA8: GlInt = 0x8058;
-/// `gl.RGBA`.
-pub const RGBA: GlEnum = 0x1908;
-/// `gl.UNSIGNED_BYTE`.
-pub const UNSIGNED_BYTE: GlEnum = 0x1401;
+/// `Atlas.Uv`: the real `rosebed-atlas` port.
+pub use rosebed_atlas::atlas::Uv;
 
 const COLS_PER_ROW: usize = 16;
 
-// PORT-STUB: the `gl` OpenGL bindings are external and not ported. This trait
-// extracts exactly the GL entry points `Font.zig` calls, with the same names
-// in snake_case. A real implementation arrives with the Rust gl crate.
-pub trait Gl {
-    fn gen_textures(&mut self, textures: &mut [GlUint]);
-    fn bind_texture(&mut self, target: GlEnum, texture: GlUint);
-    fn tex_parameteri(&mut self, target: GlEnum, pname: GlEnum, param: GlInt);
-    #[allow(clippy::too_many_arguments)]
-    fn tex_image_2d(
-        &mut self,
-        target: GlEnum,
-        level: GlInt,
-        internal_format: GlInt,
-        width: GlSizei,
-        height: GlSizei,
-        border: GlInt,
-        format: GlEnum,
-        kind: GlEnum,
-        pixels: &[u8],
-    );
-    fn delete_textures(&mut self, textures: &[GlUint]);
-}
-
-// PORT-STUB: the `sdl3` bindings are external and not ported. `Font.zig`
-// builds an `IoStream` from the PNG bytes and hands it to
-// `Surface.initFromPngIo`; only that combined entry point is extracted here,
-// plus the surface methods the loader calls afterwards.
+// PORT-STUB: `rosebed_sdl3::surface::Surface` only exists with rosebed-sdl3's
+// `runtime` feature, which calls into native SDL3; the workspace test build
+// keeps the default `no-link` feature, so the real handle cannot be
+// constructed or linked here. `Font.zig` builds an `IoStream` from the PNG
+// bytes and hands it to `Surface.initFromPngIo`; only that combined entry
+// point is extracted here, plus the surface methods the loader calls
+// afterwards. `PixelFormat` is already the real `rosebed_sdl3` type. Replace
+// this adapter with `Surface` once the app enables `runtime` plus a linking
+// feature.
 pub trait Sdl {
     fn init_from_png_io(
         &mut self,
@@ -84,15 +47,9 @@ pub trait Surface {
     fn deinit(&mut self);
 }
 
-/// `sdl3`'s pixel format enum, reduced to the one variant the loader asks for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PixelFormat {
-    /// `SDL_PIXELFORMAT_ARRAY_RGBA32` (`.array_rgba_32`).
-    ArrayRgba32,
-}
-
-/// PORT-STUB: `sdl3` error entries. The real error set is not ported, so an
-/// opaque message stands in for it.
+/// PORT-STUB: `sdl3` error entries. The real error set lives in
+/// `rosebed_sdl3::Error`, but the gated surface adapter above mirrors the Zig
+/// surface API shape, so it keeps an opaque message type of its own.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SdlError {
     pub message: String,
@@ -141,35 +98,6 @@ impl fmt::Display for FontError {
 
 impl std::error::Error for FontError {}
 
-// PORT-STUB: `Atlas.Uv` from `src/render/Atlas.zig`, which is being ported
-// separately. `Font.glyphUv` only needs the four texture coordinates.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Uv {
-    pub u0: f32,
-    pub v0: f32,
-    pub u1: f32,
-    pub v1: f32,
-}
-
-// PORT-STUB: `anaglyph.pixels` from `src/render/anaglyph.zig`, which is being
-// ported separately. `Font.load` only calls this entry point; the tint math is
-// mirrored here from the original so desaturation behaves identically.
-pub fn anaglyph_pixels(enabled: bool, rgba: &mut [u8]) {
-    if !enabled {
-        return;
-    }
-    let mut offset = 0;
-    while offset + 4 <= rgba.len() {
-        let r = u32::from(rgba[offset]);
-        let g = u32::from(rgba[offset + 1]);
-        let b = u32::from(rgba[offset + 2]);
-        rgba[offset] = ((r * 30 + g * 59 + b * 11) / 100) as u8;
-        rgba[offset + 1] = ((r * 30 + g * 70) / 100) as u8;
-        rgba[offset + 2] = ((r * 30 + b * 70) / 100) as u8;
-        offset += 4;
-    }
-}
-
 fn scan_char_width(pixels: &[u8], tex_width: usize, c: usize) -> u8 {
     let col0 = (c % COLS_PER_ROW) * 8;
     let row0 = (c / COLS_PER_ROW) * 8;
@@ -202,7 +130,7 @@ fn scan_char_width(pixels: &[u8], tex_width: usize, c: usize) -> u8 {
 /// The 8x8 glyphs of an ASCII bitmap font, uploaded as one RGBA texture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Font {
-    pub texture: GlUint,
+    pub texture: GLuint,
     pub char_width: [u8; 256],
 }
 
@@ -220,7 +148,7 @@ impl Font {
         desaturate: bool,
     ) -> Result<Font, FontError> {
         let mut surface = sdl.init_from_png_io(data, true)?;
-        let mut converted = match surface.convert_format(PixelFormat::ArrayRgba32) {
+        let mut converted = match surface.convert_format(PixelFormat::RGBA32) {
             Ok(converted) => converted,
             Err(error) => {
                 surface.deinit();
@@ -275,8 +203,8 @@ fn upload(
     desaturate: bool,
 ) -> Result<Font, FontError> {
     let width_usize = converted.get_width();
-    let width = GlSizei::try_from(width_usize).expect("surface width exceeds GLsizei");
-    let height = GlSizei::try_from(converted.get_height()).expect("surface height exceeds GLsizei");
+    let width = GLsizei::try_from(width_usize).expect("surface width exceeds GLsizei");
+    let height = GLsizei::try_from(converted.get_height()).expect("surface height exceeds GLsizei");
     let pixels = converted
         .get_pixels()
         .ok_or(FontError::SurfaceNotAccessible)?;
@@ -285,25 +213,25 @@ fn upload(
     for c in 0..256 {
         char_width[c] = scan_char_width(pixels, width_usize, c);
     }
-    anaglyph_pixels(desaturate, &mut *pixels);
+    anaglyph::pixels(desaturate, &mut *pixels);
 
-    let mut texture: GlUint = 0;
+    let mut texture: GLuint = 0;
     gl.gen_textures(std::slice::from_mut(&mut texture));
     gl.bind_texture(TEXTURE_2D, texture);
-    gl.tex_parameteri(TEXTURE_2D, TEXTURE_MIN_FILTER, NEAREST);
-    gl.tex_parameteri(TEXTURE_2D, TEXTURE_MAG_FILTER, NEAREST);
-    gl.tex_parameteri(TEXTURE_2D, TEXTURE_WRAP_S, CLAMP_TO_EDGE);
-    gl.tex_parameteri(TEXTURE_2D, TEXTURE_WRAP_T, CLAMP_TO_EDGE);
+    gl.tex_parameter_i(TEXTURE_2D, TEXTURE_MIN_FILTER, NEAREST as GLint);
+    gl.tex_parameter_i(TEXTURE_2D, TEXTURE_MAG_FILTER, NEAREST as GLint);
+    gl.tex_parameter_i(TEXTURE_2D, TEXTURE_WRAP_S, CLAMP_TO_EDGE as GLint);
+    gl.tex_parameter_i(TEXTURE_2D, TEXTURE_WRAP_T, CLAMP_TO_EDGE as GLint);
     gl.tex_image_2d(
         TEXTURE_2D,
         0,
-        RGBA8,
+        RGBA8 as GLint,
         width,
         height,
         0,
         RGBA,
         UNSIGNED_BYTE,
-        pixels,
+        Some(&*pixels),
     );
 
     Ok(Font {
@@ -317,7 +245,21 @@ mod tests {
     use std::cell::Cell;
     use std::rc::Rc;
 
+    use rosebed_gl::constants::{
+        RGBA, TEXTURE_2D, TEXTURE_MAG_FILTER, TEXTURE_MIN_FILTER, TEXTURE_WRAP_S, TEXTURE_WRAP_T,
+        UNSIGNED_BYTE,
+    };
+    use rosebed_gl::{Gl, NullGl, GLenum, GLint, GLsizei, GLuint};
+
     use super::*;
+
+    // `texParameteri` takes the tokens as GLint, so the recorded parameters are
+    // compared in that type.
+    const NEAREST: GLint = rosebed_gl::constants::NEAREST as GLint;
+    const CLAMP_TO_EDGE: GLint = rosebed_gl::constants::CLAMP_TO_EDGE as GLint;
+    const RGBA8: GLint = rosebed_gl::constants::RGBA8 as GLint;
+    // The ported test expressions keep the font's original alias spelling.
+    type GlSizei = GLsizei;
 
     const TEX_WIDTH: usize = 128;
 
@@ -329,54 +271,248 @@ mod tests {
         pixels[(y * TEX_WIDTH + x) * 4 + 3] = alpha;
     }
 
+    /// Records the GL calls the font makes and delegates everything else to
+    /// [`NullGl`].
     #[derive(Default)]
     struct MockGl {
-        next_texture: GlUint,
-        texture_params: Vec<(GlEnum, GlEnum, GlInt)>,
-        bound: Vec<GlUint>,
-        uploaded: Vec<(GlSizei, GlSizei, Vec<u8>)>,
-        deleted: Vec<GlUint>,
+        null: NullGl,
+        next_texture: GLuint,
+        texture_params: Vec<(GLenum, GLenum, GLint)>,
+        bound: Vec<GLuint>,
+        uploaded: Vec<(GLsizei, GLsizei, Vec<u8>)>,
+        deleted: Vec<GLuint>,
     }
 
     impl Gl for MockGl {
-        fn gen_textures(&mut self, textures: &mut [GlUint]) {
+        // --- the calls the font makes, recorded ---------------------------
+        fn gen_textures(&mut self, textures: &mut [GLuint]) {
             for texture in textures {
                 self.next_texture += 1;
                 *texture = self.next_texture;
             }
         }
 
-        fn bind_texture(&mut self, _target: GlEnum, texture: GlUint) {
+        fn bind_texture(&mut self, target: GLenum, texture: GLuint) {
+            self.null.bind_texture(target, texture);
             self.bound.push(texture);
         }
 
-        fn tex_parameteri(&mut self, target: GlEnum, pname: GlEnum, param: GlInt) {
+        fn tex_parameter_i(&mut self, target: GLenum, pname: GLenum, param: GLint) {
             self.texture_params.push((target, pname, param));
         }
 
         fn tex_image_2d(
             &mut self,
-            target: GlEnum,
-            level: GlInt,
-            internal_format: GlInt,
-            width: GlSizei,
-            height: GlSizei,
-            border: GlInt,
-            format: GlEnum,
-            kind: GlEnum,
-            pixels: &[u8],
+            target: GLenum,
+            level: GLint,
+            internal_format: GLint,
+            width: GLsizei,
+            height: GLsizei,
+            border: GLint,
+            format: GLenum,
+            ty: GLenum,
+            pixels: Option<&[u8]>,
         ) {
             assert_eq!(TEXTURE_2D, target);
             assert_eq!(0, level);
             assert_eq!(RGBA8, internal_format);
             assert_eq!(0, border);
             assert_eq!(RGBA, format);
-            assert_eq!(UNSIGNED_BYTE, kind);
-            self.uploaded.push((width, height, pixels.to_vec()));
+            assert_eq!(UNSIGNED_BYTE, ty);
+            self.uploaded
+                .push((width, height, pixels.expect("font uploads pixels").to_vec()));
         }
 
-        fn delete_textures(&mut self, textures: &[GlUint]) {
+        fn delete_textures(&mut self, textures: &[GLuint]) {
             self.deleted.extend_from_slice(textures);
+        }
+
+        // --- the rest of the trait: no-ops the tests never reach ----------
+        fn enable(&mut self, cap: GLenum) { self.null.enable(cap) }
+        fn disable(&mut self, cap: GLenum) { self.null.disable(cap) }
+        fn blend_func(&mut self, sfactor: GLenum, dfactor: GLenum) {
+            self.null.blend_func(sfactor, dfactor)
+        }
+        fn depth_func(&mut self, func: GLenum) { self.null.depth_func(func) }
+        fn depth_mask(&mut self, flag: rosebed_gl::GLboolean) { self.null.depth_mask(flag) }
+        fn color_mask(
+            &mut self,
+            red: rosebed_gl::GLboolean,
+            green: rosebed_gl::GLboolean,
+            blue: rosebed_gl::GLboolean,
+            alpha: rosebed_gl::GLboolean,
+        ) {
+            self.null.color_mask(red, green, blue, alpha)
+        }
+        fn line_width(&mut self, width: rosebed_gl::GLfloat) { self.null.line_width(width) }
+        fn polygon_offset(&mut self, factor: rosebed_gl::GLfloat, units: rosebed_gl::GLfloat) {
+            self.null.polygon_offset(factor, units)
+        }
+        fn scissor(&mut self, x: GLint, y: GLint, width: GLsizei, height: GLsizei) {
+            self.null.scissor(x, y, width, height)
+        }
+        fn viewport(&mut self, x: GLint, y: GLint, width: GLsizei, height: GLsizei) {
+            self.null.viewport(x, y, width, height)
+        }
+        fn clear_color(
+            &mut self,
+            red: rosebed_gl::GLfloat,
+            green: rosebed_gl::GLfloat,
+            blue: rosebed_gl::GLfloat,
+            alpha: rosebed_gl::GLfloat,
+        ) {
+            self.null.clear_color(red, green, blue, alpha)
+        }
+        fn clear(&mut self, mask: rosebed_gl::GLbitfield) { self.null.clear(mask) }
+        fn pixel_store_i(&mut self, pname: GLenum, param: GLint) {
+            self.null.pixel_store_i(pname, param)
+        }
+        fn active_texture(&mut self, texture: GLenum) { self.null.active_texture(texture) }
+        fn tex_parameter_f(&mut self, target: GLenum, pname: GLenum, param: rosebed_gl::GLfloat) {
+            self.null.tex_parameter_f(target, pname, param)
+        }
+        fn tex_sub_image_2d(
+            &mut self,
+            target: GLenum,
+            level: GLint,
+            x_offset: GLint,
+            y_offset: GLint,
+            width: GLsizei,
+            height: GLsizei,
+            format: GLenum,
+            ty: GLenum,
+            pixels: &[u8],
+        ) {
+            self.null.tex_sub_image_2d(
+                target, level, x_offset, y_offset, width, height, format, ty, pixels,
+            )
+        }
+        fn read_pixels(
+            &mut self,
+            x: GLint,
+            y: GLint,
+            width: GLsizei,
+            height: GLsizei,
+            format: GLenum,
+            ty: GLenum,
+            pixels: &mut [u8],
+        ) {
+            self.null.read_pixels(x, y, width, height, format, ty, pixels)
+        }
+        fn gen_buffers(&mut self, buffers: &mut [GLuint]) { self.null.gen_buffers(buffers) }
+        fn delete_buffers(&mut self, buffers: &[GLuint]) { self.null.delete_buffers(buffers) }
+        fn bind_buffer(&mut self, target: GLenum, buffer: GLuint) {
+            self.null.bind_buffer(target, buffer)
+        }
+        fn buffer_data(&mut self, target: GLenum, data: &[u8], usage: GLenum) {
+            self.null.buffer_data(target, data, usage)
+        }
+        fn gen_vertex_arrays(&mut self, arrays: &mut [GLuint]) {
+            self.null.gen_vertex_arrays(arrays)
+        }
+        fn delete_vertex_arrays(&mut self, arrays: &[GLuint]) {
+            self.null.delete_vertex_arrays(arrays)
+        }
+        fn bind_vertex_array(&mut self, array: GLuint) {
+            self.null.bind_vertex_array(array)
+        }
+        fn enable_vertex_attrib_array(&mut self, index: GLuint) {
+            self.null.enable_vertex_attrib_array(index)
+        }
+        fn vertex_attrib_pointer(
+            &mut self,
+            index: GLuint,
+            size: GLint,
+            ty: GLenum,
+            normalized: rosebed_gl::GLboolean,
+            stride: GLsizei,
+            offset: usize,
+        ) {
+            self.null
+                .vertex_attrib_pointer(index, size, ty, normalized, stride, offset)
+        }
+        fn draw_elements(&mut self, mode: GLenum, count: GLsizei, ty: GLenum, offset: usize) {
+            self.null.draw_elements(mode, count, ty, offset)
+        }
+        fn gen_queries(&mut self, ids: &mut [GLuint]) { self.null.gen_queries(ids) }
+        fn delete_queries(&mut self, ids: &[GLuint]) { self.null.delete_queries(ids) }
+        fn begin_query(&mut self, target: GLenum, id: GLuint) {
+            self.null.begin_query(target, id)
+        }
+        fn end_query(&mut self, target: GLenum) { self.null.end_query(target) }
+        fn get_query_object_uiv(&mut self, id: GLuint, pname: GLenum, params: &mut GLuint) {
+            self.null.get_query_object_uiv(id, pname, params)
+        }
+        fn create_shader(&mut self, kind: GLenum) -> GLuint { self.null.create_shader(kind) }
+        fn shader_source(&mut self, shader: GLuint, source: &str) {
+            self.null.shader_source(shader, source)
+        }
+        fn compile_shader(&mut self, shader: GLuint) { self.null.compile_shader(shader) }
+        fn get_shader_iv(&mut self, shader: GLuint, pname: GLenum, params: &mut GLint) {
+            self.null.get_shader_iv(shader, pname, params)
+        }
+        fn get_shader_info_log(&mut self, shader: GLuint, log: &mut [u8]) -> GLsizei {
+            self.null.get_shader_info_log(shader, log)
+        }
+        fn delete_shader(&mut self, shader: GLuint) { self.null.delete_shader(shader) }
+        fn create_program(&mut self) -> GLuint { self.null.create_program() }
+        fn attach_shader(&mut self, program: GLuint, shader: GLuint) {
+            self.null.attach_shader(program, shader)
+        }
+        fn link_program(&mut self, program: GLuint) { self.null.link_program(program) }
+        fn get_program_iv(&mut self, program: GLuint, pname: GLenum, params: &mut GLint) {
+            self.null.get_program_iv(program, pname, params)
+        }
+        fn get_program_info_log(&mut self, program: GLuint, log: &mut [u8]) -> GLsizei {
+            self.null.get_program_info_log(program, log)
+        }
+        fn get_uniform_location(&mut self, program: GLuint, name: &str) -> GLint {
+            self.null.get_uniform_location(program, name)
+        }
+        fn use_program(&mut self, program: GLuint) { self.null.use_program(program) }
+        fn delete_program(&mut self, program: GLuint) { self.null.delete_program(program) }
+        fn uniform_1f(&mut self, location: GLint, v0: rosebed_gl::GLfloat) {
+            self.null.uniform_1f(location, v0)
+        }
+        fn uniform_1i(&mut self, location: GLint, v0: GLint) {
+            self.null.uniform_1i(location, v0)
+        }
+        fn uniform_3f(
+            &mut self,
+            location: GLint,
+            v0: rosebed_gl::GLfloat,
+            v1: rosebed_gl::GLfloat,
+            v2: rosebed_gl::GLfloat,
+        ) {
+            self.null.uniform_3f(location, v0, v1, v2)
+        }
+        fn uniform_4f(
+            &mut self,
+            location: GLint,
+            v0: rosebed_gl::GLfloat,
+            v1: rosebed_gl::GLfloat,
+            v2: rosebed_gl::GLfloat,
+            v3: rosebed_gl::GLfloat,
+        ) {
+            self.null.uniform_4f(location, v0, v1, v2, v3)
+        }
+        fn uniform_matrix_4fv(
+            &mut self,
+            location: GLint,
+            count: GLsizei,
+            transpose: rosebed_gl::GLboolean,
+            value: &[rosebed_gl::GLfloat],
+        ) {
+            self.null.uniform_matrix_4fv(location, count, transpose, value)
+        }
+        fn get_integerv(&mut self, pname: GLenum, data: &mut [GLint]) {
+            self.null.get_integerv(pname, data)
+        }
+        fn get_floatv(&mut self, pname: GLenum, data: &mut [rosebed_gl::GLfloat]) {
+            self.null.get_floatv(pname, data)
+        }
+        fn get_string_i(&mut self, name: GLenum, index: GLuint) -> Option<String> {
+            self.null.get_string_i(name, index)
         }
     }
 
@@ -389,7 +525,7 @@ mod tests {
 
     impl Surface for MockSurface {
         fn convert_format(&self, format: PixelFormat) -> Result<Box<dyn Surface>, SdlError> {
-            assert_eq!(PixelFormat::ArrayRgba32, format);
+            assert_eq!(PixelFormat::RGBA32, format);
             Ok(Box::new(MockSurface {
                 width: self.width,
                 height: self.height,

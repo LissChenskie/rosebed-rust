@@ -1,9 +1,9 @@
 //! Port of `src/render/text_field.zig`.
 //!
-//! `gui`, `chat` and `Font` are not all ported yet, so the gui helpers the
-//! widget draws through (and the one chat predicate the address charset uses)
-//! are mirrored locally, marked `PORT-STUB:`. The real `MeshBuilder` comes
-//! from `rosebed-render-core`.
+//! The real `MeshBuilder`, `Font` and `Uv` come from `rosebed-render-core`,
+//! `rosebed-font` and `rosebed-atlas`. The gui helpers the widget draws
+//! through (and the one chat predicate the address charset uses) stay local
+//! adapters, marked `PORT-STUB:` with the reason each cannot be imported.
 
 use rosebed_render_core::mesh_builder::MeshBuilder;
 
@@ -115,14 +115,21 @@ pub fn is_allowed(c: u8) -> bool {
     c >= 32 && c < 127 && c != b'/' && c != b'\\' && c != b'"' && c != b':'
 }
 
-// PORT-STUB: `chat.isAllowed` from `src/render/chat.zig`, which is not ported
-// yet. `Charset.address` only uses this predicate.
+// PORT-STUB: `chat.isAllowed` from `src/render/chat.zig`. Its only real port
+// lives in `rosebed-chat-hud`, a higher-level renderer that is itself meant to
+// depend on this crate (it still carries its own font shim), so importing it
+// here would invert the dependency and become a cycle once it consolidates
+// onto `rosebed-font`. `rosebed-block` has no chat rules. `Charset.address`
+// only uses this predicate.
 fn chat_is_allowed(c: u8) -> bool {
     c >= 32 && c < 127 && c != b'`'
 }
 
-// PORT-STUB: `gui.Scaled` from `src/render/gui.zig`, which is not ported yet.
-// The text field only passes the resolution through to the helpers below.
+// PORT-STUB: the gui helpers below (`Scaled`, `OPAQUE_TEXEL`, `to_ndc`,
+// `append_rect_color`, `shadow_color` and `append_text_color`) are
+// `rosebed_gui::gui`'s. That crate depends on `rosebed-font` (it renders with
+// this crate's `Font`), so importing it here would be a dependency cycle. The
+// text field only passes the resolution through to these helpers.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Scaled {
     pub factor: f32,
