@@ -16,7 +16,8 @@
 //! lifecycle (create/load/save/quit), the tick loop, input dispatch and the
 //! whole UI state machine. It sits on top of every other module of the game:
 //! SDL3, OpenGL, network packets and process/runtime pieces come from the real
-//! ports (`rosebed-sdl3`, `rosebed-gl`, `rosebed-net`, `rosebed-runtime`), and
+//! ports (`rosebed-sdl3`, `rosebed-gl`, `rosebed-net`, `rosebed-runtime`), the
+//! embedded game assets come from `rosebed-assets`, and
 //! `rosebed-core` provides math, the Java RNG, `Timer`, `BlockPos`, `Weather`
 //! and the canonical `Dimension`. The world container and its saved data are
 //! real ports too: `World` and its tile entities (`rosebed-world`), `Block`
@@ -227,78 +228,108 @@ pub mod shim {
         }
     }
 
-    /// PORT-STUB: `assets` (the embedded game assets).
+    /// Adapter over the generated `rosebed-assets` registry.
+    ///
+    /// `rosebed-assets` embeds `rust/assets/` and generates the nested module
+    /// tree the Zig build wrote to `src/assets/root.zig`: an `Asset` per file
+    /// and grouped `sounds.<group>.<name>` entries of type
+    /// [`rosebed_assets::Sound`].
+    ///
+    /// The app code keeps its Zig-era access paths (`assets::font::default_png
+    /// ::bytes`, `assets::sounds::...`) through the thin wrappers below; every
+    /// byte slice and sound key is the generated registry value.
     pub mod assets {
-        use super::*;
-        use crate::app::shim::*;
+        pub use rosebed_assets::{Asset, IS_STUB};
+
+        /// A sound handle carrying the generated sound key in field `0`.
+        ///
+        /// The app and world code only pass the key around, so this keeps the
+        /// historical tuple shape instead of the generated
+        /// [`rosebed_assets::Sound`] with its audio variants.
+        #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+        pub struct Sound(pub &'static str);
+
+        impl Sound {
+            /// Adapt a generated [`rosebed_assets::Sound`] to the tuple shape.
+            pub const fn from_asset(asset: rosebed_assets::Sound) -> Sound {
+                Sound(asset.key)
+            }
+        }
+
+        impl From<rosebed_assets::Sound> for Sound {
+            fn from(asset: rosebed_assets::Sound) -> Sound {
+                Sound(asset.key)
+            }
+        }
 
         pub mod font {
             pub mod default_png {
-                pub const bytes: &[u8] = &[];
+                pub const bytes: &[u8] = rosebed_assets::font::default_png.bytes;
             }
         }
 
         pub mod title {
             pub mod splashes_txt {
-                pub const bytes: &[u8] = b"Made by Notch!\nWow!\nAs seen on TV!\nOne of a kind!";
+                pub const bytes: &[u8] = rosebed_assets::title::splashes_txt.bytes;
             }
         }
 
         pub mod gui {
             pub mod items_png {
-                pub const bytes: &[u8] = &[];
+                pub const bytes: &[u8] = rosebed_assets::gui::items_png.bytes;
             }
             pub mod unknown_pack_png {
-                pub const bytes: &[u8] = &[];
+                pub const bytes: &[u8] = rosebed_assets::gui::unknown_pack_png.bytes;
             }
         }
 
         pub mod misc {
             pub mod dial_png {
-                pub const bytes: &[u8] = &[];
+                pub const bytes: &[u8] = rosebed_assets::misc::dial_png.bytes;
             }
         }
 
         pub mod pack_png {
-            pub const bytes: &[u8] = &[];
+            pub const bytes: &[u8] = rosebed_assets::pack_png.bytes;
         }
-
-        #[derive(Clone, Copy, PartialEq, Eq)]
-        pub struct Sound(pub &'static str);
 
         pub mod sounds {
             use super::Sound;
 
             pub mod random {
                 use super::Sound;
-                pub const click: Sound = Sound("random.click");
-                pub const bow: Sound = Sound("random.bow");
-                pub const door_open: Sound = Sound("random.door_open");
-                pub const door_close: Sound = Sound("random.door_close");
+                pub const click: Sound = Sound::from_asset(rosebed_assets::sounds::random::click);
+                pub const bow: Sound = Sound::from_asset(rosebed_assets::sounds::random::bow);
+                pub const door_open: Sound =
+                    Sound::from_asset(rosebed_assets::sounds::random::door_open);
+                pub const door_close: Sound =
+                    Sound::from_asset(rosebed_assets::sounds::random::door_close);
             }
 
             pub mod portal {
                 use super::Sound;
-                pub const trigger: Sound = Sound("portal.trigger");
-                pub const travel: Sound = Sound("portal.travel");
-                pub const portal: Sound = Sound("portal.portal");
+                pub const trigger: Sound =
+                    Sound::from_asset(rosebed_assets::sounds::portal::trigger);
+                pub const travel: Sound = Sound::from_asset(rosebed_assets::sounds::portal::travel);
+                pub const portal: Sound = Sound::from_asset(rosebed_assets::sounds::portal::portal);
             }
 
             pub mod ambient {
                 pub mod weather {
                     use super::super::super::Sound;
-                    pub const rain: Sound = Sound("ambient.weather.rain");
+                    pub const rain: Sound =
+                        Sound::from_asset(rosebed_assets::sounds::ambient::weather::rain);
                 }
             }
 
             pub mod liquid {
                 use super::Sound;
-                pub const water: Sound = Sound("liquid.water");
+                pub const water: Sound = Sound::from_asset(rosebed_assets::sounds::liquid::water);
             }
 
             pub mod fire {
                 use super::Sound;
-                pub const fire: Sound = Sound("fire.fire");
+                pub const fire: Sound = Sound::from_asset(rosebed_assets::sounds::fire::fire);
             }
         }
     }
@@ -7185,8 +7216,10 @@ const pad_look_speed: f32 = 1000.0;
 const pad_cursor_speed: f32 = 1.2;
 const pad_scroll_speed: f32 = 8.0;
 
-// PORT-STUB: embedded image assets (icon/github/touch). The asset module is
-// shimmed, so only the byte slices' existence is mirrored here.
+// PORT-STUB: embedded image assets (icon/github/touch). The generated
+// `rosebed-assets` tree has no `icon.png`, `github.png` or touch art, so these
+// stay empty until those files join the assets set; everything else the app
+// embeds comes from `rosebed-assets` through the `assets` adapter above.
 const icon_png: &[u8] = &[];
 const github_png: &[u8] = &[];
 const touch_png: &[u8] = &[];
@@ -15864,5 +15897,80 @@ mod tests {
         assert!(!within_earshot(Vec3::new(32.0, 0.0, 0.0), listener, 2.0));
 
         assert!(within_earshot(Vec3::new(15.9, 0.0, 0.0), listener, 0.15));
+    }
+
+    #[test]
+    fn embedded_images_come_from_the_generated_registry() {
+        assert_eq!(
+            assets::font::default_png::bytes,
+            rosebed_assets::font::default_png.bytes
+        );
+        assert_eq!(
+            assets::title::splashes_txt::bytes,
+            rosebed_assets::title::splashes_txt.bytes
+        );
+        assert_eq!(
+            assets::gui::items_png::bytes,
+            rosebed_assets::gui::items_png.bytes
+        );
+        assert_eq!(
+            assets::gui::unknown_pack_png::bytes,
+            rosebed_assets::gui::unknown_pack_png.bytes
+        );
+        assert_eq!(
+            assets::misc::dial_png::bytes,
+            rosebed_assets::misc::dial_png.bytes
+        );
+        assert_eq!(assets::pack_png::bytes, rosebed_assets::pack_png.bytes);
+    }
+
+    #[test]
+    fn sound_keys_come_from_the_generated_registry() {
+        assert_eq!(
+            assets::sounds::random::click.0,
+            rosebed_assets::sounds::random::click.key
+        );
+        assert_eq!(
+            assets::sounds::random::bow.0,
+            rosebed_assets::sounds::random::bow.key
+        );
+        assert_eq!(
+            assets::sounds::random::door_open.0,
+            rosebed_assets::sounds::random::door_open.key
+        );
+        assert_eq!(
+            assets::sounds::random::door_close.0,
+            rosebed_assets::sounds::random::door_close.key
+        );
+        assert_eq!(
+            assets::sounds::portal::trigger.0,
+            rosebed_assets::sounds::portal::trigger.key
+        );
+        assert_eq!(
+            assets::sounds::portal::travel.0,
+            rosebed_assets::sounds::portal::travel.key
+        );
+        assert_eq!(
+            assets::sounds::portal::portal.0,
+            rosebed_assets::sounds::portal::portal.key
+        );
+        assert_eq!(
+            assets::sounds::ambient::weather::rain.0,
+            rosebed_assets::sounds::ambient::weather::rain.key
+        );
+        assert_eq!(
+            assets::sounds::liquid::water.0,
+            rosebed_assets::sounds::liquid::water.key
+        );
+        assert_eq!(
+            assets::sounds::fire::fire.0,
+            rosebed_assets::sounds::fire::fire.key
+        );
+    }
+
+    #[test]
+    fn sounds_adapt_from_the_generated_type() {
+        let generated = rosebed_assets::sounds::random::click;
+        assert_eq!(generated.key, assets::Sound::from(generated).0);
     }
 }

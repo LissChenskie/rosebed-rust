@@ -373,6 +373,7 @@ dependencies = [
 name = "rosebed-client-app"
 version = "0.1.0"
 dependencies = [
+ "rosebed-assets",
  "rosebed-block",
  "rosebed-chunk",
  "rosebed-core",
