@@ -11,6 +11,16 @@
 use rosebed_core::world::block_pos::BlockPos;
 use rosebed_core::world::nbt;
 
+pub use rosebed_block::block::{Block, MapColor, Material};
+pub use rosebed_chunk::chunk::Chunk;
+pub use rosebed_core::world::dimension::Dimension;
+
+// The chunk dimensions under the names this crate has always exported. They
+// stay `u32` because the map sampling code indexes chunks with `u32`.
+pub const chunk_width: u32 = rosebed_chunk::chunk::WIDTH as u32;
+pub const chunk_height: u32 = rosebed_chunk::chunk::HEIGHT as u32;
+pub const chunk_volume: usize = rosebed_chunk::chunk::VOLUME;
+
 pub const width: i32 = 128;
 pub const height: i32 = 128;
 pub const area: usize = (width * height) as usize;
@@ -188,9 +198,9 @@ impl MapData {
                         .wrapping_mul(31287121)
                         .wrapping_add(hash.wrapping_mul(11));
                     if (hash >> 20) & 1 == 0 {
-                        histogram[Block::dirt.0 as usize] += 10;
+                        histogram[Block::dirt.id() as usize] += 10;
                     } else {
-                        histogram[Block::stone.0 as usize] += 10;
+                        histogram[Block::stone.id() as usize] += 10;
                     }
                     height_sum = 100.0;
                 } else {
@@ -199,7 +209,7 @@ impl MapData {
                         for sz in 0..step {
                             let sampled = sample_column(world_map, world_x + sx, world_z + sz, &mut depth);
                             height_sum += sampled.top as f64 / samples;
-                            histogram[sampled.id.0 as usize] += 1;
+                            histogram[sampled.id.id() as usize] += 1;
                         }
                     }
                 }
@@ -228,7 +238,7 @@ impl MapData {
 
                 let mut tone: u8 = 0;
                 if best_id > 0 {
-                    let map_color = Block(best_id as u8).material().map_color();
+                    let map_color = Block::from_id(best_id as u8).material().map_color();
                     if map_color == MapColor::Water {
                         relief = depth as f64 * 0.1 + checker * 0.2;
                         shade = 1;
@@ -578,387 +588,17 @@ fn int_field(compound: &nbt::Compound, key: &[u8], fallback: i32) -> i32 {
 }
 
 // ---------------------------------------------------------------------------
-// PORT-STUB shims
-//
-// `block.zig`, `gen/generator.zig`, `World.zig` and `Chunk.zig` are being
-// ported in parallel in other crates. Each stub below extracts only the
-// surface `map.zig` touches, keeping the original behaviour so `map.rs` can
-// later be pointed at the real types without changing the ported logic.
+// Local `World` view
 // ---------------------------------------------------------------------------
 
-// PORT-STUB: `src/world/gen/generator.zig` `Dimension` - only the backing
-// ids, `hasSky` and the integer conversion used by the map NBT form.
-#[repr(i8)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Dimension {
-    #[default]
-    Overworld = 0,
-    Nether = -1,
-}
-
-impl Dimension {
-    pub fn has_sky(self) -> bool {
-        self == Dimension::Overworld
-    }
-
-    pub fn from_i8(value: i8) -> Option<Dimension> {
-        match value {
-            0 => Some(Dimension::Overworld),
-            -1 => Some(Dimension::Nether),
-            _ => None,
-        }
-    }
-}
-
-// PORT-STUB: `src/world/block.zig` `Block`/`Material`/`MapColor` - only what
-// `map.zig` reads: the backing id, `material()`, `mapColor()` and
-// `isLiquid()`. The named ids and the material table are the vanilla ones.
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct Block(pub u8);
-
-macro_rules! block_ids {
-    ($($name:ident = $id:literal),* $(,)?) => {
-        impl Block {
-            $(
-                pub const $name: Block = Block($id);
-            )*
-        }
-    };
-}
-
-// Same names and ids as the Zig `enum(u8)`, in the same order.
-block_ids! {
-    air = 0,
-    stone = 1,
-    grass = 2,
-    dirt = 3,
-    cobblestone = 4,
-    planks = 5,
-    sapling = 6,
-    bedrock = 7,
-    flowing_water = 8,
-    stationary_water = 9,
-    flowing_lava = 10,
-    stationary_lava = 11,
-    sand = 12,
-    gravel = 13,
-    ore_gold = 14,
-    ore_iron = 15,
-    ore_coal = 16,
-    log = 17,
-    leaves = 18,
-    sponge = 19,
-    glass = 20,
-    ore_lapis = 21,
-    block_lapis = 22,
-    dispenser = 23,
-    sandstone = 24,
-    note_block = 25,
-    bed = 26,
-    rail_powered = 27,
-    rail_detector = 28,
-    piston_sticky = 29,
-    web = 30,
-    ladder = 65,
-    tall_grass = 31,
-    crops = 59,
-    farmland = 60,
-    fence = 85,
-    locked_chest = 95,
-    dead_bush = 32,
-    piston = 33,
-    piston_head = 34,
-    wool = 35,
-    piston_moving = 36,
-    dandelion = 37,
-    rose = 38,
-    mushroom_brown = 39,
-    mushroom_red = 40,
-    block_gold = 41,
-    block_iron = 42,
-    slab_double = 43,
-    slab = 44,
-    brick = 45,
-    tnt = 46,
-    bookshelf = 47,
-    cobblestone_mossy = 48,
-    obsidian = 49,
-    torch = 50,
-    fire = 51,
-    mob_spawner = 52,
-    stairs_wood = 53,
-    chest = 54,
-    redstone_wire = 55,
-    ore_diamond = 56,
-    block_diamond = 57,
-    workbench = 58,
-    furnace = 61,
-    burning_furnace = 62,
-    sign_post = 63,
-    door_wood = 64,
-    rail = 66,
-    stairs_cobblestone = 67,
-    wall_sign = 68,
-    lever = 69,
-    pressure_plate_stone = 70,
-    door_iron = 71,
-    pressure_plate_planks = 72,
-    ore_redstone = 73,
-    ore_redstone_glowing = 74,
-    torch_redstone_off = 75,
-    torch_redstone_on = 76,
-    button = 77,
-    snow_layer = 78,
-    ice = 79,
-    snow_block = 80,
-    cactus = 81,
-    clay = 82,
-    reed = 83,
-    jukebox = 84,
-    pumpkin = 86,
-    netherrack = 87,
-    soul_sand = 88,
-    glowstone = 89,
-    portal = 90,
-    jack_o_lantern = 91,
-    cake = 92,
-    repeater_off = 93,
-    repeater_on = 94,
-    trapdoor = 96,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Material {
-    Air,
-    Fire,
-    Portal,
-    Rock,
-    Iron,
-    Grass,
-    Ground,
-    Sand,
-    Wood,
-    Leaves,
-    Plants,
-    Sponge,
-    Cloth,
-    Glass,
-    Tnt,
-    Water,
-    Lava,
-    Snow,
-    BuiltSnow,
-    Ice,
-    Clay,
-    Pumpkin,
-    Cactus,
-    Circuits,
-    Cake,
-    Piston,
-    Web,
-}
-
-impl Material {
-    pub fn is_liquid(self) -> bool {
-        matches!(self, Material::Water | Material::Lava)
-    }
-
-    pub fn map_color(self) -> MapColor {
-        match self {
-            Material::Air
-            | Material::Fire
-            | Material::Circuits
-            | Material::Glass
-            | Material::Portal
-            | Material::Cake => MapColor::Air,
-            Material::Grass => MapColor::Grass,
-            Material::Ground => MapColor::Dirt,
-            Material::Wood => MapColor::Wood,
-            Material::Rock | Material::Piston => MapColor::Stone,
-            Material::Iron => MapColor::Iron,
-            Material::Water => MapColor::Water,
-            Material::Lava | Material::Tnt => MapColor::Tnt,
-            Material::Leaves | Material::Plants | Material::Cactus | Material::Pumpkin => {
-                MapColor::Foliage
-            }
-            Material::Sponge | Material::Cloth | Material::Web => MapColor::Cloth,
-            Material::Sand => MapColor::Sand,
-            Material::Ice => MapColor::Ice,
-            Material::Snow | Material::BuiltSnow => MapColor::Snow,
-            Material::Clay => MapColor::Clay,
-        }
-    }
-}
-
-// The Zig `MapColor` is an `enum(u4)`; the discriminants are the palette tones
-// stored in the low six bits of every canvas byte.
-#[repr(u8)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MapColor {
-    Air = 0,
-    Grass = 1,
-    Sand = 2,
-    Cloth = 3,
-    Tnt = 4,
-    Ice = 5,
-    Iron = 6,
-    Foliage = 7,
-    Snow = 8,
-    Clay = 9,
-    Dirt = 10,
-    Stone = 11,
-    Water = 12,
-    Wood = 13,
-}
-
-impl Block {
-    // PORT-STUB: `Block.material()` reads the registry, which defaults to
-    // `vanillaMaterial()`; only the default registry state is shimmed.
-    pub fn material(self) -> Material {
-        match self {
-            Block::air => Material::Air,
-            Block::stone
-            | Block::cobblestone
-            | Block::cobblestone_mossy
-            | Block::bedrock
-            | Block::mob_spawner
-            | Block::stairs_cobblestone => Material::Rock,
-            Block::ore_gold
-            | Block::ore_iron
-            | Block::ore_coal
-            | Block::ore_lapis
-            | Block::ore_diamond
-            | Block::ore_redstone => Material::Rock,
-            Block::ore_redstone_glowing | Block::pressure_plate_stone => Material::Rock,
-            Block::block_lapis
-            | Block::sandstone
-            | Block::brick
-            | Block::obsidian
-            | Block::netherrack
-            | Block::glowstone => Material::Rock,
-            Block::slab | Block::slab_double => Material::Rock,
-            Block::furnace | Block::burning_furnace | Block::dispenser => Material::Rock,
-            Block::block_gold | Block::block_iron | Block::block_diamond | Block::door_iron => {
-                Material::Iron
-            }
-            Block::grass => Material::Grass,
-            Block::dirt => Material::Ground,
-            Block::sand | Block::gravel | Block::soul_sand => Material::Sand,
-            Block::planks
-            | Block::log
-            | Block::note_block
-            | Block::bookshelf
-            | Block::workbench
-            | Block::jukebox
-            | Block::chest
-            | Block::door_wood
-            | Block::trapdoor
-            | Block::stairs_wood
-            | Block::sign_post
-            | Block::wall_sign => Material::Wood,
-            Block::pressure_plate_planks => Material::Wood,
-            Block::leaves => Material::Leaves,
-            Block::sponge => Material::Sponge,
-            Block::wool => Material::Cloth,
-            Block::glass => Material::Glass,
-            Block::tnt => Material::Tnt,
-            Block::ice => Material::Ice,
-            Block::snow_block => Material::BuiltSnow,
-            Block::sapling
-            | Block::tall_grass
-            | Block::dead_bush
-            | Block::dandelion
-            | Block::rose
-            | Block::mushroom_brown
-            | Block::mushroom_red
-            | Block::reed => Material::Plants,
-            Block::flowing_water | Block::stationary_water => Material::Water,
-            Block::flowing_lava | Block::stationary_lava => Material::Lava,
-            Block::snow_layer => Material::Snow,
-            Block::clay => Material::Clay,
-            Block::cactus => Material::Cactus,
-            Block::pumpkin | Block::jack_o_lantern => Material::Pumpkin,
-            Block::bed => Material::Cloth,
-            Block::cake => Material::Cake,
-            Block::torch | Block::torch_redstone_off | Block::torch_redstone_on => {
-                Material::Circuits
-            }
-            Block::redstone_wire
-            | Block::lever
-            | Block::button
-            | Block::repeater_off
-            | Block::repeater_on => Material::Circuits,
-            Block::rail | Block::rail_powered | Block::rail_detector | Block::ladder => {
-                Material::Circuits
-            }
-            Block::fence | Block::locked_chest => Material::Wood,
-            Block::crops => Material::Plants,
-            Block::farmland => Material::Ground,
-            Block::fire => Material::Fire,
-            Block::portal => Material::Portal,
-            Block::piston
-            | Block::piston_sticky
-            | Block::piston_head
-            | Block::piston_moving => Material::Piston,
-            _ => Material::Rock,
-        }
-    }
-}
-
-// PORT-STUB: `src/world/Chunk.zig` - only the block grid and the height map
-// that `map.zig` reads through `World.getChunk`/`getHeightValue`.
-
-pub const chunk_width: u32 = 16;
-pub const chunk_height: u32 = 128;
-pub const chunk_volume: usize = (chunk_width * chunk_height * chunk_width) as usize;
-
-#[derive(Clone)]
-pub struct Chunk {
-    pub x: i32,
-    pub z: i32,
-    pub blocks: Box<[Block; chunk_volume]>,
-    pub height_map: [u8; (chunk_width * chunk_width) as usize],
-}
-
-impl Chunk {
-    pub fn new(x: i32, z: i32) -> Chunk {
-        Chunk {
-            x,
-            z,
-            blocks: Box::new([Block::air; chunk_volume]),
-            height_map: [0; (chunk_width * chunk_width) as usize],
-        }
-    }
-
-    fn block_index(x: u32, y: u32, z: u32) -> usize {
-        ((x << 11) | (z << 7) | y) as usize
-    }
-
-    pub fn get_block(&self, x: u32, y: u32, z: u32) -> Block {
-        self.blocks[Self::block_index(x, y, z)]
-    }
-
-    pub fn set_block(&mut self, x: u32, y: u32, z: u32, id: Block) {
-        self.blocks[Self::block_index(x, y, z)] = id;
-    }
-
-    fn height_map_index(x: u32, z: u32) -> usize {
-        ((z << 4) | x) as usize
-    }
-
-    pub fn get_height_value(&self, x: u32, z: u32) -> u8 {
-        self.height_map[Self::height_map_index(x, z)]
-    }
-
-    pub fn set_height_value(&mut self, x: u32, z: u32, value: u8) {
-        self.height_map[Self::height_map_index(x, z)] = value;
-    }
-}
-
-// PORT-STUB: `src/world/World.zig` - only `getChunk` and `getBlock`, with the
-// same floor division/modulo and y bounds handling.
-
+// PORT-STUB (kept): `src/world/World.zig` - only `getChunk` and `getBlock`, with
+// the same floor division/modulo and y bounds handling.
+//
+// The real `World` port is `rosebed-world`, but it depends on this crate for
+// map data (`World.maps` holds `MapData`), so importing it here would create a
+// Cargo dependency cycle. This view is built on the real
+// `rosebed-chunk::chunk::Chunk` and `rosebed-block::block` types, so only the
+// chunk lookup itself stays local.
 #[derive(Clone, Default)]
 pub struct World {
     chunks: std::collections::HashMap<(i32, i32), Chunk>,
@@ -972,7 +612,7 @@ impl World {
     pub fn create_chunk(&mut self, chunk_x: i32, chunk_z: i32) -> &mut Chunk {
         self.chunks
             .entry((chunk_x, chunk_z))
-            .or_insert_with(|| Chunk::new(chunk_x, chunk_z))
+            .or_insert_with(|| Chunk::init(chunk_x, chunk_z))
     }
 
     pub fn get_chunk(&self, chunk_x: i32, chunk_z: i32) -> Option<&Chunk> {

@@ -1,19 +1,27 @@
-//! PORT-STUB: minimal local stand-in for `src/world/World.zig`.
+//! Test-double world for the ported leaf-decay tests.
 //!
-//! Covers the storage, metadata and random-tick seam that `leaf_decay.zig`
-//! (and its carried-over tests) reach. Chunk storage is a plain map of owned
-//! chunks; `setBlockWithNotify` keeps only the `leaf_decay` half of the
-//! notification chain. Fluid, redstone, TNT, weather, tile entities, sound
-//! and render access are not shimmed.
+//! `leaf_decay.zig` takes a `*World`. The real `World` port lives in
+//! `rosebed-world`, but that crate's `leaf_decay` hook is itself still a no-op
+//! shim (`rosebed-world`'s `behavior_shims::leaf_decay`), and wiring this crate
+//! into it would mean changing `rosebed-world` (the dependency has to point
+//! world -> leaf-decay, mirroring `World.zig` importing `leaf_decay.zig`).
+//! So the carried-over tests drive this crate's port through this local double.
+//!
+//! The double mirrors the storage, metadata and random-tick seam of
+//! `World.zig` that `leaf_decay.zig` reaches, on top of the real `rosebed-chunk`
+//! column and `rosebed-block` registry. Everything else in `World.zig`
+//! (weather, frost, the entity listener probe, the redstone/fluid/other block
+//! hooks, sounds and rendering) is left out: the tests never reach it, and
+//! `rosebed-world` already owns that behavior.
 
 use std::collections::HashMap;
 
+use rosebed_block::block::{Block, Stack};
+use rosebed_chunk::chunk::{Chunk, HEIGHT, WIDTH};
 use rosebed_core::world::block_pos::BlockPos;
 use rosebed_core::world::java_random::JavaRandom;
 
 use crate::leaf_decay;
-use crate::shims::block::{Block, Stack};
-use crate::shims::chunk::{Chunk, HEIGHT, WIDTH};
 
 pub fn floor_div(value: i32, divisor: i32) -> i32 {
     value.div_euclid(divisor)
@@ -67,81 +75,81 @@ impl World {
     pub fn create_chunk(&mut self, chunk_x: i32, chunk_z: i32) -> &mut Chunk {
         self.chunks
             .entry((chunk_x, chunk_z))
-            .or_insert_with(|| Chunk::new(chunk_x, chunk_z))
+            .or_insert_with(|| Chunk::init(chunk_x, chunk_z))
     }
 
     pub fn get_block(&self, pos: BlockPos) -> Block {
-        if pos.y < 0 || pos.y >= HEIGHT {
-            return Block::Air;
+        if pos.y < 0 || pos.y >= HEIGHT as i32 {
+            return Block::air;
         }
-        let Some(chunk) = self.get_chunk(floor_div(pos.x, WIDTH), floor_div(pos.z, WIDTH)) else {
-            return Block::Air;
+        let Some(chunk) = self.get_chunk(floor_div(pos.x, WIDTH as i32), floor_div(pos.z, WIDTH as i32)) else {
+            return Block::air;
         };
         chunk.get_block(
-            floor_mod(pos.x, WIDTH) as u32,
+            floor_mod(pos.x, WIDTH as i32) as u32,
             pos.y as u32,
-            floor_mod(pos.z, WIDTH) as u32,
+            floor_mod(pos.z, WIDTH as i32) as u32,
         )
     }
 
     pub fn set_block(&mut self, pos: BlockPos, id: Block) {
-        if pos.y < 0 || pos.y >= HEIGHT {
+        if pos.y < 0 || pos.y >= HEIGHT as i32 {
             return;
         }
         let Some(chunk) = self
             .chunks
-            .get_mut(&(floor_div(pos.x, WIDTH), floor_div(pos.z, WIDTH)))
+            .get_mut(&(floor_div(pos.x, WIDTH as i32), floor_div(pos.z, WIDTH as i32)))
         else {
             return;
         };
         chunk.set_block(
-            floor_mod(pos.x, WIDTH) as u32,
+            floor_mod(pos.x, WIDTH as i32) as u32,
             pos.y as u32,
-            floor_mod(pos.z, WIDTH) as u32,
+            floor_mod(pos.z, WIDTH as i32) as u32,
             id,
         );
     }
 
     pub fn get_block_metadata(&self, pos: BlockPos) -> u8 {
-        if pos.y < 0 || pos.y >= HEIGHT {
+        if pos.y < 0 || pos.y >= HEIGHT as i32 {
             return 0;
         }
-        let Some(chunk) = self.get_chunk(floor_div(pos.x, WIDTH), floor_div(pos.z, WIDTH)) else {
+        let Some(chunk) = self.get_chunk(floor_div(pos.x, WIDTH as i32), floor_div(pos.z, WIDTH as i32)) else {
             return 0;
         };
         chunk.get_block_metadata(
-            floor_mod(pos.x, WIDTH) as u32,
+            floor_mod(pos.x, WIDTH as i32) as u32,
             pos.y as u32,
-            floor_mod(pos.z, WIDTH) as u32,
+            floor_mod(pos.z, WIDTH as i32) as u32,
         )
     }
 
     pub fn set_block_metadata(&mut self, pos: BlockPos, value: u8) {
-        if pos.y < 0 || pos.y >= HEIGHT {
+        if pos.y < 0 || pos.y >= HEIGHT as i32 {
             return;
         }
         let Some(chunk) = self
             .chunks
-            .get_mut(&(floor_div(pos.x, WIDTH), floor_div(pos.z, WIDTH)))
+            .get_mut(&(floor_div(pos.x, WIDTH as i32), floor_div(pos.z, WIDTH as i32)))
         else {
             return;
         };
         chunk.set_block_metadata(
-            floor_mod(pos.x, WIDTH) as u32,
+            floor_mod(pos.x, WIDTH as i32) as u32,
             pos.y as u32,
-            floor_mod(pos.z, WIDTH) as u32,
+            floor_mod(pos.z, WIDTH as i32) as u32,
             value,
         );
     }
 
     pub fn chunks_exist(&self, min_x: i32, min_y: i32, min_z: i32, max_x: i32, max_y: i32, max_z: i32) -> bool {
-        if max_y < 0 || min_y >= HEIGHT {
+        if max_y < 0 || min_y >= HEIGHT as i32 {
             return false;
         }
-        let mut chunk_x = floor_div(min_x, WIDTH);
-        while chunk_x <= floor_div(max_x, WIDTH) {
-            let mut chunk_z = floor_div(min_z, WIDTH);
-            while chunk_z <= floor_div(max_z, WIDTH) {
+        let mut chunk_x = floor_div(min_x, WIDTH as i32);
+        while chunk_x <= floor_div(max_x, WIDTH as i32) {
+            let mut chunk_z = floor_div(min_z, WIDTH as i32);
+            while chunk_z <= floor_div(max_z, WIDTH as i32) {
                 if self.get_chunk(chunk_x, chunk_z).is_none() {
                     return false;
                 }
@@ -157,27 +165,28 @@ impl World {
     }
 
     pub fn set_block_and_metadata_with_notify(&mut self, pos: BlockPos, id: Block, meta: u8) {
-        if pos.y < 0 || pos.y >= HEIGHT {
+        if pos.y < 0 || pos.y >= HEIGHT as i32 {
             return;
         }
         let Some(chunk) = self
             .chunks
-            .get_mut(&(floor_div(pos.x, WIDTH), floor_div(pos.z, WIDTH)))
+            .get_mut(&(floor_div(pos.x, WIDTH as i32), floor_div(pos.z, WIDTH as i32)))
         else {
             return;
         };
-        let local_x = floor_mod(pos.x, WIDTH) as u32;
+        let local_x = floor_mod(pos.x, WIDTH as i32) as u32;
         let local_y = pos.y as u32;
-        let local_z = floor_mod(pos.z, WIDTH) as u32;
+        let local_z = floor_mod(pos.z, WIDTH as i32) as u32;
         let previous = chunk.get_block(local_x, local_y, local_z);
-        let _previous_meta = chunk.get_block_metadata(local_x, local_y, local_z);
         chunk.set_block(local_x, local_y, local_z, id);
-        // PORT-STUB: redstone.onBlockRemoved is not shimmed.
         chunk.set_block_metadata(local_x, local_y, local_z, meta);
         if previous != id {
+            // PORT-STUB: the double drives only the leaf-decay hook of
+            // `World.setBlockAndMetadataWithNotify`. The rest of the
+            // notification chain (redstone, added-block, neighbour changes)
+            // lives in `rosebed-world`.
             leaf_decay::on_block_removed(self, pos, previous);
         }
-        // PORT-STUB: onBlockAdded and notifyBlockChange are not shimmed.
     }
 
     pub fn tick_random_blocks(&mut self, center_chunk_x: i32, center_chunk_z: i32) {
@@ -192,25 +201,27 @@ impl World {
                 if !self.chunks.contains_key(&(chunk_x, chunk_z)) {
                     continue;
                 }
-                let base_x = chunk_x * WIDTH;
-                let base_z = chunk_z * WIDTH;
+                let base_x = chunk_x * WIDTH as i32;
+                let base_z = chunk_z * WIDTH as i32;
 
                 if self.sound_counter == 0 {
                     self.play_cave_ambience(chunk_x, chunk_z);
                 }
 
-                // The rolls are still drawn so the RNG stream stays aligned
-                // with the original even though nothing can happen yet.
+                // The roll is kept so the RNG stream matches `World.zig`.
                 let _ = self.rand.next_int_bound(LIGHTNING_ODDS);
-                // PORT-STUB: weather is not shimmed, so no lightning strike lands.
+                // PORT-STUB: the double has no weather, so no lightning strike
+                // can land (see `rosebed-world` for the real behavior).
 
                 if self.rand.next_int_bound(SNOW_ODDS) == 0 {
                     self.update_lcg = self.update_lcg.wrapping_mul(3).wrapping_add(1013904223);
-                    // PORT-STUB: settleFrost needs biomes and weather.
+                    // PORT-STUB: `settleFrost` needs biomes and weather, which
+                    // the double does not model (see `rosebed-world`).
                 }
 
-                // PORT-STUB: the prefetch pass reads a local copy of
-                // update_lcg and never writes it back, so it is skipped.
+                // PORT-STUB: the Zig prefetch pass only warms caches and never
+                // writes `update_lcg` back, so skipping it cannot change any
+                // observable state.
 
                 for _ in 0..RANDOM_TICK_SAMPLES {
                     self.update_lcg = self.update_lcg.wrapping_mul(3).wrapping_add(1013904223);
@@ -225,20 +236,21 @@ impl World {
                         base_z + local_z as i32,
                     );
 
-                    if sampled == Block::Leaves {
+                    if sampled == Block::leaves {
                         leaf_decay::tick(self, at);
                         continue;
                     }
-                    // PORT-STUB: the random-tick hooks of the other blocks are
-                    // not shimmed; `leaf_decay` is the only one this crate ports.
+                    // PORT-STUB: only leaf decay is driven here. The other
+                    // random-tick hooks belong to the wider world port
+                    // (`rosebed-world` / `rosebed-block-behavior`).
                 }
             }
         }
     }
 
-    /// PORT-STUB: the draw sequence of `playCaveAmbience` is kept up to the
-    /// missing listener probe. Without an entity probe no cave sound is ever
-    /// played (and the pitch/interval draws after it never happen).
+    /// Mirrors the draw sequence of `playCaveAmbience` up to the listener
+    /// probe. The double has no entities, so no cave sound is played and the
+    /// pitch/interval draws after the probe never happen.
     fn play_cave_ambience(&mut self, chunk_x: i32, chunk_z: i32) {
         self.update_lcg = self.update_lcg.wrapping_mul(3).wrapping_add(1013904223);
         let bits = self.update_lcg >> 2;
@@ -254,7 +266,7 @@ impl World {
                 chunk.get_block_light(local_x, local_y, local_z),
             )
         };
-        if sampled != Block::Air {
+        if sampled != Block::air {
             return;
         }
         let full_light = sky_light.max(block_light);
@@ -264,6 +276,7 @@ impl World {
         if sky_light > 0 {
             return;
         }
-        // PORT-STUB: no entity probe exists, so there is no listener to play for.
+        // PORT-STUB: no entity probe exists in the double, so there is no
+        // listener to play for (see `rosebed-world` for the real probe).
     }
 }

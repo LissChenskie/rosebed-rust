@@ -13,10 +13,13 @@
 //!   cannot do that under Rust's borrow rules, so the same logic runs on voice
 //!   indices and a small pool selector instead. Observable behavior is
 //!   identical.
-//! * `sdl3` has no Rust port yet; the `PORT-STUB` shims below cover exactly
-//!   what this file uses. The SDL audio objects sit behind traits so a real
-//!   SDL3_mixer backend can implement them: [`crate::sdl_mixer`] does that
-//!   over `rosebed_sdl3::mixer` behind the `sdl-mixer` feature.
+//! * `sdl3` is the real [`rosebed_sdl3`] layer where it is link-free: the audio
+//!   format/spec and the 3D point are re-exported from it. Its mixer, track,
+//!   audio and stream handles are runtime-gated (`runtime` + `mixer`), so the
+//!   `PORT-STUB` traits below cover exactly what this file uses. The SDL audio
+//!   objects sit behind those traits so a real SDL3_mixer backend can implement
+//!   them: [`crate::sdl_mixer`] does that over `rosebed_sdl3::mixer` behind the
+//!   `sdl-mixer` feature.
 //! * The generated `assets` module is the [`rosebed_assets`] registry, which
 //!   embeds the fetched resource tree exactly like the Zig build's
 //!   `src/assets/root.zig`.
@@ -40,16 +43,20 @@ const streaming_gain: f32 = 0.5;
 const interface_gain: f32 = 0.25;
 const music_interval: i32 = 12000;
 
-/// PORT-STUB: stands in for the `anyerror` set the Zig file propagates: the
-/// sdl3 bindings' `error.SdlError` plus the `std.Io` errors from
-/// `loadResources`.
+/// The error set the Zig file propagates through `anyerror`: the SDL3 error
+/// from [`rosebed_sdl3`] plus the `std.Io` errors from `loadResources`.
 #[derive(Debug)]
 pub enum Error {
-    /// An SDL3_mixer call failed. The real bindings carry SDL's last error
-    /// string.
-    Sdl(String),
+    /// An SDL3 or SDL3_mixer call failed ([`rosebed_sdl3::Error`]).
+    Sdl(rosebed_sdl3::Error),
     /// A filesystem error from [`Manager::load_resources`].
     Io(std::io::Error),
+}
+
+impl From<rosebed_sdl3::Error> for Error {
+    fn from(error: rosebed_sdl3::Error) -> Error {
+        Error::Sdl(error)
+    }
 }
 
 impl From<std::io::Error> for Error {
@@ -61,16 +68,17 @@ impl From<std::io::Error> for Error {
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Error::Sdl(message) => write!(f, "SDL error: {message}"),
-            Error::Io(error) => error.fmt(f),
+            Error::Sdl(error) => std::fmt::Display::fmt(error, f),
+            Error::Io(error) => std::fmt::Display::fmt(error, f),
         }
     }
 }
 
 impl std::error::Error for Error {}
 
-/// PORT-STUB: minimal `sdl3` shim, extracted from the zig-sdl3 bindings
-/// (`src/audio.zig`, `src/io_stream.zig` and `src/mixer.zig`).
+/// The `sdl3` shim: the real [`rosebed_sdl3`] types where they are link-free,
+/// and local trait stand-ins for the handles that only exist with
+/// `rosebed-sdl3`'s `runtime` + `mixer` features.
 ///
 /// The audio objects are described by traits. The real backend
 /// ([`crate::sdl_mixer`], behind the `sdl-mixer` feature) implements
@@ -78,21 +86,8 @@ impl std::error::Error for Error {}
 /// of SDL3_mixer; everything here is exactly the surface `Manager.zig` calls.
 pub mod sdl3 {
     pub mod audio {
-        /// PORT-STUB: `audio.Format`. Only the format the offline tests ask
-        /// for is named; the real enum is SDL's bit-encoded audio format.
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub enum Format {
-            /// `SDL_AUDIO_S16LE`.
-            Signed16BitLittleEndian,
-        }
-
-        /// PORT-STUB: `audio.Spec` (format, channels and sample rate).
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub struct Spec {
-            pub format: Format,
-            pub num_channels: usize,
-            pub sample_rate: usize,
-        }
+        // The real SDL audio format and spec: pure types, no linking needed.
+        pub use rosebed_sdl3::audio::{AudioFormat as Format, Spec};
     }
 
     pub mod mixer {
@@ -100,16 +95,14 @@ pub mod sdl3 {
 
         use super::super::Error;
 
-        /// PORT-STUB: `mixer.Point3d`, a right-handed coordinate (negative x
-        /// left, positive y up, negative z forward).
-        #[derive(Clone, Copy, Debug, Default, PartialEq)]
-        pub struct Point3d {
-            pub x: f32,
-            pub y: f32,
-            pub z: f32,
-        }
+        // The real right-handed 3D point: negative x left, positive y up,
+        // negative z forward.
+        pub use rosebed_sdl3::mixer::Point3d;
 
         /// PORT-STUB: `mixer.Mixer`, the top-level SDL_mixer object.
+        /// `rosebed_sdl3::mixer::Mixer` is the real handle, but it is only
+        /// compiled with `runtime` + `mixer`; this trait keeps the manager
+        /// generic over it (and over the offline test fakes).
         ///
         /// The Zig wrapper also needs a global `sdl3.mixer.init()` before a
         /// mixer can be created and `sdl3.mixer.quit()` after it is destroyed;
@@ -150,6 +143,9 @@ pub mod sdl3 {
         }
 
         /// PORT-STUB: `mixer.Track`, one mixing input.
+        /// `rosebed_sdl3::mixer::Track` is the real handle, but it is only
+        /// compiled with `runtime` + `mixer`; this trait keeps the manager
+        /// generic over it (and over the offline test fakes).
         pub trait Track {
             /// `mixer.Audio`.
             type Audio: Audio;
@@ -182,13 +178,15 @@ pub mod sdl3 {
         }
 
         /// PORT-STUB: `mixer.Audio`, an opaque, shareable handle to audio data.
-        /// Zig's `Audio.deinit` is `Drop` in a real backend; handles are
-        /// copyable, hence [`Clone`].
+        /// `rosebed_sdl3::mixer::Audio` is the real handle, but it is only
+        /// compiled with `runtime` + `mixer`. Zig's `Audio.deinit` is `Drop`
+        /// in a real backend; handles are copyable, hence [`Clone`].
         pub trait Audio: Clone {}
 
         /// PORT-STUB: `io_stream.Stream`, an opaque SDL I/O handle used as a
-        /// track input. Zig passes `[:0]const u8` paths; Rust file APIs take
-        /// ordinary [`Path`]s.
+        /// track input. `rosebed_sdl3::iostream::Stream` is the real handle,
+        /// but it is only compiled with `runtime`. Zig passes `[:0]const u8`
+        /// paths; Rust file APIs take ordinary [`Path`]s.
         pub trait Stream: Sized {
             /// `io_stream.Stream.initFromConstMem(data)`.
             fn init_from_const_mem(data: &'static [u8]) -> Result<Self, Error>;
@@ -719,14 +717,10 @@ mod tests {
     use std::cell::{Cell, RefCell};
 
     use super::*;
-    use sdl3::audio::{Format, Spec};
+    use sdl3::audio::Spec;
     use sdl3::mixer::{Audio, Mixer, Point3d, Stream, Track};
 
-    const spec: Spec = Spec {
-        format: Format::Signed16BitLittleEndian,
-        num_channels: 2,
-        sample_rate: 44100,
-    };
+    const spec: Spec = Spec::STEREO_44100_S16;
 
     #[derive(Clone)]
     struct FakeAudio {

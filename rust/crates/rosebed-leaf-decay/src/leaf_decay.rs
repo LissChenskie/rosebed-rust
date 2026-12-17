@@ -6,12 +6,12 @@
 //! grid exactly as in the original.
 //!
 //! The Zig `tick` returns `!void` because appending a drop and notifying the
-//! world can fail. Both are infallible in the local shims, so the port
+//! world can fail. Both are infallible in the local world double, so the port
 //! returns `()`.
 
+use rosebed_block::block::Block;
 use rosebed_core::world::block_pos::BlockPos;
 
-use crate::shims::block::Block;
 use crate::shims::world::{DroppedBlock, World};
 
 /// Metadata bit that marks a leaf for a decay check.
@@ -21,8 +21,8 @@ const SIDE: usize = (REACH * 2 + 1) as usize;
 
 pub fn on_block_removed(world_map: &mut World, pos: BlockPos, removed: Block) {
     let radius: i32 = match removed {
-        Block::Log => REACH,
-        Block::Leaves => 1,
+        Block::log => REACH,
+        Block::leaves => 1,
         _ => return,
     };
     if !world_map.chunks_exist(
@@ -43,7 +43,7 @@ pub fn on_block_removed(world_map: &mut World, pos: BlockPos, removed: Block) {
             let mut dz = -radius;
             while dz <= radius {
                 let at = pos.offset(dx, dy, dz);
-                if world_map.get_block(at) == Block::Leaves {
+                if world_map.get_block(at) == Block::leaves {
                     let meta = world_map.get_block_metadata(at);
                     world_map.set_block_metadata(at, meta | CHECK_BIT);
                 }
@@ -56,7 +56,7 @@ pub fn on_block_removed(world_map: &mut World, pos: BlockPos, removed: Block) {
 }
 
 pub fn tick(world_map: &mut World, pos: BlockPos) {
-    if world_map.get_block(pos) != Block::Leaves {
+    if world_map.get_block(pos) != Block::leaves {
         return;
     }
     let meta = world_map.get_block_metadata(pos);
@@ -79,10 +79,10 @@ pub fn tick(world_map: &mut World, pos: BlockPos) {
         return;
     }
 
-    if let Some(stack) = Block::Leaves.drop(meta, &mut world_map.rand) {
+    if let Some(stack) = Block::leaves.drop(meta, &mut world_map.rand) {
         world_map.dropped.push(DroppedBlock { pos, stack });
     }
-    world_map.set_block_with_notify(pos, Block::Air);
+    world_map.set_block_with_notify(pos, Block::air);
 }
 
 fn has_log_in_reach(world_map: &World, pos: BlockPos) -> bool {
@@ -95,8 +95,8 @@ fn has_log_in_reach(world_map: &World, pos: BlockPos) -> bool {
                     pos.y + iy as i32 - REACH,
                     pos.z + iz as i32 - REACH,
                 )) {
-                    Block::Log => 0,
-                    Block::Leaves => -2,
+                    Block::log => 0,
+                    Block::leaves => -2,
                     _ => -1,
                 };
             }
@@ -151,7 +151,7 @@ fn spread_from(cells: &mut [[[i8; SIDE]; SIDE]; SIDE], ix: usize, iy: usize, iz:
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shims::block::{Block, Id};
+    use rosebed_block::block::{Block, Id};
     use crate::shims::world::World;
 
     fn test_world() -> World {
@@ -164,12 +164,12 @@ mod tests {
     fn removing_a_log_flags_the_leaves_around_it_for_a_decay_check() {
         let mut w = test_world();
 
-        w.set_block(BlockPos::new(8, 20, 8), Block::Log);
-        w.set_block(BlockPos::new(8, 24, 8), Block::Leaves);
-        w.set_block(BlockPos::new(12, 20, 12), Block::Leaves);
-        w.set_block(BlockPos::new(8, 20, 13), Block::Leaves);
+        w.set_block(BlockPos::new(8, 20, 8), Block::log);
+        w.set_block(BlockPos::new(8, 24, 8), Block::leaves);
+        w.set_block(BlockPos::new(12, 20, 12), Block::leaves);
+        w.set_block(BlockPos::new(8, 20, 13), Block::leaves);
 
-        w.set_block_with_notify(BlockPos::new(8, 20, 8), Block::Air);
+        w.set_block_with_notify(BlockPos::new(8, 20, 8), Block::air);
 
         assert!(w.get_block_metadata(BlockPos::new(8, 24, 8)) & CHECK_BIT != 0);
         assert!(w.get_block_metadata(BlockPos::new(12, 20, 12)) & CHECK_BIT != 0);
@@ -180,11 +180,11 @@ mod tests {
     fn harvesting_leaves_flags_only_the_directly_neighbouring_leaves() {
         let mut w = test_world();
 
-        w.set_block(BlockPos::new(8, 20, 8), Block::Leaves);
-        w.set_block(BlockPos::new(9, 20, 8), Block::Leaves);
-        w.set_block(BlockPos::new(11, 20, 8), Block::Leaves);
+        w.set_block(BlockPos::new(8, 20, 8), Block::leaves);
+        w.set_block(BlockPos::new(9, 20, 8), Block::leaves);
+        w.set_block(BlockPos::new(11, 20, 8), Block::leaves);
 
-        w.set_block_with_notify(BlockPos::new(8, 20, 8), Block::Air);
+        w.set_block_with_notify(BlockPos::new(8, 20, 8), Block::air);
 
         assert!(w.get_block_metadata(BlockPos::new(9, 20, 8)) & CHECK_BIT != 0);
         assert_eq!(0, w.get_block_metadata(BlockPos::new(11, 20, 8)) & CHECK_BIT);
@@ -194,17 +194,17 @@ mod tests {
     fn a_flagged_leaf_within_reach_of_a_log_keeps_its_foliage() {
         let mut w = test_world();
 
-        w.set_block(BlockPos::new(8, 20, 8), Block::Log);
+        w.set_block(BlockPos::new(8, 20, 8), Block::log);
         let mut y: i32 = 21;
         while y <= 24 {
-            w.set_block(BlockPos::new(8, y, 8), Block::Leaves);
+            w.set_block(BlockPos::new(8, y, 8), Block::leaves);
             y += 1;
         }
         w.set_block_metadata(BlockPos::new(8, 24, 8), CHECK_BIT);
 
         tick(&mut w, BlockPos::new(8, 24, 8));
 
-        assert_eq!(Block::Leaves, w.get_block(BlockPos::new(8, 24, 8)));
+        assert_eq!(Block::leaves, w.get_block(BlockPos::new(8, 24, 8)));
         assert_eq!(0, w.get_block_metadata(BlockPos::new(8, 24, 8)));
     }
 
@@ -212,17 +212,17 @@ mod tests {
     fn a_flagged_leaf_out_of_reach_of_any_log_decays_away() {
         let mut w = test_world();
 
-        w.set_block(BlockPos::new(8, 20, 8), Block::Log);
+        w.set_block(BlockPos::new(8, 20, 8), Block::log);
         let mut y: i32 = 21;
         while y <= 25 {
-            w.set_block(BlockPos::new(8, y, 8), Block::Leaves);
+            w.set_block(BlockPos::new(8, y, 8), Block::leaves);
             y += 1;
         }
         w.set_block_metadata(BlockPos::new(8, 25, 8), CHECK_BIT);
 
         tick(&mut w, BlockPos::new(8, 25, 8));
 
-        assert_eq!(Block::Air, w.get_block(BlockPos::new(8, 25, 8)));
+        assert_eq!(Block::air, w.get_block(BlockPos::new(8, 25, 8)));
         assert!(w.get_block_metadata(BlockPos::new(8, 24, 8)) & CHECK_BIT != 0);
     }
 
@@ -230,11 +230,11 @@ mod tests {
     fn an_unflagged_leaf_is_left_alone() {
         let mut w = test_world();
 
-        w.set_block(BlockPos::new(8, 30, 8), Block::Leaves);
+        w.set_block(BlockPos::new(8, 30, 8), Block::leaves);
 
         tick(&mut w, BlockPos::new(8, 30, 8));
 
-        assert_eq!(Block::Leaves, w.get_block(BlockPos::new(8, 30, 8)));
+        assert_eq!(Block::leaves, w.get_block(BlockPos::new(8, 30, 8)));
     }
 
     #[test]
@@ -243,7 +243,7 @@ mod tests {
 
         for x in 0..16 {
             for z in 0..16 {
-                w.set_block(BlockPos::new(x, 40, z), Block::Leaves);
+                w.set_block(BlockPos::new(x, 40, z), Block::leaves);
                 w.set_block_metadata(BlockPos::new(x, 40, z), 1 | CHECK_BIT);
             }
         }
@@ -256,7 +256,7 @@ mod tests {
 
         assert!(!w.dropped.is_empty());
         for entry in &w.dropped {
-            assert_eq!(Id::Block(Block::Sapling), entry.stack.id);
+            assert_eq!(Id::Block(Block::sapling), entry.stack.id);
             assert_eq!(1, entry.stack.meta);
         }
     }
@@ -267,7 +267,7 @@ mod tests {
 
         for x in 0..16 {
             for z in 0..16 {
-                w.set_block(BlockPos::new(x, 64, z), Block::Leaves);
+                w.set_block(BlockPos::new(x, 64, z), Block::leaves);
                 w.set_block_metadata(BlockPos::new(x, 64, z), CHECK_BIT);
             }
         }
@@ -278,7 +278,7 @@ mod tests {
             w.tick_random_blocks(0, 0);
             for x in 0..16 {
                 for z in 0..16 {
-                    if w.get_block(BlockPos::new(x, 64, z)) == Block::Air {
+                    if w.get_block(BlockPos::new(x, 64, z)) == Block::air {
                         decayed += 1;
                     }
                 }

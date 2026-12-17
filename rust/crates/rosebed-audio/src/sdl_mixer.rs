@@ -10,33 +10,25 @@
 //!   object is destroyed on drop, so decoded audio is shared through an
 //!   [`Rc`].
 //!
-//! Linking needs native SDL3 and SDL3_mixer; `cargo check --features sdl-mixer`
-//! works without either. `MIX_Init`/`MIX_Quit` bracket the mixer through a
-//! guard declared after it, so quitting happens after the mixer is destroyed.
+//! Linking needs native SDL3 and SDL3_mixer plus one of `rosebed-sdl3`'s
+//! `link-*` features; `cargo check --features sdl-mixer` works without either.
+//! `MIX_Init`/`MIX_Quit` bracket the mixer through a guard declared after it,
+//! so quitting happens after the mixer is destroyed.
 
 use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
 
-use rosebed_sdl3::audio::{AudioFormat, DeviceId, Spec as NativeSpec};
+use rosebed_sdl3::audio::DeviceId;
 use rosebed_sdl3::iostream::{FileMode, Stream as NativeStream};
 use rosebed_sdl3::mixer::{
     self as native, Audio as NativeAudio, Mixer as NativeMixer, Point3d as NativePoint3d,
     Track as NativeTrack,
 };
 
-use crate::manager::sdl3::audio::{Format, Spec};
+use crate::manager::sdl3::audio::Spec;
 use crate::manager::sdl3::mixer::{Audio, Mixer, Point3d, Stream, Track};
 use crate::manager::Error;
-
-impl From<rosebed_sdl3::Error> for Error {
-    fn from(error: rosebed_sdl3::Error) -> Error {
-        match error {
-            rosebed_sdl3::Error::Sdl(message) => Error::Sdl(message),
-            other => Error::Sdl(other.to_string()),
-        }
-    }
-}
 
 /// An [`Audio`] handle backed by SDL3_mixer, shared like Zig's copyable
 /// `Audio`.
@@ -88,7 +80,7 @@ impl Mixer for SdlMixer {
     fn init_offline(spec: Spec) -> Result<SdlMixer, Error> {
         native::init()?;
         let guard = MixerGuard;
-        let mixer = NativeMixer::init(to_native_spec(spec)?)?;
+        let mixer = NativeMixer::init(spec)?;
         Ok(SdlMixer::new(mixer, guard))
     }
 
@@ -197,64 +189,14 @@ impl Stream for NativeStream {
     }
 }
 
-/// Converts the shim's audio spec into the SDL one.
-fn to_native_spec(spec: Spec) -> Result<NativeSpec, Error> {
-    let format = match spec.format {
-        Format::Signed16BitLittleEndian => AudioFormat::S16LittleEndian,
-    };
-    let num_channels = u8::try_from(spec.num_channels).map_err(|_| {
-        Error::Sdl(format!(
-            "{} channels do not fit in SDL's u8 channel count",
-            spec.num_channels
-        ))
-    })?;
-    let sample_rate = i32::try_from(spec.sample_rate).map_err(|_| {
-        Error::Sdl(format!(
-            "sample rate {} does not fit in SDL's i32 rate",
-            spec.sample_rate
-        ))
-    })?;
-    Ok(NativeSpec {
-        format,
-        num_channels,
-        sample_rate,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn a_stereo_s16_spec_converts_to_sdl() {
-        let spec = to_native_spec(Spec {
-            format: Format::Signed16BitLittleEndian,
-            num_channels: 2,
-            sample_rate: 44_100,
-        })
-        .unwrap();
-        assert_eq!(spec, NativeSpec::STEREO_44100_S16);
-    }
-
-    #[test]
-    fn a_channel_count_that_does_not_fit_is_an_error() {
-        let spec = Spec {
-            format: Format::Signed16BitLittleEndian,
-            num_channels: 256,
-            sample_rate: 44_100,
-        };
-        assert!(matches!(to_native_spec(spec), Err(Error::Sdl(_))));
-    }
-
-    #[test]
     #[ignore = "requires native SDL3_mixer and a linked SDL3"]
     fn an_offline_mixer_creates_a_track_and_renders_silence() {
-        let mixer = SdlMixer::init_offline(Spec {
-            format: Format::Signed16BitLittleEndian,
-            num_channels: 2,
-            sample_rate: 44_100,
-        })
-        .unwrap();
+        let mixer = SdlMixer::init_offline(Spec::STEREO_44100_S16).unwrap();
         let track = mixer.create_track().unwrap();
         assert!(!track.is_playing());
 
