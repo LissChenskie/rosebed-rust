@@ -9,15 +9,18 @@
 use std::sync::OnceLock;
 
 /// 65536-entry sine table, computed once on first use.
-static SIN_TABLE: OnceLock<[f32; 65536]> = OnceLock::new();
+///
+/// Stored in a heap `Vec` on purpose: a 256 KB array built inside the
+/// `OnceLock` initializer would live on the caller's stack, and on Android the
+/// SDL thread's stack overflows during app init (the table is first touched
+/// from `TextureFx::init`).
+static SIN_TABLE: OnceLock<Vec<f32>> = OnceLock::new();
 
-fn sin_table() -> &'static [f32; 65536] {
+fn sin_table() -> &'static [f32] {
     SIN_TABLE.get_or_init(|| {
-        let mut table = [0.0f32; 65536];
-        for (i, value) in table.iter_mut().enumerate() {
-            *value = ((i as f64) * std::f64::consts::PI * 2.0 / 65536.0).sin() as f32;
-        }
-        table
+        (0..65536)
+            .map(|i| ((i as f64) * std::f64::consts::PI * 2.0 / 65536.0).sin() as f32)
+            .collect()
     })
 }
 
