@@ -6,9 +6,9 @@
 //! here. On native targets the Emscripten API does not exist, so stand-ins are
 //! compiled instead (marked `PORT-STUB`).
 //!
-//! The rosebed modules this file imports whose real ports cannot be driven
-//! from here come from [`crate::link::shims`]; the packet codec is
-//! `rosebed-net`'s real port and the close code is `rosebed-core`'s.
+//! The connection state machine is `rosebed-remote`'s real port, driven with
+//! the workspace `Level` through `Connection::handle_with_level`; the packet
+//! codec is `rosebed-net`'s real port and the close code is `rosebed-core`'s.
 
 use std::ffi::{c_char, c_void};
 use std::fmt;
@@ -16,8 +16,7 @@ use std::fmt;
 use rosebed_core::net::websocket;
 use rosebed_level::level::Level;
 use rosebed_net::packet::{self, Packet};
-
-use crate::link::shims::remote;
+use rosebed_remote::connection as remote;
 
 pub const MAX_URL_LEN: usize = 256;
 
@@ -131,10 +130,11 @@ unsafe extern "C" {
 
 /// PORT-STUB: the Emscripten WebSocket API only exists in the browser build.
 /// `rosebed-core::net::websocket` is the server-side HTTP/frame codec, not the
-/// browser's WebSocket object, so it cannot stand in here. These stand-ins
-/// keep the module compiling natively: `connect` still fails with
-/// [`WebLinkError::WebSocketUnavailable`], and the page reports itself
-/// insecure so `url` builds a `ws://` address.
+/// browser's WebSocket object, and no workspace crate ports the browser API
+/// (`rosebed_page_is_secure` is JS glue emitted by `build.zig`), so nothing
+/// real can stand in here. These stand-ins keep the module compiling natively:
+/// `connect` still fails with [`WebLinkError::WebSocketUnavailable`], and the
+/// page reports itself insecure so `url` builds a `ws://` address.
 #[cfg(not(target_os = "emscripten"))]
 mod native {
     use super::{
@@ -399,7 +399,10 @@ impl WebLink {
         self.inbound.truncate(rest);
 
         for message in messages {
-            self.connection.handle(level, self.username.text(), message)?;
+            let username = String::from_utf8_lossy(self.username.text());
+            self.connection
+                .handle_with_level(level, &username, message)
+                .map_err(|error| -> Error { error.to_string().into() })?;
         }
         Ok(())
     }
@@ -418,12 +421,15 @@ impl WebLink {
 
     /// `WebLink.isOpen`: not failed and the connection is not closed.
     pub fn is_open(&self) -> bool {
-        !self.failed && self.connection.state() != remote::State::Closed
+        !self.failed && self.connection.state != remote::State::Closed
     }
 
     /// `WebLink.disconnectReason`: the kick reason, if the server sent one.
     pub fn disconnect_reason(&self) -> Option<&str> {
-        self.connection.disconnect().map(|reason| reason.reason.as_str())
+        self.connection
+            .disconnect
+            .as_ref()
+            .map(|reason| reason.reason.as_str())
     }
 }
 
@@ -528,6 +534,8 @@ mod tests {
     #[test]
     fn pump_drains_packets_and_keeps_the_partial_tail() {
         let mut link = WebLink::default();
+        // A keep-alive is only a no-op once the connection is playing.
+        link.connection.state = remote::State::Playing;
         let mut writer = packet::Writer::new();
         packet::write(&mut writer, &Packet::KeepAlive).unwrap();
         packet::write(&mut writer, &Packet::KickDisconnect { reason: "bye".into() }).unwrap();

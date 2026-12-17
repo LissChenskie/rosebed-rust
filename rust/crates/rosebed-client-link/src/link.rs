@@ -9,8 +9,10 @@
 //!
 //! Zig's allocator and `std.Io` parameters disappear: Rust values own their
 //! memory, and `std::net`/`std::thread` are the IO layer. The packet codec is
-//! `rosebed-net`'s real port. Modules whose real ports cannot be driven from
-//! here keep a thin adapter in [`shims`], each marked `PORT-STUB`.
+//! `rosebed-net`'s real port, and the connection state machine is
+//! `rosebed-remote`'s. The connection is fed the workspace
+//! `rosebed_level::level::Level` through `Connection::handle_with_level`,
+//! which bridges the level hubs inside `rosebed-remote`.
 
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
@@ -21,8 +23,7 @@ use std::time::Duration;
 
 use rosebed_level::level::Level;
 use rosebed_net::packet;
-
-use self::shims::remote;
+use rosebed_remote::connection as remote;
 
 pub const READ_BUFFER_LEN: usize = 64 * 1024;
 pub const WRITE_BUFFER_LEN: usize = 32 * 1024;
@@ -156,7 +157,10 @@ impl Link {
         };
 
         for message in messages {
-            self.connection.handle(level, self.username.text(), message)?;
+            let username = String::from_utf8_lossy(self.username.text());
+            self.connection
+                .handle_with_level(level, &username, message)
+                .map_err(|error| -> Error { error.to_string().into() })?;
         }
         Ok(())
     }
@@ -177,12 +181,15 @@ impl Link {
     /// closed.
     pub fn is_open(&self) -> bool {
         let open = self.shared.lock().open;
-        open && self.connection.state() != remote::State::Closed
+        open && self.connection.state != remote::State::Closed
     }
 
     /// `Link.disconnectReason`: the kick reason, if the server sent one.
     pub fn disconnect_reason(&self) -> Option<&str> {
-        self.connection.disconnect().map(|reason| reason.reason.as_str())
+        self.connection
+            .disconnect
+            .as_ref()
+            .map(|reason| reason.reason.as_str())
     }
 }
 
@@ -271,76 +278,6 @@ fn write_loop(stream: TcpStream, shared: Arc<Shared>) {
     shared.lock().open = false;
 }
 
-/// Thin adapters for the rosebed modules `Link.zig` and `WebLink.zig` import
-/// whose real ports cannot be driven directly from this crate. Every item
-/// here is a `PORT-STUB`.
-pub mod shims {
-    /// PORT-STUB: `remote` from `src/remote/root.zig`. `rosebed-remote` is the
-    /// real port, but its `Connection::handle` takes `&mut game::Level` from
-    /// its own `shims::game` module, which is `pub(crate)`: outside the crate
-    /// that type can be neither named nor constructed, and the crate
-    /// re-exports neither it nor the module. `pump` therefore hands in the
-    /// real `rosebed_level::level::Level`, which this adapter cannot forward;
-    /// it drives the real connection for everything else (`begin`, the
-    /// outbox, `state`, `disconnect`) and keeps only the kick handling the
-    /// link layer observes.
-    pub mod remote {
-        use rosebed_level::level::Level;
-        use rosebed_net::packet::Packet;
-        use rosebed_remote::connection::Connection as Inner;
-
-        pub use rosebed_remote::connection::{Disconnect, State};
-
-        use crate::link::Result;
-
-        #[derive(Default)]
-        pub struct Connection {
-            inner: Inner,
-        }
-
-        impl Connection {
-            pub fn deinit(&mut self) {
-                self.inner.deinit();
-            }
-
-            pub fn begin(&mut self, username: &str) -> Result<()> {
-                self.inner.begin(username)?;
-                Ok(())
-            }
-
-            pub fn take_outbox(&mut self) -> Vec<u8> {
-                self.inner.take_outbox()
-            }
-
-            pub fn state(&self) -> State {
-                self.inner.state
-            }
-
-            pub fn disconnect(&self) -> Option<&Disconnect> {
-                self.inner.disconnect.as_ref()
-            }
-
-            pub fn handle(
-                &mut self,
-                _level: &mut Level,
-                _username: &[u8],
-                message: Packet,
-            ) -> Result<()> {
-                // `Inner::handle` is unreachable from here (see above); the
-                // link only needs a kick to close the connection, keeping the
-                // first reason like `Inner`'s `fail`.
-                if let Packet::KickDisconnect { reason } = message {
-                    if self.inner.disconnect.is_none() {
-                        self.inner.disconnect = Some(Disconnect { reason, owned: true });
-                    }
-                    self.inner.state = State::Closed;
-                }
-                Ok(())
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -371,7 +308,25 @@ mod tests {
         let server = thread::spawn(move || {
             let (mut socket, _) = listener.accept().unwrap();
             let mut writer = packet::Writer::new();
+            // Complete the login exchange so the connection reaches `Playing`
+            // before the keep-alive and the kick, as a real server would.
+            packet::write(
+                &mut writer,
+                &packet::Packet::Handshake { username: "Tester".into() },
+            )
+            .unwrap();
+            packet::write(
+                &mut writer,
+                &packet::Packet::Login {
+                    protocol_version: 1,
+                    username: "Tester".into(),
+                    map_seed: 0,
+                    dimension: 0,
+                },
+            )
+            .unwrap();
             packet::write(&mut writer, &packet::Packet::KeepAlive).unwrap();
+            packet::write(&mut writer, &packet::Packet::UpdateHealth { health: 17 }).unwrap();
             packet::write(&mut writer, &packet::Packet::KickDisconnect { reason: "bye".into() })
                 .unwrap();
             socket.write_all(writer.as_bytes()).unwrap();
@@ -386,6 +341,7 @@ mod tests {
 
         let mut level = test_level();
         link.pump(&mut level).unwrap();
+        assert_eq!(link.connection.health, 17);
         assert_eq!(link.disconnect_reason(), Some("bye"));
         assert!(!link.is_open());
 
