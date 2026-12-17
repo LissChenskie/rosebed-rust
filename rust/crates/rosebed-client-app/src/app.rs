@@ -6264,9 +6264,9 @@ const pad_scroll_speed: f32 = 8.0;
 // `rosebed-assets` tree has no `icon.png`, `github.png` or touch art, so these
 // stay empty until those files join the assets set; everything else the app
 // embeds comes from `rosebed-assets` through the `assets` adapter above.
-const icon_png: &[u8] = &[];
-const github_png: &[u8] = &[];
-const touch_png: &[u8] = &[];
+const icon_png: &[u8] = include_bytes!("../../../../web/favicon-96x96.png");
+const github_png: &[u8] = include_bytes!("../../../../web/github.png");
+const touch_png: &[u8] = include_bytes!("../../../../android/hud.png");
 
 fn splashes() -> &'static [String] {
     static SPLASHES: OnceLock<Vec<String>> = OnceLock::new();
