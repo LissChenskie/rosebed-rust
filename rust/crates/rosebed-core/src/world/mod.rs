@@ -2,6 +2,7 @@
 
 pub mod block_pos;
 pub mod deflate;
+pub mod dimension;
 pub mod generation;
 pub mod java_random;
 pub mod nbt;
