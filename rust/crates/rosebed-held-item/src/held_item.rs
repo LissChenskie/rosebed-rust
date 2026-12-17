@@ -8,11 +8,10 @@ use rosebed_render_core::item_lighting::{Lit, face_color, material};
 use rosebed_render_core::mesh_builder::MeshBuilder;
 
 use rosebed_block::block::Block;
+use rosebed_chunk_mesher::chunk_mesher;
 use rosebed_inventory::inventory::{Id, ItemStack};
 use rosebed_item::item::Item;
 use rosebed_mob_model::mob_model;
-
-use crate::shims::chunk_mesher;
 
 const DEGREES: f32 = PI / 180.0;
 

@@ -65,10 +65,6 @@ fn as_uniform_location(location: GLint) -> Option<NativeUniformLocation> {
     }
 }
 
-fn as_i32(value: bool) -> GLint {
-    if value { 1 } else { 0 }
-}
-
 /// Bytes per client pixel for the format/type pairs the game uses.
 fn pixel_size(format: GLenum, ty: GLenum) -> Option<usize> {
     let channels = match format {
@@ -119,8 +115,9 @@ fn copy_log(message: &str, log: &mut [u8]) -> GLsizei {
 /// The OpenGL implementation loaded from the platform driver.
 pub struct GlowGl {
     context: glow::Context,
-    // Keeps the GL library loaded while `context`'s function pointers exist.
-    _platform: PlatformLoader,
+    // Keeps the GL library loaded while `context`'s function pointers exist,
+    // and resolves the entry points `glow` does not expose.
+    platform: PlatformLoader,
 }
 
 impl std::fmt::Debug for GlowGl {
@@ -146,7 +143,7 @@ impl GlowGl {
             unsafe { glow::Context::from_loader_function(|name| platform.get_proc_address(name)) };
         Ok(GlowGl {
             context,
-            _platform: platform,
+            platform,
         })
     }
 }
@@ -469,12 +466,12 @@ impl Gl for GlowGl {
             *params = 0;
             return;
         };
-        *params = match pname {
-            constants::COMPILE_STATUS => as_i32(gl_call!(self, get_shader_compile_status(shader))),
-            // PORT-STUB: glow 0.18 only exposes compile and completion status
-            // for shader objects; any other pname cannot be queried through it.
-            _ => 0,
-        };
+        // `glow` only exposes compile/completion status for shader objects, so
+        // query the driver's own `glGetShaderiv` for every pname.
+        *params = self
+            .platform
+            .get_shader_iv(shader.0.get(), pname)
+            .unwrap_or(0);
     }
 
     fn get_shader_info_log(&mut self, shader: GLuint, log: &mut [u8]) -> GLsizei {
@@ -625,11 +622,9 @@ impl Gl for GlowGl {
                 return None;
             }
         }
-        // PORT-STUB: glow 0.18's `get_parameter_indexed_string` panics when
-        // the driver returns a null string. GL only does that for an invalid
-        // index, and the EXTENSIONS case is range-checked above; for other
-        // names the caller must pass a valid index.
-        Some(gl_call!(self, get_parameter_indexed_string(name, index)))
+        // Resolved directly so an out-of-range index surfaces as `None`
+        // instead of the panic inside `glow`'s null-pointer conversion.
+        self.platform.get_string_i(name, index)
     }
 }
 

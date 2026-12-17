@@ -241,6 +241,7 @@ dependencies = [
  "rosebed-entity-nbt",
  "rosebed-game-physics",
  "rosebed-item",
+ "rosebed-light",
  "rosebed-mobs",
  "rosebed-pathfinder",
  "rosebed-world",
@@ -374,7 +375,11 @@ dependencies = [
 name = "rosebed-chunk-view"
 version = "0.1.0"
 dependencies = [
+ "rosebed-block",
+ "rosebed-chunk",
  "rosebed-core",
+ "rosebed-light",
+ "rosebed-world",
 ]
 
 [[package]]
@@ -448,14 +453,18 @@ dependencies = [
 name = "rosebed-client-main"
 version = "0.1.0"
 dependencies = [
- "rosebed-core",
+ "rosebed-sdl3",
 ]
 
 [[package]]
 name = "rosebed-commands"
 version = "0.1.0"
 dependencies = [
+ "rosebed-achievements",
+ "rosebed-block",
  "rosebed-core",
+ "rosebed-item",
+ "rosebed-world",
 ]
 
 [[package]]
@@ -471,7 +480,13 @@ dependencies = [
 name = "rosebed-debug-render"
 version = "0.1.0"
 dependencies = [
- "rosebed-core",
+ "rosebed-atlas",
+ "rosebed-font",
+ "rosebed-gl",
+ "rosebed-gui",
+ "rosebed-render-core",
+ "rosebed-render-gl",
+ "rosebed-textures",
 ]
 
 [[package]]
@@ -479,7 +494,9 @@ name = "rosebed-decorate"
 version = "0.1.0"
 dependencies = [
  "rosebed-block",
+ "rosebed-chunk",
  "rosebed-core",
+ "rosebed-worldgen",
 ]
 
 [[package]]
@@ -512,7 +529,14 @@ dependencies = [
 name = "rosebed-entities-misc"
 version = "0.1.0"
 dependencies = [
+ "rosebed-bed-tnt",
+ "rosebed-block",
+ "rosebed-chunk",
  "rosebed-core",
+ "rosebed-entity",
+ "rosebed-entity-nbt",
+ "rosebed-game-physics",
+ "rosebed-world",
 ]
 
 [[package]]
@@ -522,7 +546,6 @@ dependencies = [
  "rosebed-block",
  "rosebed-chunk",
  "rosebed-core",
- "rosebed-fluid",
  "rosebed-game-physics",
  "rosebed-world",
 ]
@@ -547,7 +570,9 @@ dependencies = [
 name = "rosebed-entity-nbt"
 version = "0.1.0"
 dependencies = [
+ "rosebed-block",
  "rosebed-core",
+ "rosebed-item",
 ]
 
 [[package]]
@@ -592,7 +617,11 @@ dependencies = [
 name = "rosebed-freecam-wire"
 version = "0.1.0"
 dependencies = [
+ "rosebed-block",
  "rosebed-core",
+ "rosebed-net",
+ "rosebed-player",
+ "rosebed-tiles",
 ]
 
 [[package]]
@@ -680,12 +709,14 @@ dependencies = [
  "rosebed-block",
  "rosebed-core",
  "rosebed-item",
+ "rosebed-save",
 ]
 
 [[package]]
 name = "rosebed-item"
 version = "0.1.0"
 dependencies = [
+ "rosebed-block",
  "rosebed-core",
 ]
 
@@ -693,6 +724,8 @@ dependencies = [
 name = "rosebed-leaf-decay"
 version = "0.1.0"
 dependencies = [
+ "rosebed-block",
+ "rosebed-chunk",
  "rosebed-core",
 ]
 
@@ -754,6 +787,7 @@ name = "rosebed-mob-model"
 version = "0.1.0"
 dependencies = [
  "rosebed-core",
+ "rosebed-item",
  "rosebed-render-core",
 ]
 
@@ -849,13 +883,17 @@ dependencies = [
  "rosebed-gl",
  "rosebed-render-core",
  "rosebed-render-gl",
+ "rosebed-textures",
 ]
 
 [[package]]
 name = "rosebed-pathfinder"
 version = "0.1.0"
 dependencies = [
+ "rosebed-block",
+ "rosebed-chunk",
  "rosebed-core",
+ "rosebed-world",
 ]
 
 [[package]]
@@ -877,6 +915,7 @@ dependencies = [
  "rosebed-core",
  "rosebed-entity",
  "rosebed-fluid",
+ "rosebed-game-physics",
  "rosebed-inventory",
  "rosebed-item",
  "rosebed-world",
@@ -945,6 +984,7 @@ version = "0.1.0"
 dependencies = [
  "rosebed-assets",
  "rosebed-core",
+ "rosebed-font",
  "rosebed-gl",
  "rosebed-sdl3",
  "sdl3-sys",
@@ -1008,8 +1048,10 @@ dependencies = [
  "rosebed-core",
  "rosebed-font",
  "rosebed-gl",
+ "rosebed-gui",
  "rosebed-inventory",
  "rosebed-render-core",
+ "rosebed-screens-world",
  "rosebed-sdl3",
  "rosebed-settings",
  "rosebed-stats",
@@ -1096,6 +1138,7 @@ name = "rosebed-settings"
 version = "0.1.0"
 dependencies = [
  "rosebed-core",
+ "rosebed-world",
 ]
 
 [[package]]
@@ -1115,7 +1158,11 @@ dependencies = [
 name = "rosebed-stats"
 version = "0.1.0"
 dependencies = [
- "rosebed-core",
+ "rosebed-achievements",
+ "rosebed-assets",
+ "rosebed-block",
+ "rosebed-inventory",
+ "rosebed-item",
 ]
 
 [[package]]
@@ -1199,6 +1246,7 @@ dependencies = [
  "rosebed-chunk",
  "rosebed-core",
  "rosebed-gl",
+ "rosebed-light",
  "rosebed-render-core",
  "rosebed-world",
 ]
@@ -1208,6 +1256,7 @@ name = "rosebed-window"
 version = "0.1.0"
 dependencies = [
  "rosebed-core",
+ "rosebed-inventory",
 ]
 
 [[package]]
@@ -1230,6 +1279,8 @@ dependencies = [
 name = "rosebed-worldgen"
 version = "0.1.0"
 dependencies = [
+ "rosebed-block",
+ "rosebed-chunk",
  "rosebed-core",
 ]
 

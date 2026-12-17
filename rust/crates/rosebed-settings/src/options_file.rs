@@ -75,8 +75,21 @@ macro_rules! impl_choice {
     };
 }
 
+impl Choice for Difficulty {
+    const COUNT: usize = Difficulty::Hard as usize + 1;
+
+    fn from_ordinal(ordinal: u8) -> Option<Self> {
+        match ordinal {
+            0 => Some(Difficulty::Peaceful),
+            1 => Some(Difficulty::Easy),
+            2 => Some(Difficulty::Normal),
+            3 => Some(Difficulty::Hard),
+            _ => None,
+        }
+    }
+}
+
 impl_choice!(
-    Difficulty,
     RenderDistance,
     GuiScale,
     TouchScheme,

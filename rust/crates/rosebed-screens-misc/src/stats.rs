@@ -7,8 +7,8 @@ use rosebed_inventory::inventory::ItemStack;
 use rosebed_render_core::mesh_builder::MeshBuilder;
 use rosebed_stats::stats::{self, world, General, Kind, Stats};
 
-use crate::shims::button::{self, Button, HasButton};
-use crate::shims::gui::{self, Scaled};
+use rosebed_gui::button::{self, Button, HasButton};
+use rosebed_gui::gui::{self, Scaled};
 
 const DIRT_TILE_SCALE: f32 = 32.0;
 const LIST_DIRT_TINT: [u8; 4] = [32, 32, 32, 255];

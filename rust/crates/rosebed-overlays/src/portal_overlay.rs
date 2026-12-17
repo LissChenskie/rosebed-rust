@@ -6,15 +6,10 @@
 use rosebed_atlas::atlas::{self, Atlas};
 use rosebed_gl::Gl;
 use rosebed_render_gl::shader::Shader;
+use rosebed_textures::texture_fx::PORTAL_TILE;
 
 use crate::clamp;
 use crate::overlay;
-
-// PORT-STUB: `TextureFx.portal_tile` is `PORTAL_TILE` in
-// `rosebed_textures::texture_fx`, which is not a dependency of this crate
-// (rosebed-textures pulls the whole texture loader in for one constant), so
-// the value is repeated here. `rosebed-textures` keeps the same number.
-const PORTAL_TILE: u8 = 14;
 
 /// `portal_overlay.draw`.
 pub fn draw(gl: &mut dyn Gl, shader: &Shader, terrain: &Atlas, progress: f32) {

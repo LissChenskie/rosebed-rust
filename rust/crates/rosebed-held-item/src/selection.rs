@@ -4,10 +4,10 @@ use rosebed_core::world::block_pos::BlockPos;
 use rosebed_render_core::mesh_builder::MeshBuilder;
 
 use rosebed_block::block::Block;
+use rosebed_chunk_mesher::chunk_mesher::{self, Options};
+use rosebed_chunk_mesher::shims::world::ChunkView;
 use rosebed_render_gl::colorizer::Colorizer;
 use rosebed_world::world::World;
-
-use crate::shims::chunk_mesher::{self, Options};
 
 pub const EXPAND: f32 = 0.002;
 pub const OUTLINE_COLOR: [u8; 4] = [0, 0, 0, 102];
@@ -78,15 +78,17 @@ pub fn append_crack(
 ) {
     let first_vertex = mesh.vertices.len();
     let origin = mesh.local(f64::from(pos.x), f64::from(pos.y), f64::from(pos.z));
+    let view = ChunkView::at(world_map, pos.x, pos.z);
 
     chunk_mesher::build_block_at(
         mesh,
-        world_map,
+        &view,
         id,
         meta,
         pos,
         origin,
         &colorizer,
+        chunk_mesher::climate_at(&view, pos.x, pos.z),
         Options {
             override_tile: Some(crack_tile(progress)),
             ..Options::default()

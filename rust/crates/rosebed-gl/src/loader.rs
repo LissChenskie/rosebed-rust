@@ -7,7 +7,7 @@
 use std::ffi::{CString, c_char, c_void};
 
 use crate::constants;
-use crate::types::GLenum;
+use crate::types::{GLenum, GLint, GLuint};
 
 /// Something that prevented the GL function table from being loaded.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,6 +49,29 @@ pub(crate) struct PlatformLoader {
 /// values instead of null.
 fn is_invalid_proc_address(address: *const c_void) -> bool {
     address.is_null() || matches!(address as usize, 1 | 2 | 3 | usize::MAX)
+}
+
+/// `glGetShaderiv` shape:
+/// `void glGetShaderiv(GLuint shader, GLenum pname, GLint *params)`.
+type GetShaderIvFn = unsafe extern "system" fn(GLuint, GLenum, *mut GLint);
+
+/// `glGetStringi` shape:
+/// `const GLubyte *glGetStringi(GLenum name, GLuint index)`.
+type GetStringIFn = unsafe extern "system" fn(GLenum, GLuint) -> *const u8;
+
+/// The driver text behind a `glGetString`-family pointer.
+///
+/// GL strings are NUL-terminated ASCII/UTF-8 owned by the driver; a null
+/// pointer means the query failed (invalid name or index), which callers see
+/// as `None`.
+fn gl_string(pointer: *const u8) -> Option<String> {
+    if pointer.is_null() {
+        return None;
+    }
+    // SAFETY: a non-null GL string pointer is NUL-terminated and stays valid
+    // while the context that returned it is current.
+    let text = unsafe { std::ffi::CStr::from_ptr(pointer.cast()) };
+    Some(text.to_string_lossy().into_owned())
 }
 
 impl PlatformLoader {
@@ -99,6 +122,46 @@ impl PlatformLoader {
         let get_string: unsafe extern "system" fn(GLenum) -> *const u8 =
             unsafe { std::mem::transmute(address) };
         !unsafe { get_string(constants::VERSION) }.is_null()
+    }
+
+    /// `glGetShaderiv`: query one shader parameter.
+    ///
+    /// `None` when the driver does not export shader objects at all, which
+    /// callers treat like a zeroed parameter.
+    pub(crate) fn get_shader_iv(&self, shader: GLuint, pname: GLenum) -> Option<GLint> {
+        let address = self.get_proc_address("glGetShaderiv");
+        if address.is_null() {
+            return None;
+        }
+        // SAFETY: the driver exports `glGetShaderiv` with exactly this
+        // signature; `get_proc_address` only returns addresses for functions
+        // the GL library provides.
+        let get_shader_iv: GetShaderIvFn = unsafe { std::mem::transmute(address) };
+        let mut value: GLint = 0;
+        // SAFETY: a GL context is current (the caller holds a loaded
+        // `GlowGl`), `shader` is its object name and `value` is a valid out
+        // pointer.
+        unsafe { get_shader_iv(shader, pname, &mut value) };
+        Some(value)
+    }
+
+    /// `glGetStringi`: one indexed string.
+    ///
+    /// `None` when the entry point is missing (contexts before GL 3.0) or the
+    /// driver returns null for the index, mirroring the Zig `orelse`.
+    pub(crate) fn get_string_i(&self, name: GLenum, index: GLuint) -> Option<String> {
+        let address = self.get_proc_address("glGetStringi");
+        if address.is_null() {
+            return None;
+        }
+        // SAFETY: the driver exports `glGetStringi` with exactly this
+        // signature; `get_proc_address` only returns addresses for functions
+        // the GL library provides.
+        let get_string_i: GetStringIFn = unsafe { std::mem::transmute(address) };
+        // SAFETY: a GL context is current (the caller holds a loaded
+        // `GlowGl`), and the returned pointer is either null or a
+        // driver-owned NUL-terminated string.
+        gl_string(unsafe { get_string_i(name, index) })
     }
 }
 
@@ -238,6 +301,17 @@ mod tests {
             LoadError::MissingSymbol("wglGetProcAddress")
                 .to_string()
                 .contains("wglGetProcAddress")
+        );
+    }
+
+    #[test]
+    fn gl_strings_are_read_as_optional_text() {
+        assert_eq!(gl_string(std::ptr::null()), None);
+
+        let name = CString::new("GL_ARB_texture_filter_anisotropic").unwrap();
+        assert_eq!(
+            gl_string(name.as_ptr().cast()),
+            Some("GL_ARB_texture_filter_anisotropic".to_string())
         );
     }
 }

@@ -38,8 +38,10 @@ pub struct State {
     pub mode: Mode,
     pub name: TextField,
     pub seed: TextField,
-    /// PORT-STUB: Zig leaves this array `undefined`; Rust zeroes it, and only
-    /// `[..folder_len]` is ever read.
+    /// PORT-STUB: Zig leaves this array `undefined` and tracks the valid prefix
+    /// in `folder_len`. Rust cannot hold uninitialised bytes safely, so the
+    /// tail is zeroed instead; only `[..folder_len]` is ever read, and
+    /// `set_folder_name` writes that prefix before it can be read.
     pub folder: [u8; 64],
     pub folder_len: usize,
 }
@@ -135,7 +137,7 @@ fn confirm_label(mode: Mode) -> &'static str {
     }
 }
 
-fn buttons(res: Scaled, mode: Mode, can_confirm: bool) -> [Entry<Hit>; 2] {
+fn buttons(res: Scaled, mode: Mode, can_confirm: bool) -> [Entry<'static, Hit>; 2] {
     let cx = (res.width / 2.0).floor();
     let quarter = (res.height / 4.0).floor();
     [
@@ -180,16 +182,18 @@ pub fn hit_at(mouse_x: f32, mouse_y: f32, res: Scaled, state: &State) -> Option<
     None
 }
 
-/// PORT-STUB for `std.mem.print`: format `folder` into a 96-byte line,
-/// falling back to the plain prefix when it would not fit.
-fn folder_line(folder: &[u8]) -> Vec<u8> {
-    let mut line = b"Will be saved in: ".to_vec();
-    line.extend_from_slice(folder);
-    if line.len() > 96 {
-        b"Will be saved in:".to_vec()
-    } else {
-        line
+/// `std.mem.print` into the 96-byte line buffer: the formatted text when it
+/// fits, the bare prefix when it does not.
+fn folder_line<'a>(buffer: &'a mut [u8; 96], folder: &[u8]) -> &'a [u8] {
+    const PREFIX: &[u8] = b"Will be saved in: ";
+    const FALLBACK: &[u8] = b"Will be saved in:";
+    let end = PREFIX.len() + folder.len();
+    if end > buffer.len() {
+        return FALLBACK;
     }
+    buffer[..PREFIX.len()].copy_from_slice(PREFIX);
+    buffer[PREFIX.len()..end].copy_from_slice(folder);
+    &buffer[..end]
 }
 
 pub fn draw(gl: &mut dyn Gl, ui: gui::Ui, state: &State) {
@@ -257,8 +261,9 @@ pub fn draw(gl: &mut dyn Gl, ui: gui::Ui, state: &State) {
     );
 
     if state.mode == Mode::Create {
-        let line = folder_line(state.folder_name());
-        gui::append_text_color(&mut text, &ui.font, &line, left, 85.0, LABEL_COLOR, ui.res);
+        let mut folder_buffer = [0u8; 96];
+        let line = folder_line(&mut folder_buffer, state.folder_name());
+        gui::append_text_color(&mut text, &ui.font, line, left, 85.0, LABEL_COLOR, ui.res);
         gui::append_text_color(
             &mut text,
             &ui.font,
@@ -326,6 +331,21 @@ pub fn seed_from_text(text: &[u8], fallback: i64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_folder_line_fills_the_96_byte_buffer_and_falls_back_on_overflow() {
+        let mut buffer = [0u8; 96];
+        assert_eq!(
+            b"Will be saved in: My World",
+            folder_line(&mut buffer, b"My World")
+        );
+
+        let exact = vec![b'x'; 96 - b"Will be saved in: ".len()];
+        assert_eq!(96, folder_line(&mut buffer, &exact).len());
+
+        let overflow = vec![b'x'; 96 - b"Will be saved in: ".len() + 1];
+        assert_eq!(b"Will be saved in:", folder_line(&mut buffer, &overflow));
+    }
 
     #[test]
     fn clicking_the_fields_focuses_exactly_one_of_them() {

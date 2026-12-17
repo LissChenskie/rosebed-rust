@@ -120,22 +120,6 @@ fn block_boxes(world_map: &World, id: Block, pos: BlockPos, out: &mut [Aabb; 2])
     1
 }
 
-// PORT-STUB: `rosebed-fluid` implements its `BlockView` for its own
-// `world_shim::World` wrapper and for `rosebed_chunk::Chunk`, but not for
-// `rosebed_world::World`; the orphan rule forbids implementing the foreign
-// trait for the foreign type here. This newtype forwards the two accessors.
-struct FluidBlockView<'a>(&'a World);
-
-impl fluid::BlockView for FluidBlockView<'_> {
-    fn get_block(&self, pos: BlockPos) -> Block {
-        self.0.get_block(pos)
-    }
-
-    fn get_block_metadata(&self, pos: BlockPos) -> u8 {
-        self.0.get_block_metadata(pos)
-    }
-}
-
 // PORT-STUB: `rosebed-world`'s piston tile shim `Moving` is the type
 // `World.pistons` actually stores, and it has no `displacement`. The real port
 // in `rosebed-piston-rail` cannot stand in for it here: its `Moving.stored` is
@@ -411,10 +395,7 @@ pub fn handle_water_movement(world_map: &World, bx: Aabb) -> Option<Vec3> {
                     continue;
                 }
                 touching = true;
-                flow = flow.add(fluid::flow_vector(
-                    &FluidBlockView(world_map),
-                    BlockPos::new(x, y, z),
-                ));
+                flow = flow.add(fluid::flow_vector(world_map, BlockPos::new(x, y, z)));
                 z += 1;
             }
             y += 1;

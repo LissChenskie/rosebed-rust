@@ -762,9 +762,11 @@ mod tests {
     fn rail_world(shape_along_x: bool) -> World {
         let mut w = flat_world(12);
 
-        // `rosebed-world`'s rail behaviour is a PORT-STUB no-op, so placing a
-        // rail no longer derives its shape from its neighbours. Give each
-        // straight rail the shape the cart expects.
+        // `rosebed-world`'s rail hook is a PORT-STUB no-op: the real rail port
+        // lives in `rosebed-piston-rail`, but it drives its own `World` shim
+        // rather than this `World`, so placing a rail here does not derive its
+        // shape from its neighbours. Give each straight rail the shape the
+        // cart expects.
         let shape = if shape_along_x { 1 } else { 0 };
         let mut step: i32 = 4;
         while step <= 12 {

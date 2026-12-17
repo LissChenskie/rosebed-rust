@@ -4,7 +4,6 @@
 //! quads per cell, faded toward the edge of the reach and scrolled by a
 //! per-column Java RNG seeded from the column position.
 
-use rosebed_block::block::Block;
 use rosebed_chunk::chunk::HEIGHT;
 use rosebed_core::math::Vec3;
 use rosebed_core::math::util;
@@ -230,42 +229,12 @@ pub fn append_snow(mesh: &mut MeshBuilder, view: View<'_>) {
     }
 }
 
-// PORT-STUB: `world.light.brightnessAt` reads a `World`, but `rosebed-light`'s
-// `level_at`/`brightness_at` take the light crate's own `World` container: that
-// crate cannot name `rosebed_world::world::World` (the dependency would cycle,
-// and `rosebed-world` depends on `rosebed-light`). Copying the 3x3 chunk
-// neighbourhood per sample would be far too expensive for a per-column read, so
-// the two small accessors are mirrored here over the real world's stored light;
-// `world_map.brightness` is the real table from `rosebed-light`.
-fn stored_level_at(world_map: &World, pos: BlockPos) -> u8 {
-    let sky = world_map
-        .get_sky_light(pos)
-        .saturating_sub(world_map.skylight_subtracted);
-    sky.max(world_map.get_block_light(pos))
-}
-
-fn borrows_neighbor_light(id: Block) -> bool {
-    matches!(
-        id,
-        Block::slab | Block::stairs_wood | Block::stairs_cobblestone
-    )
-}
-
-fn level_at(world_map: &World, pos: BlockPos) -> u8 {
-    if !borrows_neighbor_light(world_map.get_block(pos)) {
-        return stored_level_at(world_map, pos);
-    }
-    let mut level = stored_level_at(world_map, pos.offset(0, 1, 0));
-    level = level.max(stored_level_at(world_map, pos.offset(1, 0, 0)));
-    level = level.max(stored_level_at(world_map, pos.offset(-1, 0, 0)));
-    level = level.max(stored_level_at(world_map, pos.offset(0, 0, 1)));
-    level = level.max(stored_level_at(world_map, pos.offset(0, 0, -1)));
-    level
-}
-
+/// `brightnessAt`: the real `rosebed-light` engine. `rosebed-world` implements
+/// its `LightWorld` trait, so the engine reads this world directly, and the
+/// height clamp stays here as in the Zig source.
 fn brightness_at(world_map: &World, pos: BlockPos) -> f32 {
     let pos = BlockPos::new(pos.x, pos.y.min(HEIGHT as i32 - 1), pos.z);
-    world_map.brightness[level_at(world_map, pos) as usize]
+    rosebed_light::light::brightness_at(world_map, pos, 0)
 }
 
 fn fade(view: View<'_>, x: i32, z: i32, reach: i32, base: f32, falloff: f32) -> f32 {
@@ -278,6 +247,7 @@ fn fade(view: View<'_>, x: i32, z: i32, reach: i32, base: f32, falloff: f32) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rosebed_block::block::Block;
     use rosebed_chunk::chunk::WIDTH;
 
     /// `world.testing.flatWorld`: one chunk at (0, 0) with stone stacked up
@@ -293,6 +263,21 @@ mod tests {
             }
         }
         world
+    }
+
+    #[test]
+    fn brightness_comes_from_the_real_light_engine() {
+        let mut w = flat_world(4);
+        w.get_chunk_mut(0, 0)
+            .unwrap()
+            .set_block(8, 4, 8, Block::stairs_cobblestone);
+        rosebed_world::light_bridge::relight_chunk(&mut w, 0, 0);
+
+        // The stair's own cell stores no light, but the engine lends it the
+        // sky light around it, so it renders bright instead of black.
+        let stair = BlockPos::new(8, 4, 8);
+        assert_eq!(w.brightness[15], brightness_at(&w, stair));
+        assert!(brightness_at(&w, stair) > w.brightness[0]);
     }
 
     #[test]

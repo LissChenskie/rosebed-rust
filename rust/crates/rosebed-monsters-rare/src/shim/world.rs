@@ -1,4 +1,4 @@
-//! Adapter over the real workspace world ports.
+﻿//! Adapter over the real workspace world ports.
 //!
 //! `World`/`Difficulty` are `rosebed-world`, `Block` is `rosebed-block`,
 //! `Chunk` is `rosebed-chunk`, `BlockPos`/`JavaRandom`/NBT are `rosebed-core`,
@@ -6,7 +6,7 @@
 //! `rosebed-world`'s item bridge. Only the helpers the dependency crates cannot
 //! host stay local; each is marked `PORT-STUB:` with the exact reason.
 
-pub use rosebed_block::block::{Block, Material};
+pub use rosebed_block::block::Block;
 pub use rosebed_chunk::chunk::Chunk;
 pub use rosebed_core::world::block_pos::BlockPos;
 pub use rosebed_core::world::java_random::JavaRandom;
@@ -83,54 +83,13 @@ pub mod pathfinder {
     //! reach into that container and runs the real search; no pathfinding
     //! logic is duplicated here.
 
-    use rosebed_block::block::{Block, Material};
+    use rosebed_block::block::Block;
     use rosebed_core::world::block_pos::BlockPos;
     use rosebed_pathfinder::pathfinder as real;
     use rosebed_world::world::World;
 
     pub use rosebed_pathfinder::pathfinder::{Mob, Path};
 
-    fn bridge_block(id: Block) -> real::Block {
-        let material = id.material();
-        if material == Material::Lava {
-            real::Block::StationaryLava
-        } else if material.is_solid() || material.is_liquid() {
-            real::Block::Stone
-        } else {
-            real::Block::Air
-        }
-    }
-
-    fn bridge_world(world_map: &World, around: BlockPos, max_distance: f32) -> real::World {
-        let mut bridged = real::World::init();
-
-        // The search never leaves `max_distance` of the mob, so one chunk of
-        // margin around the mob's chunk is enough for any `max_distance`
-        // below one chunk width.
-        let radius = ((max_distance / rosebed_chunk::chunk::WIDTH as f32).ceil() as i32).max(1);
-        let center_x = around.x.div_euclid(rosebed_chunk::chunk::WIDTH as i32);
-        let center_z = around.z.div_euclid(rosebed_chunk::chunk::WIDTH as i32);
-
-        for chunk_x in center_x - radius..=center_x + radius {
-            for chunk_z in center_z - radius..=center_z + radius {
-                let Some(source) = world_map.get_chunk(chunk_x, chunk_z) else { continue };
-                let target = bridged.create_chunk(chunk_x, chunk_z);
-                for x in 0..rosebed_chunk::chunk::WIDTH as u32 {
-                    for z in 0..rosebed_chunk::chunk::WIDTH as u32 {
-                        for y in 0..rosebed_chunk::chunk::HEIGHT as u32 {
-                            let id = source.get_block(x, y, z);
-                            // Air is the target container's default, so only
-                            // non-air blocks need to travel.
-                            if id != Block::air {
-                                target.set_block(x, y, z, bridge_block(id));
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        bridged
-    }
 
     pub fn to_position(
         world_map: &World,
@@ -140,23 +99,11 @@ pub mod pathfinder {
         target_z: f64,
         max_distance: f32,
     ) -> Option<Path> {
-        let around = BlockPos::new(
-            mob.min_x.floor() as i32,
-            mob.min_y.floor() as i32,
-            mob.min_z.floor() as i32,
-        );
-        let bridged = bridge_world(world_map, around, max_distance);
-        real::to_position(&bridged, mob, target_x, target_y, target_z, max_distance)
+        real::to_position(world_map, mob, target_x, target_y, target_z, max_distance)
     }
 
     pub fn to_block(world_map: &World, mob: &Mob, pos: BlockPos, max_distance: f32) -> Option<Path> {
-        let around = BlockPos::new(
-            mob.min_x.floor() as i32,
-            mob.min_y.floor() as i32,
-            mob.min_z.floor() as i32,
-        );
-        let bridged = bridge_world(world_map, around, max_distance);
-        real::to_block(&bridged, mob, pos, max_distance)
+        real::to_block(world_map, mob, pos, max_distance)
     }
 }
 

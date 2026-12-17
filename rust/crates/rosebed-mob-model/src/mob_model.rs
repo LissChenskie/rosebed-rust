@@ -16,16 +16,7 @@ use rosebed_core::world::JavaRandom;
 use rosebed_render_core::item_lighting::{self, Lit};
 use rosebed_render_core::mesh_builder::MeshBuilder;
 
-// PORT-STUB: `world.item.ArmorSlot` - `rosebed-item` is not a dependency of this
-// standalone crate, so the four armour slots are mirrored here exactly as
-// `src/world/item.zig` declares them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ArmorSlot {
-    Helmet,
-    Chestplate,
-    Leggings,
-    Boots,
-}
+pub use rosebed_item::item::ArmorSlot;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Box {

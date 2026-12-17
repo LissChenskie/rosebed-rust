@@ -8,11 +8,10 @@ use rosebed_render_core::mesh_builder::MeshBuilder;
 
 use rosebed_block::block::Block;
 use rosebed_font::font::Font;
+use rosebed_light::light;
 use rosebed_mob_model::mob_model;
 use rosebed_tiles::sign as world_sign;
 use rosebed_world::world::World;
-
-use crate::shims::light;
 
 pub const TEXTURE_WIDTH: f32 = 64.0;
 pub const TEXTURE_HEIGHT: f32 = 32.0;

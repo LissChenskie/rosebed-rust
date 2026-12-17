@@ -14,6 +14,7 @@ rosebed-entity = { path = "../rosebed-entity" }
 rosebed-entity-nbt = { path = "../rosebed-entity-nbt" }
 rosebed-game-physics = { path = "../rosebed-game-physics" }
 rosebed-item = { path = "../rosebed-item" }
+rosebed-light = { path = "../rosebed-light" }
 rosebed-mobs = { path = "../rosebed-mobs" }
 rosebed-pathfinder = { path = "../rosebed-pathfinder" }
 rosebed-world = { path = "../rosebed-world" }

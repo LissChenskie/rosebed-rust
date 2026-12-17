@@ -7,3 +7,4 @@ license = "GPL-3.0-only"
 
 [dependencies]
 rosebed-core = { path = "../rosebed-core" }
+rosebed-world = { path = "../rosebed-world" }

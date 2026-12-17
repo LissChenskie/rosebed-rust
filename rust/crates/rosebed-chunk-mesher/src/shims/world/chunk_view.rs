@@ -14,7 +14,7 @@ use rosebed_core::world::block_pos::BlockPos;
 use rosebed_world::world::World;
 
 use super::light;
-use super::{BlockSource, LightSource, div_floor, floor_mod};
+use super::{BlockSource, div_floor, floor_mod};
 
 pub const SPAN: usize = 3;
 
@@ -210,21 +210,39 @@ impl BlockSource for ChunkView<'_> {
     }
 }
 
-impl LightSource for ChunkView<'_> {
+/// The light engine's world surface, implemented read-only: the mesher only
+/// samples light through a borrowed view, so the mutating methods are inert.
+impl rosebed_light::light::LightWorld for ChunkView<'_> {
+    fn get_block(&self, pos: BlockPos) -> Block {
+        ChunkView::get_block(self, pos)
+    }
+
     fn get_sky_light(&self, pos: BlockPos) -> u8 {
         ChunkView::get_sky_light(self, pos)
     }
 
+    fn set_sky_light(&mut self, _pos: BlockPos, _value: u8) {}
+
     fn get_block_light(&self, pos: BlockPos) -> u8 {
         ChunkView::get_block_light(self, pos)
+    }
+
+    fn set_block_light(&mut self, _pos: BlockPos, _value: u8) {}
+
+    fn get_chunk(&self, chunk_x: i32, chunk_z: i32) -> Option<&Chunk> {
+        ChunkView::get_chunk(self, chunk_x, chunk_z)
+    }
+
+    fn get_chunk_mut(&mut self, _chunk_x: i32, _chunk_z: i32) -> Option<&mut Chunk> {
+        None
     }
 
     fn skylight_subtracted(&self) -> u8 {
         self.skylight_subtracted
     }
 
-    fn brightness(&self) -> &[f32; 16] {
-        &self.brightness
+    fn brightness(&self, level: u8) -> f32 {
+        self.brightness[level as usize]
     }
 }
 

@@ -8,11 +8,18 @@ pub const LINE_HEIGHT: f32 = 8.0;
 pub const MAX_LINES: usize = 16;
 pub const BUFFER_BYTES: usize = 512;
 
-// PORT-STUB: minimal `Font` shim, extracted from `src/render/Font.zig`.
-// `text_wrap.zig` only ever calls `stringWidth`; the real port (glyph atlas,
-// texture handle, `char_width` table) lives with the rest of Font.
+/// The one text metric `text_wrap` needs, `Font.stringWidth`. The real
+/// `rosebed_font::font::Font` port implements it; the trait stays so test
+/// doubles and the borrow adapters in crates that wrap a `Font` can pass
+/// through the generic [`wrap`].
 pub trait Font {
     fn string_width(&self, text: &[u8]) -> u32;
+}
+
+impl Font for rosebed_font::font::Font {
+    fn string_width(&self, text: &[u8]) -> u32 {
+        rosebed_font::font::Font::string_width(self, text)
+    }
 }
 
 /// `text_wrap.Wrapped`: up to [`MAX_LINES`] lines stored back to back in
@@ -218,5 +225,25 @@ mod tests {
             assert_eq!(wrapped.count, 0);
             assert_eq!(wrapped.height(), LINE_HEIGHT);
         }
+    }
+
+    #[test]
+    fn the_real_font_type_drives_the_wrap() {
+        // `rosebed_font::font::Font` is the real `Font.zig` port; a synthetic
+        // advance table keeps this independent of the glyph atlas.
+        let mut char_width = [0u8; 256];
+        char_width[usize::from(b'a')] = 6;
+        char_width[usize::from(b' ')] = 6;
+        let font = rosebed_font::font::Font {
+            texture: 0,
+            char_width,
+        };
+
+        assert_eq!(Font::string_width(&font, b"aaa"), 18);
+
+        let wrapped = wrap(&font, b"aaa aaa", 40);
+        assert_eq!(wrapped.count, 2);
+        assert_eq!(wrapped.line(0), b"aaa ");
+        assert_eq!(wrapped.line(1), b"aaa ");
     }
 }

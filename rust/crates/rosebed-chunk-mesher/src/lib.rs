@@ -4,8 +4,8 @@
 //! real workspace ports (`rosebed-block`, `rosebed-chunk`, `rosebed-world`,
 //! `rosebed-light`, `rosebed-fluid`, `rosebed-atlas`, `rosebed-weather-render`
 //! and `rosebed-render-gl`). [`shims`] keeps only the thin adapters that do not
-//! line up one-to-one with a real crate API, each marked `PORT-STUB` with the
-//! exact reason.
+//! line up one-to-one with a real crate API, each documented with the exact
+//! reason it is still there.
 
 pub mod chunk_mesher;
 pub mod shims;

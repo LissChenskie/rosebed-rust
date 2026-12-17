@@ -5,4 +5,8 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+rosebed-block = { path = "../rosebed-block" }
 rosebed-core = { path = "../rosebed-core" }
+rosebed-net = { path = "../rosebed-net" }
+rosebed-player = { path = "../rosebed-player" }
+rosebed-tiles = { path = "../rosebed-tiles" }

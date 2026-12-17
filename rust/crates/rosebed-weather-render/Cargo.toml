@@ -12,5 +12,6 @@ rosebed-block = { path = "../rosebed-block" }
 rosebed-chunk = { path = "../rosebed-chunk" }
 rosebed-core = { path = "../rosebed-core" }
 rosebed-gl = { path = "../rosebed-gl" }
+rosebed-light = { path = "../rosebed-light" }
 rosebed-render-core = { path = "../rosebed-render-core" }
 rosebed-world = { path = "../rosebed-world" }

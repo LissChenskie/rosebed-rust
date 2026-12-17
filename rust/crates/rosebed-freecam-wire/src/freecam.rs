@@ -4,20 +4,7 @@
 //! once per tick so rendering can interpolate between them.
 
 use rosebed_core::math::{Mat4, Vec3};
-
-/// PORT-STUB: stand-in for `src/game/Player.zig`, covering only the two pieces
-/// `Freecam.zig` touches. `Player` is a large subsystem that is being ported
-/// separately; swap this module for the real port once it lands.
-pub mod player {
-    /// `Player.turn_scale`.
-    pub const TURN_SCALE: f32 = 0.15;
-
-    /// `Player.turnFactor`: the cubic mouse-sensitivity curve.
-    pub fn turn_factor(sensitivity: f32) -> f32 {
-        let s = sensitivity * 0.6 + 0.2;
-        s * s * s * 8.0
-    }
-}
+use rosebed_player::player::{Player, TURN_SCALE};
 
 /// Blocks per tick the camera travels.
 pub const SPEED: f64 = 0.5;
@@ -73,14 +60,10 @@ impl Freecam {
     }
 
     pub fn turn(&mut self, dx: f32, dy: f32, sensitivity: f32, invert: bool) {
-        let factor = player::turn_factor(sensitivity);
+        let factor = Player::turn_factor(sensitivity);
         let pitch_delta = if invert { -dy } else { dy };
-        self.yaw += dx * factor * player::TURN_SCALE;
-        self.pitch = clamp(
-            self.pitch + pitch_delta * factor * player::TURN_SCALE,
-            -90.0,
-            90.0,
-        );
+        self.yaw += dx * factor * TURN_SCALE;
+        self.pitch = clamp(self.pitch + pitch_delta * factor * TURN_SCALE, -90.0, 90.0);
     }
 
     /// Snapshot the state rendering interpolates from.

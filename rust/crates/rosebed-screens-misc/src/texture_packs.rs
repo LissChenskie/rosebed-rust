@@ -5,9 +5,9 @@ use rosebed_gl::Gl;
 use rosebed_render_core::mesh_builder::MeshBuilder;
 use rosebed_textures::texture_pack::Pack;
 
-use crate::shims::button::{self, Button, HasButton};
-use crate::shims::gui::{self, Scaled};
-use crate::shims::scroll_list::{self, List, Thumb};
+use rosebed_gui::button::{self, Button, HasButton};
+use rosebed_gui::gui::{self, Scaled};
+use rosebed_screens_world::scroll_list::{self, List, Thumb};
 
 /// `builtin.target.cpu.arch.isWasm()`.
 const WASM: bool = cfg!(target_arch = "wasm32");

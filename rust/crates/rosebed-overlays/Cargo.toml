@@ -13,3 +13,4 @@ rosebed-core = { path = "../rosebed-core" }
 rosebed-gl = { path = "../rosebed-gl" }
 rosebed-render-core = { path = "../rosebed-render-core" }
 rosebed-render-gl = { path = "../rosebed-render-gl" }
+rosebed-textures = { path = "../rosebed-textures" }

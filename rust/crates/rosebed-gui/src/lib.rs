@@ -6,8 +6,7 @@
 //! The modules are wired to the workspace ports of their dependencies:
 //! `rosebed-gl`, `rosebed-render-core`, `rosebed-atlas`, `rosebed-font`,
 //! `rosebed-render-gl`, `rosebed-textures`, `rosebed-chunk-renderer`,
-//! `rosebed-block`, `rosebed-chunk-mesher` and `rosebed-inventory`. The few
-//! remaining adapters are marked `PORT-STUB:` with the reason.
+//! `rosebed-block`, `rosebed-chunk-mesher` and `rosebed-inventory`.
 
 pub mod button;
 pub mod gui;

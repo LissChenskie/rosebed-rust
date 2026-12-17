@@ -17,3 +17,5 @@ rosebed-settings = { path = "../rosebed-settings" }
 rosebed-stats = { path = "../rosebed-stats" }
 rosebed-inventory = { path = "../rosebed-inventory" }
 rosebed-textures = { path = "../rosebed-textures" }
+rosebed-gui = { path = "../rosebed-gui" }
+rosebed-screens-world = { path = "../rosebed-screens-world" }

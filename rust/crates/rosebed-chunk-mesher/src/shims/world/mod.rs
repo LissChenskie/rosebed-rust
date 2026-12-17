@@ -9,9 +9,11 @@
 //! - [`chunk_view`]: `rosebed-chunk-view` is the real `ChunkView.zig` port but
 //!   is built on its own local `Block`/`Chunk`/`World` shims, so it cannot
 //!   read the real world the mesher is handed.
-//! - [`light`]: the light engine is real (`rosebed-light`, and
-//!   `rosebed-world`'s `light_bridge` for relighting); only the sample
-//!   functions stay local because the engine takes its own concrete world.
+//! - [`light`]: the light engine is real (`rosebed-light`); `level_at`,
+//!   `brightness_at` and `emission` are its own functions over its
+//!   `LightWorld` trait, which [`ChunkView`] implements read-only and
+//!   `rosebed-world` implements for [`World`]. Relighting goes through
+//!   `rosebed-world`'s `light_bridge`.
 //! - [`portal`], [`redstone`]: the real ports take their own local shim world
 //!   and block types, not the real `rosebed-world`/`rosebed-block` ones.
 //! - [`testing`]: `rosebed-chunk-view`'s `flatWorld` builds its own shim
@@ -35,15 +37,6 @@ pub trait BlockSource {
     fn get_block_metadata(&self, pos: BlockPos) -> u8;
 }
 
-/// The same surface for the light sampling, which also reads the stored
-/// light levels and the world's brightness table.
-pub trait LightSource: BlockSource {
-    fn get_sky_light(&self, pos: BlockPos) -> u8;
-    fn get_block_light(&self, pos: BlockPos) -> u8;
-    fn skylight_subtracted(&self) -> u8;
-    fn brightness(&self) -> &[f32; 16];
-}
-
 impl BlockSource for World {
     fn get_block(&self, pos: BlockPos) -> block::Block {
         World::get_block(self, pos)
@@ -51,24 +44,6 @@ impl BlockSource for World {
 
     fn get_block_metadata(&self, pos: BlockPos) -> u8 {
         World::get_block_metadata(self, pos)
-    }
-}
-
-impl LightSource for World {
-    fn get_sky_light(&self, pos: BlockPos) -> u8 {
-        World::get_sky_light(self, pos)
-    }
-
-    fn get_block_light(&self, pos: BlockPos) -> u8 {
-        World::get_block_light(self, pos)
-    }
-
-    fn skylight_subtracted(&self) -> u8 {
-        self.skylight_subtracted
-    }
-
-    fn brightness(&self) -> &[f32; 16] {
-        &self.brightness
     }
 }
 

@@ -6,15 +6,15 @@
 
 use rosebed_gui::button::{Button, HasButton};
 
-/// PORT-STUB: `label` is `[]const u8` in Zig. Every label the ported screens
-/// build is a string literal, so the button borrows it for `'static`.
+/// The Zig original declares the label as a borrowed `[]const u8`; carrying the
+/// lifetime lets an entry hold any label, not just a `'static` one.
 #[derive(Clone, Copy, Debug)]
-pub struct Entry<H> {
-    pub button: Button<'static>,
+pub struct Entry<'a, H> {
+    pub button: Button<'a>,
     pub hit: H,
 }
 
-impl<H> HasButton for Entry<H> {
+impl<H> HasButton for Entry<'_, H> {
     fn button(&self) -> Button<'_> {
         self.button
     }

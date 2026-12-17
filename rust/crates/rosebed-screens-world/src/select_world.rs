@@ -87,7 +87,7 @@ fn append_scrollbar(mesh: &mut MeshBuilder, res: Scaled, count: usize, scroll: f
     LIST.append_scrollbar(mesh, res, count, scroll);
 }
 
-fn buttons(res: Scaled, has_selection: bool) -> [Entry<Hit>; 5] {
+fn buttons(res: Scaled, has_selection: bool) -> [Entry<'static, Hit>; 5] {
     let cx = (res.width / 2.0).floor();
     let bottom = res.height;
     [

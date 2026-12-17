@@ -5,8 +5,8 @@ use rosebed_core::math::util::sin;
 use rosebed_gl::Gl;
 use rosebed_render_core::mesh_builder::MeshBuilder;
 
-use crate::shims::button::{self, Button, HasButton};
-use crate::shims::gui::{self, Scaled, Transform};
+use rosebed_gui::button::{self, Button, HasButton};
+use rosebed_gui::gui::{self, Scaled, Transform};
 
 /// `builtin.target.cpu.arch.isWasm()`.
 const WASM: bool = cfg!(target_arch = "wasm32");

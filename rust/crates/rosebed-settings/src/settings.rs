@@ -3,50 +3,9 @@
 
 use std::fmt;
 
-// PORT-STUB: the `world` re-export module is not ported yet. This is the
-// smallest local shim of `world.Difficulty` as defined in `src/world/World.zig`.
-#[repr(u8)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Difficulty {
-    Peaceful = 0,
-    Easy = 1,
-    Normal = 2,
-    Hard = 3,
-}
-
-impl Difficulty {
-    pub const ALL: [Difficulty; 4] = [Self::Peaceful, Self::Easy, Self::Normal, Self::Hard];
-
-    pub fn from_ordinal(ordinal: u8) -> Option<Difficulty> {
-        Self::ALL.get(ordinal as usize).copied()
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Peaceful => "Peaceful",
-            Self::Easy => "Easy",
-            Self::Normal => "Normal",
-            Self::Hard => "Hard",
-        }
-    }
-
-    pub fn next(self) -> Difficulty {
-        Self::ALL[(self as usize + 1) % Self::ALL.len()]
-    }
-
-    pub fn at_least(self, floor: Difficulty) -> bool {
-        self as u8 >= floor as u8
-    }
-
-    pub fn scale_hostile_damage(self, amount: i32) -> i32 {
-        match self {
-            Self::Peaceful => 0,
-            Self::Easy => amount / 3 + 1,
-            Self::Normal => amount,
-            Self::Hard => amount * 3 / 2,
-        }
-    }
-}
+/// `Settings.Difficulty` is the world's difficulty enum, exactly as in
+/// `src/game/Settings.zig` (`pub const Difficulty = world.Difficulty;`).
+pub use rosebed_world::world::Difficulty;
 
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -468,6 +427,13 @@ impl Default for Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn difficulty_is_the_world_enum() {
+        let world: rosebed_world::world::Difficulty = Difficulty::Hard;
+        assert_eq!(Difficulty::Peaceful, world.next());
+        assert_eq!(Difficulty::Normal, Default::default());
+    }
 
     #[test]
     fn max_fps_leaves_no_time_for_distant_chunks_the_others_budget_a_frame() {

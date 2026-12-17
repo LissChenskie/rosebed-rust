@@ -4,10 +4,11 @@
 //! - `src/game/wire.zig` - conversions between world item stacks and the
 //!   network packet representation, plus the sign-update packet builder.
 //!
-//! Both files import large subsystems that are being ported in parallel, so
-//! this crate only depends on `rosebed-core` and carries minimal local shims
-//! for the rest. Every shim is marked `PORT-STUB:` and mirrors exactly the
-//! pieces the ported files use, with the real Zig module named next to it.
+//! The subsystems these files import are now provided by their real ports:
+//! `rosebed-block` for the world's `Id`/`Stack`, `rosebed-tiles` for the sign
+//! tile entity, `rosebed-net` for the packet types and `rosebed-player` for
+//! the mouse-turn curve. `rosebed-core` supplies `BlockPos`, `Vec3` and
+//! `Mat4`.
 
 pub mod freecam;
 pub mod wire;

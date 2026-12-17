@@ -14,9 +14,7 @@ use rosebed_atlas::atlas::{tile_uv, Atlas, Uv};
 use rosebed_block::block::{self, Block, Bounds, FaceTextures, Side};
 use rosebed_chunk_renderer::gpu_mesh::GpuMesh;
 use rosebed_font::font::Font;
-use rosebed_gl::constants::{
-    BLEND, DEPTH_TEST, ONE_MINUS_SRC_ALPHA, SRC_ALPHA, TEXTURE0, TEXTURE_2D,
-};
+use rosebed_gl::constants::{BLEND, DEPTH_TEST, ONE_MINUS_SRC_ALPHA, SRC_ALPHA, TEXTURE0};
 use rosebed_gl::Gl;
 use rosebed_inventory::inventory::{self, ItemStack};
 use rosebed_render_core::mesh_builder::MeshBuilder;
@@ -43,9 +41,7 @@ impl Texture for Atlas {
 
 impl Texture for Font {
     fn bind(&self, gl: &mut dyn Gl) {
-        // PORT-STUB: rosebed-font still binds through its own local `Gl` shim
-        // trait; the texture handle is public, so bind it directly.
-        gl.bind_texture(TEXTURE_2D, self.texture);
+        Font::bind(self, gl);
     }
 }
 

@@ -5,15 +5,18 @@
 //! costs, the same neighbour order, the same jump/fall rules and the same
 //! heap tie-breaking.
 //!
-//! `block.zig`, `Chunk.zig`, `World.zig` and `testing.zig` have not been ported
-//! yet, so the smallest local shims covering exactly what the pathfinder
-//! touches live further down, each marked `PORT-STUB:`.
+//! `Block`/`Material` come from `rosebed-block` (port of `block.zig`),
+//! `Chunk` from `rosebed-chunk` (port of `Chunk.zig`) and `World` from
+//! `rosebed-world` (port of `World.zig`). The test fixtures mirror
+//! `src/world/testing.zig`.
 
 use std::collections::HashMap;
 
+use rosebed_block::block::{Block, Material};
 use rosebed_core::math::util::{floor_double, floor_float};
 use rosebed_core::math::Vec3;
 use rosebed_core::world::block_pos::BlockPos;
+use rosebed_world::world::World;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Size {
@@ -239,7 +242,7 @@ impl<'a> Finder<'a> {
             for y in base.y..base.y + size.y {
                 for z in base.z..base.z + size.z {
                     let id = self.world_map.get_block(BlockPos::new(x, y, z));
-                    if id == Block::Air {
+                    if id == Block::air {
                         continue;
                     }
                     let material = id.material();
@@ -466,168 +469,18 @@ pub fn to_block(world_map: &World, mob: &Mob, pos: BlockPos, max_distance: f32) 
     )
 }
 
-// ---------------------------------------------------------------------------
-// Local shims for not-yet-ported dependencies.
-// ---------------------------------------------------------------------------
-
-// PORT-STUB: `Block` and `Material` are a minimal subset of
-// `src/world/block.zig` covering exactly what pathfinder.zig touches:
-// `.air`, `.stone`, `.stationary_lava`, `Block.material()`,
-// `Material.isSolid()` and comparisons against `.water` / `.lava`.
-// The discriminants match the real block ids (air = 0, stone = 1,
-// stationary_lava = 11).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Block {
-    Air = 0,
-    Stone = 1,
-    StationaryLava = 11,
-}
-
-// PORT-STUB: subset of `block.zig`'s `Material` enum.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Material {
-    Air,
-    Rock,
-    Water,
-    Lava,
-}
-
-impl Material {
-    // PORT-STUB: `Material.blocksGrass` restricted to the variants above.
-    pub fn blocks_grass(self) -> bool {
-        !matches!(self, Material::Air)
-    }
-
-    // PORT-STUB: `Material.isLiquid`.
-    pub fn is_liquid(self) -> bool {
-        matches!(self, Material::Water | Material::Lava)
-    }
-
-    // PORT-STUB: `Material.isSolid`.
-    pub fn is_solid(self) -> bool {
-        self.blocks_grass() && !self.is_liquid()
-    }
-}
-
-impl Block {
-    // PORT-STUB: `Block.material` for the vanilla subset above.
-    pub fn material(self) -> Material {
-        match self {
-            Block::Air => Material::Air,
-            Block::Stone => Material::Rock,
-            Block::StationaryLava => Material::Lava,
-        }
-    }
-}
-
-// PORT-STUB: `Chunk` from `src/world/Chunk.zig`, reduced to the block array,
-// its width/height and the same `(x << 11) | (z << 7) | y` indexing.
-pub const CHUNK_WIDTH: i32 = 16; // Chunk.width
-pub const CHUNK_HEIGHT: i32 = 128; // Chunk.height
-
-pub struct Chunk {
-    pub x: i32,
-    pub z: i32,
-    blocks: Vec<Block>,
-}
-
-impl Chunk {
-    pub fn init(x: i32, z: i32) -> Chunk {
-        Chunk {
-            x,
-            z,
-            blocks: vec![Block::Air; (CHUNK_WIDTH * CHUNK_HEIGHT * CHUNK_WIDTH) as usize],
-        }
-    }
-
-    fn block_index(x: u32, y: u32, z: u32) -> usize {
-        ((x << 11) | (z << 7) | y) as usize
-    }
-
-    pub fn get_block(&self, x: u32, y: u32, z: u32) -> Block {
-        self.blocks[Chunk::block_index(x, y, z)]
-    }
-
-    pub fn set_block(&mut self, x: u32, y: u32, z: u32, id: Block) {
-        self.blocks[Chunk::block_index(x, y, z)] = id;
-    }
-}
-
-// PORT-STUB: `World` from `src/world/World.zig`, reduced to a chunk map with
-// the same `getBlock`/`setBlock` bounds and out-of-chunk rules. The original's
-// last-chunk cache is an optimisation only and is omitted.
-pub struct World {
-    chunks: HashMap<(i32, i32), Chunk>,
-}
-
-impl World {
-    pub fn init() -> World {
-        World {
-            chunks: HashMap::new(),
-        }
-    }
-
-    pub fn get_chunk(&self, chunk_x: i32, chunk_z: i32) -> Option<&Chunk> {
-        self.chunks.get(&(chunk_x, chunk_z))
-    }
-
-    fn get_chunk_mut(&mut self, chunk_x: i32, chunk_z: i32) -> Option<&mut Chunk> {
-        self.chunks.get_mut(&(chunk_x, chunk_z))
-    }
-
-    pub fn create_chunk(&mut self, chunk_x: i32, chunk_z: i32) -> &mut Chunk {
-        self.chunks
-            .entry((chunk_x, chunk_z))
-            .or_insert_with(|| Chunk::init(chunk_x, chunk_z))
-    }
-
-    pub fn get_block(&self, pos: BlockPos) -> Block {
-        if pos.y < 0 || pos.y >= CHUNK_HEIGHT {
-            return Block::Air;
-        }
-        let Some(chunk) = self.get_chunk(
-            pos.x.div_euclid(CHUNK_WIDTH),
-            pos.z.div_euclid(CHUNK_WIDTH),
-        ) else {
-            return Block::Air;
-        };
-        chunk.get_block(
-            pos.x.rem_euclid(CHUNK_WIDTH) as u32,
-            pos.y as u32,
-            pos.z.rem_euclid(CHUNK_WIDTH) as u32,
-        )
-    }
-
-    pub fn set_block(&mut self, pos: BlockPos, id: Block) {
-        if pos.y < 0 || pos.y >= CHUNK_HEIGHT {
-            return;
-        }
-        let Some(chunk) = self.get_chunk_mut(
-            pos.x.div_euclid(CHUNK_WIDTH),
-            pos.z.div_euclid(CHUNK_WIDTH),
-        ) else {
-            return;
-        };
-        chunk.set_block(
-            pos.x.rem_euclid(CHUNK_WIDTH) as u32,
-            pos.y as u32,
-            pos.z.rem_euclid(CHUNK_WIDTH) as u32,
-            id,
-        );
-    }
-}
-
-// PORT-STUB: `testing.flatWorld` from `src/world/testing.zig`.
+// `testing.flatWorld` from `src/world/testing.zig`, built on the real
+// `rosebed-world`/`rosebed-chunk` ports.
 #[cfg(test)]
 fn flat_world(floor_height: u32) -> World {
     let mut w = World::init();
 
     let chunk = w.create_chunk(0, 0);
-    for x in 0..CHUNK_WIDTH as u32 {
-        for z in 0..CHUNK_WIDTH as u32 {
+    for x in 0..rosebed_chunk::chunk::WIDTH as u32 {
+        for z in 0..rosebed_chunk::chunk::WIDTH as u32 {
             let mut y: u32 = 0;
             while y < floor_height {
-                chunk.set_block(x, y, z, Block::Stone);
+                chunk.set_block(x, y, z, Block::stone);
                 y += 1;
             }
         }
@@ -651,10 +504,10 @@ fn walled_world(floor_height: u32) -> World {
     let mut w = flat_world(floor_height);
 
     let top = floor_height as i32;
-    for x in 0..CHUNK_WIDTH {
-        for z in 0..CHUNK_WIDTH {
-            w.set_block(BlockPos::new(x, top, z), Block::Stone);
-            w.set_block(BlockPos::new(x, top + 1, z), Block::Stone);
+    for x in 0..rosebed_chunk::chunk::WIDTH as i32 {
+        for z in 0..rosebed_chunk::chunk::WIDTH as i32 {
+            w.set_block(BlockPos::new(x, top, z), Block::stone);
+            w.set_block(BlockPos::new(x, top + 1, z), Block::stone);
         }
     }
     w
@@ -664,8 +517,8 @@ fn walled_world(floor_height: u32) -> World {
 fn carve(w: &mut World, top: i32, x0: i32, x1: i32, z0: i32, z1: i32) {
     for x in x0..=x1 {
         for z in z0..=z1 {
-            w.set_block(BlockPos::new(x, top, z), Block::Air);
-            w.set_block(BlockPos::new(x, top + 1, z), Block::Air);
+            w.set_block(BlockPos::new(x, top, z), Block::air);
+            w.set_block(BlockPos::new(x, top + 1, z), Block::air);
         }
     }
 }
@@ -695,8 +548,8 @@ mod tests {
         carve(&mut w, 1, 2, 12, 2, 14);
         let mut z: i32 = 2;
         while z <= 12 {
-            w.set_block(BlockPos::new(7, 1, z), Block::Stone);
-            w.set_block(BlockPos::new(7, 2, z), Block::Stone);
+            w.set_block(BlockPos::new(7, 1, z), Block::stone);
+            w.set_block(BlockPos::new(7, 2, z), Block::stone);
             z += 1;
         }
 
@@ -723,7 +576,7 @@ mod tests {
 
         for x in 6..=10 {
             for z in 6..=10 {
-                w.set_block(BlockPos::new(x, 1, z), Block::Stone);
+                w.set_block(BlockPos::new(x, 1, z), Block::stone);
             }
         }
 
@@ -738,7 +591,7 @@ mod tests {
 
         carve(&mut w, 1, 2, 13, 7, 9);
         for z in 7..=9 {
-            w.set_block(BlockPos::new(7, 1, z), Block::StationaryLava);
+            w.set_block(BlockPos::new(7, 1, z), Block::stationary_lava);
         }
 
         let path = to_block(&w, &pig_at(4.5, 1.0, 8.5), BlockPos::new(12, 1, 8), 16.0);
@@ -757,7 +610,7 @@ mod tests {
         for x in 7..=9 {
             for z in 7..=9 {
                 for y in 1..9 {
-                    w.set_block(BlockPos::new(x, y, z), Block::Air);
+                    w.set_block(BlockPos::new(x, y, z), Block::air);
                 }
             }
         }

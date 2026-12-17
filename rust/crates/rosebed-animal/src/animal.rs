@@ -3,9 +3,9 @@
 //! Animal is built on the real workspace ports: `rosebed-assets` for the
 //! generated asset registry, `rosebed-block` for the block
 //! registry, `rosebed-chunk`/`rosebed-world` for the world, `rosebed-entity`
-//! for the base entity, `rosebed-game-physics` for movement and
-//! `rosebed-pathfinder` for the A* search. The remaining local adapters are
-//! marked `PORT-STUB` with the exact reason they cannot be replaced yet.
+//! for the base entity, `rosebed-game-physics` for movement,
+//! `rosebed-light` for the brightness query and `rosebed-pathfinder` for the
+//! A* search.
 
 use rosebed_block::block::{self, Block};
 use rosebed_core::math::util;
@@ -16,6 +16,7 @@ use rosebed_entity::entity::{self, Entity, HasBase, RemoteBody, RenderYawBody};
 use rosebed_entity_nbt::entity_nbt;
 use rosebed_game_physics::physics;
 use rosebed_item::item::Item;
+use rosebed_light::light;
 use rosebed_mobs::mob;
 use rosebed_world::world::World;
 
@@ -29,92 +30,13 @@ use rosebed_world::world::World;
 pub use crate::assets;
 
 // ---------------------------------------------------------------------------
-// PORT-STUB: `light` query (`src/world/light.zig`).
+// `pathfinder` (`src/world/pathfinder.zig`).
 //
-// `rosebed-light` is the real port, but its `level_at` takes the crate's own
-// `light::world::World` container: `rosebed-light` cannot name
-// `rosebed_world::World` without a dependency cycle. Only the brightness query
-// Animal needs is kept here, over the real World. The world's `brightness`
-// field already holds the real `BRIGHTNESS_TABLE`.
-// ---------------------------------------------------------------------------
-mod light {
-    use rosebed_core::world::block_pos::BlockPos;
-    use rosebed_world::world::World;
-
-    pub fn brightness_at(world_map: &World, pos: BlockPos, minimum: u8) -> f32 {
-        let sky = world_map
-            .get_sky_light(pos)
-            .saturating_sub(world_map.skylight_subtracted);
-        let level = sky.max(world_map.get_block_light(pos)).max(minimum);
-        world_map.brightness[level as usize]
-    }
-}
-
-// ---------------------------------------------------------------------------
-// PORT-STUB: `pathfinder` (`src/world/pathfinder.zig`).
-//
-// `rosebed-pathfinder` is the real port, but `to_position`/`to_block` take the
-// crate's own `pathfinder::World` shim, whose three-variant `Block` enum has no
-// water variant. This bridge copies the animal's `rosebed-world::World` into
-// that shim world (solid and liquid blocks both map to `Stone`: neither is
-// standable, and clearance only distinguishes them when checking for lava
-// below), so the A* search itself is the real one.
+// `rosebed-pathfinder` is the real port and searches `rosebed-world::World`
+// directly, so this module only keeps the historical `pathfinding::...` path.
 // ---------------------------------------------------------------------------
 pub mod pathfinding {
-    use rosebed_block::block::{Block, Material};
-    use rosebed_core::world::block_pos::BlockPos;
-    use rosebed_pathfinder::pathfinder as pf;
-    use rosebed_world::world::World;
-
-    pub use pf::{Mob, Path};
-
-    fn bridge_block(id: Block) -> pf::Block {
-        let material = id.material();
-        if material == Material::Lava {
-            pf::Block::StationaryLava
-        } else if material.is_solid() || material.is_liquid() {
-            pf::Block::Stone
-        } else {
-            pf::Block::Air
-        }
-    }
-
-    fn bridge_world(world_map: &World) -> pf::World {
-        let mut bridged = pf::World::init();
-        for (coord, chunk) in &world_map.chunks {
-            let target = bridged.create_chunk(coord.x, coord.z);
-            for x in 0..rosebed_chunk::chunk::WIDTH as u32 {
-                for z in 0..rosebed_chunk::chunk::WIDTH as u32 {
-                    for y in 0..rosebed_chunk::chunk::HEIGHT as u32 {
-                        target.set_block(x, y, z, bridge_block(chunk.get_block(x, y, z)));
-                    }
-                }
-            }
-        }
-        bridged
-    }
-
-    pub fn to_position(
-        world_map: &World,
-        mob: &Mob,
-        target_x: f64,
-        target_y: f64,
-        target_z: f64,
-        max_distance: f32,
-    ) -> Option<Path> {
-        pf::to_position(
-            &bridge_world(world_map),
-            mob,
-            target_x,
-            target_y,
-            target_z,
-            max_distance,
-        )
-    }
-
-    pub fn to_block(world_map: &World, mob: &Mob, pos: BlockPos, max_distance: f32) -> Option<Path> {
-        pf::to_block(&bridge_world(world_map), mob, pos, max_distance)
-    }
+    pub use rosebed_pathfinder::pathfinder::{to_block, to_position, Mob, Path};
 }
 
 // ---------------------------------------------------------------------------

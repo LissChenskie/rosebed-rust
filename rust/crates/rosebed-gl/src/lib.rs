@@ -53,11 +53,11 @@
 //! `gl.makeProcTableCurrent` are `zigglgen`'s function-table plumbing. That
 //! plumbing is what this crate's [`GlowGl`] loader replaces.
 //!
-//! Two corners of the surface are marked `PORT-STUB:` in the backend because
-//! `glow` 0.18 cannot express them: `get_shader_iv` only supports
-//! `GL_COMPILE_STATUS` (the only shader pname the game queries), and
-//! `get_string_i` cannot represent a null driver string (it is range-checked
-//! for `GL_EXTENSIONS`, the only use).
+//! `get_shader_iv` and `get_string_i` resolve `glGetShaderiv` / `glGetStringi`
+//! through the same platform loader rather than through `glow`, which only
+//! exposes compile/completion status for shader objects and panics when an
+//! indexed string is null. A missing entry point (or a null string) surfaces
+//! as a zeroed parameter / `None`, matching the Zig `orelse` handling.
 
 pub mod constants;
 pub mod enums;

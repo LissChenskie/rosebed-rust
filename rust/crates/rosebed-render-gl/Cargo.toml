@@ -9,6 +9,7 @@ repository = "https://github.com/LissChenskie/rosebed-rust"
 [dependencies]
 rosebed-assets = { path = "../rosebed-assets" }
 rosebed-core = { path = "../rosebed-core" }
+rosebed-font = { path = "../rosebed-font" }
 rosebed-gl = { path = "../rosebed-gl" }
 # Only pulled in by `sdl-runtime`: the real SDL surface and the low-level
 # bindings used to copy its pixels back out.

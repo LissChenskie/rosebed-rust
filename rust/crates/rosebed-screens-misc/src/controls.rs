@@ -5,10 +5,10 @@ use rosebed_render_core::mesh_builder::MeshBuilder;
 use rosebed_sdl3::keycode::Keycode;
 use rosebed_settings::settings::Settings;
 
-use crate::shims::button::{self, Button, HasButton};
-use crate::shims::gui::{self, Scaled};
+use rosebed_gui::button::{self, Button, HasButton};
+use rosebed_gui::gui::{self, Scaled};
 
-pub use crate::shims::gui::Backdrop;
+pub use rosebed_gui::gui::Backdrop;
 pub use rosebed_settings::settings::Binding;
 
 const BIND_WIDTH: f32 = 70.0;
