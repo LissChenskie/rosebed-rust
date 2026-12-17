@@ -6,8 +6,8 @@
 //! and `rosebed-item` ports.
 //!
 //! Kept locally (each marked `PORT-STUB:` with its reason): the [`Level`]
-//! composition, the [`Window`] slot model, the mob and entity records, and the
-//! raycast/bed helpers.
+//! composition, the [`Window`] slot model and the mob/entity records. The
+//! raycast, painting, fish-hook, door and bed helpers are the real ports.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -1004,10 +1004,9 @@ impl Minecart {
     }
 }
 
-#[derive(Clone)]
-pub struct FishHook {
-    pub base: Entity,
-}
+// The real fish hook, ported in `rosebed-entity-fx` against the real
+// `rosebed-world` world and `rosebed-player` player.
+pub use rosebed_entity_fx::fish_hook::{Catch, FishHook};
 
 #[derive(Clone)]
 pub struct Painting {
@@ -1483,17 +1482,80 @@ impl Entities {
         true
     }
 
-    pub fn reel_hook(&mut self, player: &Player, rand: &mut JavaRandom) -> Option<u8> {
-        let _ = (player, rand);
-        // PORT-STUB: `rosebed-entity-fx` has the real fish hook, but this
-        // value-based entity list has no hook ticking or fish drops to hook it
-        // into; nothing is ever hooked here.
-        None
+    pub fn hook_of(&self, angler: EntityId) -> Option<&FishHook> {
+        self.hooks
+            .iter()
+            .find(|hook| hook.angler == angler && !hook.dead)
     }
 
     pub fn cast_hook(&mut self, player: &Player, rand: &mut JavaRandom) {
-        let _ = (player, rand);
-        // PORT-STUB: same as `reel_hook`; no hook is spawned or ticked.
+        let mut hook = rosebed_entity_fx::fish_hook::cast_by(player, rand);
+        hook.base.id = self.take_id();
+        self.hooks.push(hook);
+    }
+
+    pub fn reel_hook(&mut self, player: &Player, rand: &mut JavaRandom) -> Option<u8> {
+        let index = self
+            .hooks
+            .iter()
+            .position(|hook| hook.angler == player.base.id && !hook.dead)?;
+        let at = self.hooks[index].base.position;
+        let toss = self.hooks[index].pull_toward(player.base.position);
+        let caught = self.hooks[index].reel_in();
+
+        if caught == Catch::Fish {
+            let mut fish = ItemEntity::spawn(
+                at,
+                Stack {
+                    id: Id::Item(world::Item::fish_raw),
+                    count: 1,
+                    meta: 0,
+                },
+                rand,
+            );
+            fish.base.motion = toss;
+            self.items.push(fish);
+        }
+
+        self.hooks.retain(|hook| !hook.dead);
+        Some(caught as u8)
+    }
+
+    /// `Entities.tickHooks`: floats each bobber, drops it when its angler is
+    /// gone, dead or out of range, and removes it once it dies.
+    pub fn tick_hooks(&mut self, roster: &[PlayerRef], world_map: &mut World) {
+        let mut index = 0;
+        while index < self.hooks.len() {
+            match Entities::player_by_id(roster, self.hooks[index].angler) {
+                None => {
+                    self.hooks.swap_remove(index);
+                    continue;
+                }
+                Some(player) => {
+                    let borrowed = player.borrow();
+                    if borrowed.health <= 0
+                        || self.hooks[index].out_of_range(borrowed.base.position)
+                    {
+                        drop(borrowed);
+                        self.hooks.swap_remove(index);
+                        continue;
+                    }
+                }
+            }
+
+            // Zig passes `&world_map` and `&mut world_map.rand` together; the
+            // RNG moves out and back instead.
+            let hook = &mut self.hooks[index];
+            let mut rand = world_map.rand.clone();
+            let _step = hook.tick(world_map, &mut rand);
+            world_map.rand = rand;
+
+            if self.hooks[index].dead {
+                self.hooks.swap_remove(index);
+                continue;
+            }
+            index += 1;
+        }
     }
 
     pub fn throw_item(&mut self, kind: ThrownKind, player: &Player, _rand: &mut JavaRandom) {
@@ -1664,6 +1726,37 @@ impl Level {
         Players::of(&self.views)
     }
 
+    /// `Level.standInPortals`: a player whose box touches a portal is marked
+    /// as standing in one.
+    pub fn stand_in_portals(&mut self) {
+        for index in 0..self.occupants.len() {
+            let (active, player) = {
+                let occupant = &self.occupants[index];
+                (occupant.active, occupant.player.clone())
+            };
+            if !active {
+                continue;
+            }
+            if rosebed_game_physics::physics::touches_block(
+                &self.world_map,
+                player.borrow().base.bounding_box(),
+                world::Block::portal,
+            ) {
+                player.borrow_mut().set_in_portal();
+            }
+        }
+    }
+
+    fn player_chunk_coord(player: &Player) -> world::ChunkCoord {
+        let x = player.base.position.x.floor() as i32;
+        let z = player.base.position.z.floor() as i32;
+        let width = rosebed_chunk::chunk::WIDTH as i32;
+        world::ChunkCoord {
+            x: x.div_euclid(width),
+            z: z.div_euclid(width),
+        }
+    }
+
     fn refresh_views(&mut self) {
         for (index, occupant) in self.occupants.iter().enumerate() {
             self.views[index] = Entities::view_of(&occupant.player.borrow());
@@ -1680,12 +1773,44 @@ impl Level {
         }
         self.tick_count += 1;
         self.refresh_views();
-        // PORT-STUB: the full level tick (entity ticking, world updates, mob
-        // spawning) is not ported. `rosebed-level` has the real tick, but over
+        self.entities.tick_hooks(&self.roster, &mut self.world_map);
+
+        // The world-side half of `Level.tick`, on the real `rosebed-world`.
+        self.world_map.tick_weather();
+        let centers: Vec<world::ChunkCoord> = self
+            .roster
+            .iter()
+            .map(|player| Level::player_chunk_coord(&player.borrow()))
+            .collect();
+        for center in centers {
+            self.world_map.tick_random_blocks(center.x, center.z);
+        }
+        self.stand_in_portals();
+        self.world_map.tick_updates();
+        self.world_map.tick_furnaces();
+        self.world_map.spill_orphan_chests();
+        self.world_map.spill_orphan_jukeboxes();
+        self.world_map.forget_orphan_notes();
+        self.world_map.spill_orphan_dispensers();
+        self.world_map.tick_pistons();
+        self.world_map.forget_orphan_spawners();
+
+        // PORT-STUB: entity ticking beyond fish hooks, mob/AI ticking, mob
+        // spawning and applying queued block changes to entities are not
+        // ported. `rosebed-level` has the real tick, but over
         // `rosebed-entities`' shim-based manager, not this value-based list.
-        // Views are refreshed like the original.
-        self.world_map.time += 1;
+        self.advance_time();
         self.refresh_views();
+    }
+
+    fn advance_time(&mut self) {
+        self.world_map.time += 1;
+
+        let subtracted = self.world_map.calculate_skylight_subtracted(1.0);
+        if subtracted != self.world_map.skylight_subtracted {
+            self.world_map.skylight_subtracted = subtracted;
+            self.world_map.update_all_renderers();
+        }
     }
 }
 
@@ -1747,5 +1872,29 @@ pub mod bed {
         level
             .world_map
             .set_block_with_notify(BlockPos::new(pillow[0], pillow[1], pillow[2]), Block::AIR);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Ported from `Painting.zig`: only the arts whose hanging space is clear
+    // and backed by solid blocks are offered.
+    #[test]
+    fn the_art_is_chosen_only_from_the_ones_that_fit_the_space() {
+        let mut level = Level::init(world::Generator::init(world::Dimension::Overworld, 99));
+        level.world_map.create_chunk(0, 0);
+        level
+            .world_map
+            .set_block_with_notify(BlockPos::new(8, 2, 8), world::Block::STONE);
+
+        let mut rand = JavaRandom::new(1);
+        for _ in 0..40 {
+            let hung = Painting::pick_art([8, 2, 8], 0, &level.world_map, &[], &mut rand).unwrap();
+            let size = hung.art.info();
+            assert_eq!(16, size.size_x);
+            assert_eq!(16, size.size_y);
+        }
     }
 }

@@ -11,6 +11,7 @@ rosebed-chunk = { path = "../rosebed-chunk" }
 rosebed-commands = { path = "../rosebed-commands" }
 rosebed-core = { path = "../rosebed-core" }
 rosebed-entity = { path = "../rosebed-entity" }
+rosebed-entity-fx = { path = "../rosebed-entity-fx" }
 rosebed-game-physics = { path = "../rosebed-game-physics" }
 rosebed-inventory = { path = "../rosebed-inventory" }
 rosebed-item = { path = "../rosebed-item" }
@@ -19,6 +20,7 @@ rosebed-mobs = { path = "../rosebed-mobs" }
 rosebed-net = { path = "../rosebed-net" }
 rosebed-player = { path = "../rosebed-player" }
 rosebed-stats = { path = "../rosebed-stats" }
+rosebed-terrain = { path = "../rosebed-terrain" }
 rosebed-tiles = { path = "../rosebed-tiles" }
 rosebed-world = { path = "../rosebed-world" }
 rosebed-worldgen = { path = "../rosebed-worldgen" }

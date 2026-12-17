@@ -20,9 +20,10 @@
 //!   same reason: `rosebed-world` still carries its own copies of them behind
 //!   its stack shim.
 //!
-//! The world-coupled helpers (`tnt`, `block_update`, `portal`, `farming`,
-//! `jukebox`, `redstone`, `note` triggers) stay local because each real port
-//! takes its own concrete `World` shim.
+//! The world-coupled helpers stay local where the real port takes its own
+//! concrete `World` shim (`tnt`, `portal`, `farming`, `redstone`); `note` and
+//! `jukebox` delegate to the real `rosebed-world` methods, and `block_update`
+//! uses the real `rosebed-world` placement subset where it can.
 
 use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
@@ -350,68 +351,78 @@ impl World {
 // Generator
 // ---------------------------------------------------------------------------
 
-/// The server's generator: the real climate sampler plus the dimension/seed
-/// identity.
+/// Adapter over `rosebed-terrain`'s real generator.
 ///
-/// PORT-STUB: shape generation and decoration stay no-ops. The real ports are
-/// `rosebed-terrain::terrain_generator::TerrainGenerator` (shape) and
-/// `rosebed-decorate::decorate` (decoration), but `rosebed-terrain` depends on
-/// `rosebed-worldgen-features`, which does not currently compile in this
-/// workspace (orphan impls and duplicate definitions in its shim), so the
-/// crate cannot be linked from here. Climate is real: it lives in
-/// `rosebed-worldgen`, which this crate already depends on.
+/// `rosebed-terrain::generator::Generator` is written against its own
+/// `shim::chunk::Chunk`/`shim::world::World` containers and its own `Dimension`
+/// enum. The containers hold the same real `rosebed-chunk`/`rosebed-world`
+/// data, so each pass mirrors the chunk/world in, runs the real generation and
+/// copies the result back; the dimension converts at the boundary.
 pub struct Generator {
-    dimension: Dimension,
-    seed: i64,
-    climate: rosebed_worldgen::climate::Climate,
+    inner: rosebed_terrain::generator::Generator,
 }
 
 impl Generator {
+    fn to_terrain(which: Dimension) -> rosebed_terrain::generator::Dimension {
+        match which {
+            Dimension::Overworld => rosebed_terrain::generator::Dimension::Overworld,
+            Dimension::Nether => rosebed_terrain::generator::Dimension::Nether,
+        }
+    }
+
+    fn from_terrain(which: rosebed_terrain::generator::Dimension) -> Dimension {
+        match which {
+            rosebed_terrain::generator::Dimension::Overworld => Dimension::Overworld,
+            rosebed_terrain::generator::Dimension::Nether => Dimension::Nether,
+        }
+    }
+
     pub fn init(dimension: Dimension, seed: i64) -> Generator {
         Generator {
-            dimension,
-            seed,
-            climate: rosebed_worldgen::climate::Climate::new(seed),
+            inner: rosebed_terrain::generator::Generator::new(Self::to_terrain(dimension), seed),
         }
     }
 
     pub fn deinit(&mut self) {}
 
     pub fn dimension(&self) -> Dimension {
-        self.dimension
+        Self::from_terrain(self.inner.dimension())
     }
 
     pub fn world_seed(&self) -> i64 {
-        self.seed
-    }
-
-    /// PORT-STUB: shape generation is not ported (see the type docs).
-    pub fn generate_shape(&mut self, chunk: &mut Chunk) {
-        let _ = chunk;
+        self.inner.world_seed()
     }
 }
 
-// `rosebed_world::World` drives its generator through this trait.
+// `rosebed_world::World` drives its generator through this trait; the terrain
+// generator behind the adapter has the same passes, so each call mirrors the
+// containers, runs the real pass and copies the result back.
 impl rosebed_world::generator_shim::Generator for Generator {
     fn generate_shape(&mut self, chunk: &mut Chunk) {
-        Generator::generate_shape(self, chunk);
+        let mut mirror = rosebed_terrain::shim::chunk::Chunk::new(chunk.x, chunk.z);
+        *mirror = chunk.clone();
+        self.inner.generate_shape(&mut mirror);
+        *chunk = (*mirror).clone();
     }
 
-    fn decorate_chunk(&mut self, _world: &mut rosebed_world::world::World, _chunk_x: i32, _chunk_z: i32) {
-        // PORT-STUB: decoration is not ported (see the type docs).
+    fn decorate_chunk(&mut self, world: &mut rosebed_world::world::World, chunk_x: i32, chunk_z: i32) {
+        let mut mirror = rosebed_terrain::shim::world::World::new();
+        for (coord, chunk) in &world.chunks {
+            let mut wrapped = rosebed_terrain::shim::chunk::Chunk::new(coord.x, coord.z);
+            *wrapped = chunk.clone();
+            mirror.chunks.insert((coord.x, coord.z), wrapped);
+        }
+        let _ = self.inner.decorate_chunk(&mut mirror, chunk_x, chunk_z);
+        for (coord, chunk) in &mut world.chunks {
+            let Some(source) = mirror.chunks.get(&(coord.x, coord.z)) else {
+                continue;
+            };
+            *chunk = (**source).clone();
+        }
     }
 
     fn sample_climate(&mut self, x: i32, z: i32) -> rosebed_worldgen::climate::Sample {
-        use rosebed_worldgen::climate::GRID_SIZE;
-        if self.dimension == Dimension::Nether {
-            // `NetherGenerator.zig` has no climate noise: a constant hot, dry
-            // sample (the same values `rosebed-nether` returns).
-            return rosebed_worldgen::climate::Sample {
-                temperature: [1.0; GRID_SIZE * GRID_SIZE],
-                humidity: [0.0; GRID_SIZE * GRID_SIZE],
-            };
-        }
-        self.climate.sample(x, z)
+        self.inner.sample_climate(x, z)
     }
 }
 
