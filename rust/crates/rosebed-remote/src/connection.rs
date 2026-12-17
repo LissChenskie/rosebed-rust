@@ -10,7 +10,7 @@ use rosebed_core::math::Vec3;
 use rosebed_core::world::block_pos::BlockPos;
 use rosebed_net::packet;
 
-use crate::shims::game::{HasBase, PlaceBody, RemoteBody};
+use crate::shims::game::WireBody;
 use crate::shims::world::DimensionExt;
 use crate::shims::{assets, game, world};
 use crate::Result;
@@ -131,10 +131,12 @@ pub const HOTBAR_START: usize = 36;
 
 pub const HURT_FLASH_TICKS: i32 = 10;
 
-/// A mutable window slot: the crafting grids and tile entities hold the
-/// world's `Stack`, while the player's inventory holds `rosebed-inventory`'s.
+/// A mutable window slot: the crafting grids, tile entities and minecart chests
+/// hold their crates' `Stack`, while the player's inventory holds
+/// `rosebed-inventory`'s.
 enum SlotTarget<'a> {
     World(&'a mut Option<world::Stack>),
+    Minecart(&'a mut Option<rosebed_block::block::Stack>),
     Inventory(&'a mut Option<game::InventoryStack>),
 }
 
@@ -142,6 +144,13 @@ impl SlotTarget<'_> {
     fn assign(&mut self, stack: Option<world::Stack>) {
         match self {
             SlotTarget::World(slot) => **slot = stack,
+            SlotTarget::Minecart(slot) => {
+                **slot = stack.map(|held| rosebed_block::block::Stack {
+                    id: rosebed_block::block::Id::from_numeric(held.id.numeric()),
+                    count: held.count,
+                    meta: held.meta,
+                });
+            }
             SlotTarget::Inventory(slot) => {
                 **slot = stack.map(|held| game::InventoryStack {
                     id: game::InventoryId::from_numeric(held.id.numeric()),
@@ -1206,7 +1215,7 @@ impl Connection {
             packet::Window::CHEST => {
                 if open.cart != game::NO_ID {
                     let cart = level.entities.minecart_by_id(open.cart)?;
-                    return Some(SlotTarget::World(cart.slot(slot)));
+                    return Some(SlotTarget::Minecart(cart.slot(slot)));
                 }
                 let pair = level.world_map.chest_pair_at(BlockPos::new(
                     open.at[0],
@@ -1658,7 +1667,7 @@ fn spawn_vehicle(
 
     match kind {
         packet::Vehicle::BOAT => {
-            let mut boat = game::Boat::spawn(Vec3::ZERO);
+            let mut boat = game::boat::spawn(Vec3::ZERO);
             boat.base.id = id;
             Body::Boat(&mut boat).place(x, y, z, 0.0, 0.0);
             level.entities.boats.push(boat);
@@ -1671,47 +1680,49 @@ fn spawn_vehicle(
                 packet::Vehicle::MINECART_FURNACE => game::MinecartKind::Furnace,
                 _ => game::MinecartKind::Empty,
             };
-            let mut cart = game::Minecart::spawn(Vec3::ZERO, cart_kind);
+            let mut cart = game::minecart::spawn(Vec3::ZERO, cart_kind);
             cart.base.id = id;
             Body::Minecart(&mut cart).place(x, y, z, 0.0, 0.0);
             level.entities.minecarts.push(cart);
         }
         packet::Vehicle::ARROW => {
-            let mut shot = game::Arrow {
-                base: game::Entity::init(Vec3::ZERO, game::Arrow::SIZE, game::Arrow::SIZE),
-                owner: thrower_id as u32,
-                ..game::Arrow::default()
-            };
+            let mut shot = game::Arrow::new(game::Entity::init(
+                Vec3::ZERO,
+                game::arrow::SIZE,
+                game::arrow::SIZE,
+            ));
+            shot.owner = thrower_id as u32;
             shot.base.id = id;
             Body::Arrow(&mut shot).place(x, y, z, 0.0, 0.0);
             level.entities.arrows.push(shot);
         }
         packet::Vehicle::FIREBALL => {
-            let mut shot = game::Fireball {
-                base: game::Entity::init(Vec3::ZERO, game::Fireball::SIZE, game::Fireball::SIZE),
-                shooter: thrower_id as u32,
-                acceleration: Vec3::new(
-                    speed_x as f64 / packet::FIREBALL_SPEED_SCALE,
-                    speed_y as f64 / packet::FIREBALL_SPEED_SCALE,
-                    speed_z as f64 / packet::FIREBALL_SPEED_SCALE,
-                ),
-                ..game::Fireball::default()
-            };
+            let mut shot = game::Fireball::new(game::Entity::init(
+                Vec3::ZERO,
+                game::fireball::SIZE,
+                game::fireball::SIZE,
+            ));
+            shot.shooter = thrower_id as u32;
+            shot.acceleration = Vec3::new(
+                speed_x as f64 / packet::FIREBALL_SPEED_SCALE,
+                speed_y as f64 / packet::FIREBALL_SPEED_SCALE,
+                speed_z as f64 / packet::FIREBALL_SPEED_SCALE,
+            );
             shot.base.id = id;
             Body::Fireball(&mut shot).place(x, y, z, 0.0, 0.0);
             level.entities.fireballs.push(shot);
         }
         packet::Vehicle::EGG | packet::Vehicle::SNOWBALL => {
-            let mut projectile = game::Thrown {
-                kind: if kind == packet::Vehicle::EGG {
-                    game::ThrownKind::Egg
-                } else {
-                    game::ThrownKind::Snowball
-                },
-                base: game::Entity::init(Vec3::ZERO, game::Thrown::SIZE, game::Thrown::SIZE),
-                owner: thrower_id as u32,
-                ..game::Thrown::default()
+            let kind = if kind == packet::Vehicle::EGG {
+                game::ThrownKind::Egg
+            } else {
+                game::ThrownKind::Snowball
             };
+            let mut projectile = game::Thrown::new(
+                kind,
+                game::Entity::init(Vec3::ZERO, game::thrown::SIZE, game::thrown::SIZE),
+            );
+            projectile.owner = thrower_id as u32;
             projectile.base.id = id;
             Body::Thrown(&mut projectile).place(x, y, z, 0.0, 0.0);
             level.entities.thrown.push(projectile);
@@ -1738,14 +1749,13 @@ fn spawn_vehicle(
             level.entities.falling_blocks.push(falling);
         }
         packet::Vehicle::FISH_HOOK => {
-            let mut hook = game::FishHook {
-                base: game::Entity::init(Vec3::ZERO, game::FishHook::SIZE, game::FishHook::SIZE),
-                yaw: 0.0,
-                pitch: 0.0,
-                prev_yaw: 0.0,
-                prev_pitch: 0.0,
-                angler: thrower_id as u32,
-            };
+            let mut hook = game::FishHook::default();
+            hook.base = game::Entity::init(
+                Vec3::ZERO,
+                game::fish_hook::SIZE,
+                game::fish_hook::SIZE,
+            );
+            hook.angler = thrower_id as u32;
             hook.base.id = id;
             Body::Hook(&mut hook).place(x, y, z, 0.0, 0.0);
             level.entities.hooks.push(hook);

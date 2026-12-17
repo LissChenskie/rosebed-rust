@@ -11,7 +11,7 @@ use crate::shims::world;
 // --- src/game/Entity.zig -----------------------------------------------
 
 pub use rosebed_entity::entity::{
-    step_remote, Entity, HasBase, Id as EntityId, Remote, RemoteBody, RenderYawBody, NO_ID,
+    Entity, HasBase, Id as EntityId, Remote, RemoteBody, RenderYawBody, NO_ID,
 };
 
 // --- src/game/Player.zig -----------------------------------------------
@@ -46,23 +46,76 @@ pub const HOTBAR_SIZE: usize = rosebed_inventory::inventory::hotbar_size as usiz
 pub const INVENTORY_SIZE: usize = rosebed_inventory::inventory::size;
 pub const ARMOR_SIZE: usize = rosebed_inventory::inventory::armor_size;
 
-/// The remote-easing fields `stepRemote`/`updateRenderYaw` do not touch but
-/// `Body.place` does (Zig's `@hasField` checks).
-pub trait PlaceBody: HasBase {
+/// Rust stand-in for the `anytype` body helpers of `Entity.zig`: the shared
+/// `base` accessors and the optional view angles, under the same names the
+/// Zig `@hasField` checks used.
+///
+/// PORT-STUB: `rosebed-entity` already carries `HasBase`/`RemoteBody` for
+/// `Player` and `Animal`, but the entity kinds in `rosebed-projectiles`,
+/// `rosebed-vehicles` and `rosebed-entity-fx` only implement their own crate's
+/// body trait, and implementing the `rosebed-entity` traits for them here is
+/// impossible (orphan rule: both the trait and the types are foreign). This
+/// local bridge carries them instead; the fields and methods it exposes are
+/// exactly the ones `Connection.zig` reaches.
+pub trait WireBody {
+    fn base(&self) -> &Entity;
+    fn base_mut(&mut self) -> &mut Entity;
+    fn yaw(&self) -> Option<f32> {
+        None
+    }
+    fn set_yaw(&mut self, _value: f32) {}
+    fn pitch(&self) -> Option<f32> {
+        None
+    }
+    fn set_pitch(&mut self, _value: f32) {}
     fn set_prev_yaw_pitch(&mut self, _yaw: f32, _pitch: f32) {}
     fn set_render_yaw_pair(&mut self, _yaw: f32) {}
 }
 
-// PORT-STUB: the entity kinds below are the minimal slices of the real ports
-// in `rosebed-projectiles`, `rosebed-vehicles`, `rosebed-entities-misc` and
-// `rosebed-entity-fx`. Those crates do not implement `rosebed-entity`'s
-// `HasBase`/`RemoteBody` for their types, and this crate cannot implement them
-// either (orphan rule: both the trait and the types are foreign). Each struct
-// here keeps exactly the fields and methods `Connection.zig` reaches, over the
-// real `rosebed-entity` base.
+/// `Entity.stepRemote`, reused through a local bridge: the real generic
+/// requires `RemoteBody`, which only `Bridge` (local) implements here.
+pub fn step_remote<B: WireBody>(body: &mut B) {
+    struct Bridge<'a, B>(&'a mut B);
+
+    impl<B: WireBody> HasBase for Bridge<'_, B> {
+        fn base(&self) -> &Entity {
+            self.0.base()
+        }
+
+        fn base_mut(&mut self) -> &mut Entity {
+            self.0.base_mut()
+        }
+    }
+
+    impl<B: WireBody> RemoteBody for Bridge<'_, B> {
+        fn yaw(&self) -> Option<f32> {
+            self.0.yaw()
+        }
+
+        fn set_yaw(&mut self, value: f32) {
+            self.0.set_yaw(value);
+        }
+
+        fn pitch(&self) -> Option<f32> {
+            self.0.pitch()
+        }
+
+        fn set_pitch(&mut self, value: f32) {
+            self.0.set_pitch(value);
+        }
+    }
+
+    rosebed_entity::entity::step_remote(&mut Bridge(body));
+}
 
 // --- src/game/entity/ItemEntity.zig ------------------------------------
 
+// PORT-STUB: `rosebed-entities-misc` ports the full item entity, but over its
+// own `shim::entity::Entity` (which has no `remote` field) and
+// `shim::world::World`, not `rosebed-entity`'s `Entity` and `rosebed-world`'s
+// `World`. It therefore cannot carry the remote easing state the connection
+// stores on every wire body. The shared constants/helpers are reused from it;
+// only the body stays local, over the real `rosebed-entity` base.
 #[derive(Clone, Debug)]
 pub struct ItemEntity {
     pub base: Entity,
@@ -70,15 +123,16 @@ pub struct ItemEntity {
 }
 
 impl ItemEntity {
-    pub const WIDTH: f64 = 0.25;
-    pub const HEIGHT: f64 = 0.25;
-    pub const PICKUP_VOLUME: f32 = 0.2;
+    pub const WIDTH: f64 = rosebed_entities_misc::item_entity::WIDTH;
+    pub const HEIGHT: f64 = rosebed_entities_misc::item_entity::HEIGHT;
+    pub const PICKUP_VOLUME: f32 = rosebed_entities_misc::item_entity::PICKUP_VOLUME;
 
     pub fn pickup_pitch(rand: &mut JavaRandom) -> f32 {
-        ((rand.next_float() - rand.next_float()) * 0.7 + 1.0) * 2.0
+        rosebed_entities_misc::item_entity::ItemEntity::pickup_pitch(rand)
     }
 
-    /// PORT-STUB: only the gravity/drag part of the item tick is kept.
+    /// PORT-STUB: only the gravity/drag part of the item tick is kept; the
+    /// real tick is bound to the shim world above.
     pub fn tick(&mut self, _world_map: &world::World) {
         self.base.motion.y -= 0.04;
         self.base.position = self.base.position.add(self.base.motion);
@@ -90,116 +144,24 @@ impl ItemEntity {
     }
 }
 
-
 // --- src/game/entity/Arrow.zig -----------------------------------------
-
-#[derive(Clone, Debug)]
-pub struct Arrow {
-    pub base: Entity,
-    pub yaw: f32,
-    pub pitch: f32,
-    pub prev_yaw: f32,
-    pub prev_pitch: f32,
-    pub owner: EntityId,
-}
-
-impl Default for Arrow {
-    fn default() -> Arrow {
-        Arrow {
-            base: Entity::init(Vec3::ZERO, Self::SIZE, Self::SIZE),
-            yaw: 0.0,
-            pitch: 0.0,
-            prev_yaw: 0.0,
-            prev_pitch: 0.0,
-            owner: NO_ID,
-        }
-    }
-}
-
-impl Arrow {
-    pub const SIZE: f64 = 0.5;
-}
-
-
 // --- src/game/entity/Fireball.zig --------------------------------------
-
-#[derive(Clone, Debug)]
-pub struct Fireball {
-    pub base: Entity,
-    pub yaw: f32,
-    pub pitch: f32,
-    pub prev_yaw: f32,
-    pub prev_pitch: f32,
-    pub acceleration: Vec3,
-    pub shooter: EntityId,
-}
-
-impl Default for Fireball {
-    fn default() -> Fireball {
-        Fireball {
-            base: Entity::init(Vec3::ZERO, Self::SIZE, Self::SIZE),
-            yaw: 0.0,
-            pitch: 0.0,
-            prev_yaw: 0.0,
-            prev_pitch: 0.0,
-            acceleration: Vec3::ZERO,
-            shooter: NO_ID,
-        }
-    }
-}
-
-impl Fireball {
-    pub const SIZE: f64 = 1.0;
-}
-
-
 // --- src/game/entity/Thrown.zig ----------------------------------------
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum ThrownKind {
-    #[default]
-    Egg,
-    Snowball,
-}
-
-#[derive(Clone, Debug)]
-pub struct Thrown {
-    pub kind: ThrownKind,
-    pub base: Entity,
-    pub yaw: f32,
-    pub pitch: f32,
-    pub prev_yaw: f32,
-    pub prev_pitch: f32,
-    pub owner: EntityId,
-}
-
-impl Default for Thrown {
-    fn default() -> Thrown {
-        Thrown {
-            kind: ThrownKind::Egg,
-            base: Entity::init(Vec3::ZERO, Self::SIZE, Self::SIZE),
-            yaw: 0.0,
-            pitch: 0.0,
-            prev_yaw: 0.0,
-            prev_pitch: 0.0,
-            owner: NO_ID,
-        }
-    }
-}
-
-impl Thrown {
-    pub const SIZE: f64 = 0.25;
-}
-
+pub use rosebed_projectiles::arrow;
+pub use rosebed_projectiles::arrow::Arrow;
+pub use rosebed_projectiles::fireball;
+pub use rosebed_projectiles::fireball::Fireball;
+pub use rosebed_projectiles::thrown;
+pub use rosebed_projectiles::thrown::{Kind as ThrownKind, Thrown};
 
 // --- src/game/entity/FallingBlock.zig ----------------------------------
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum FallingOutcome {
-    Falling,
-    Landed,
-    GaveUp,
-}
+// PORT-STUB: `rosebed-entities-misc`'s falling block is built on its shim
+// entity/world (see ItemEntity above), so it cannot hold the connection's
+// `rosebed-entity` base with remote easing. The outcome enum and size are
+// reused from the real crate.
+pub use rosebed_entities_misc::falling_block::Outcome as FallingOutcome;
 
 #[derive(Clone, Debug)]
 pub struct FallingBlock {
@@ -209,7 +171,7 @@ pub struct FallingBlock {
 }
 
 impl FallingBlock {
-    pub const SIZE: f64 = 0.98;
+    pub const SIZE: f64 = rosebed_entities_misc::falling_block::SIZE;
     const GRAVITY: f64 = 0.04;
     const DRAG: f64 = 0.98;
     const GIVE_UP_AFTER_TICKS: u32 = 100;
@@ -244,9 +206,10 @@ impl FallingBlock {
     }
 }
 
-
 // --- src/game/entity/PrimedTnt.zig -------------------------------------
 
+// PORT-STUB: as FallingBlock above; the real `PrimedTnt` ticks against the
+// shim world, so only its size constant is reused.
 #[derive(Clone, Debug)]
 pub struct PrimedTnt {
     pub base: Entity,
@@ -254,7 +217,7 @@ pub struct PrimedTnt {
 }
 
 impl PrimedTnt {
-    pub const SIZE: f64 = 0.98;
+    pub const SIZE: f64 = rosebed_entities_misc::primed_tnt::SIZE;
 
     pub fn spawn(position: Vec3, fuse: i32, rand: &mut JavaRandom) -> PrimedTnt {
         let mut base = Entity::init(position, Self::SIZE, Self::SIZE);
@@ -269,101 +232,27 @@ impl PrimedTnt {
     }
 }
 
-
 // --- src/game/entity/Boat.zig ------------------------------------------
-
-#[derive(Clone, Debug)]
-pub struct Boat {
-    pub base: Entity,
-    pub yaw: f32,
-    pub pitch: f32,
-    pub prev_yaw: f32,
-    pub prev_pitch: f32,
-}
-
-impl Boat {
-    pub const WIDTH: f64 = 1.5;
-    pub const HEIGHT: f64 = 0.6;
-
-    pub fn spawn(position: Vec3) -> Boat {
-        let mut base = Entity::init(position, Self::WIDTH, Self::HEIGHT);
-        base.triggers_walking = false;
-        Boat { base, yaw: 0.0, pitch: 0.0, prev_yaw: 0.0, prev_pitch: 0.0 }
-    }
-}
-
-
 // --- src/game/entity/Minecart.zig --------------------------------------
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum MinecartKind {
-    #[default]
-    Empty,
-    Chest,
-    Furnace,
-}
+pub use rosebed_vehicles::boat;
+pub use rosebed_vehicles::boat::Boat;
+pub use rosebed_vehicles::minecart;
+pub use rosebed_vehicles::minecart::Minecart;
 
-#[derive(Clone, Debug)]
-pub struct Minecart {
-    pub base: Entity,
-    pub kind: MinecartKind,
-    pub yaw: f32,
-    pub pitch: f32,
-    pub prev_yaw: f32,
-    pub prev_pitch: f32,
-    pub items: [Option<world::Stack>; CHEST_SLOTS],
-}
+pub use rosebed_item::item::MinecartKind;
 
-pub const CHEST_SLOTS: usize = 27;
-
-impl Minecart {
-    pub const WIDTH: f64 = 0.98;
-    pub const HEIGHT: f64 = 0.7;
-
-    pub fn spawn(position: Vec3, kind: MinecartKind) -> Minecart {
-        let mut base = Entity::init(position, Self::WIDTH, Self::HEIGHT);
-        base.triggers_walking = false;
-        Minecart {
-            base,
-            kind,
-            yaw: 0.0,
-            pitch: 0.0,
-            prev_yaw: 0.0,
-            prev_pitch: 0.0,
-            items: [None; CHEST_SLOTS],
-        }
-    }
-
-    pub fn slot(&mut self, index: usize) -> &mut Option<world::Stack> {
-        &mut self.items[index]
-    }
-}
-
+pub const CHEST_SLOTS: usize = rosebed_vehicles::minecart::CHEST_SLOTS;
 
 // --- src/game/entity/FishHook.zig --------------------------------------
 
-#[derive(Clone, Debug)]
-pub struct FishHook {
-    pub base: Entity,
-    pub yaw: f32,
-    pub pitch: f32,
-    pub prev_yaw: f32,
-    pub prev_pitch: f32,
-    pub angler: EntityId,
-}
+pub use rosebed_entity_fx::fish_hook;
+pub use rosebed_entity_fx::fish_hook::FishHook;
 
-impl FishHook {
-    pub const SIZE: f64 = 0.25;
-}
 
 
 // --- src/game/mob.zig --------------------------------------------------
 
-// PORT-STUB: `rosebed-mobs`' registry is built around raw-pointer ownership
-// (`Type.spawn` returns `*mut Animal`, `destroy` frees it) and its own shim
-// `Animal`, which is not `rosebed-animal`'s type. Adopting it would fork the
-// entity model, so only the hooks `Connection.zig` calls are kept here over
-// `rosebed-animal::Animal`.
 pub mod mob {
     use rosebed_core::math::Vec3;
     use rosebed_core::world::java_random::JavaRandom;
@@ -373,28 +262,20 @@ pub mod mob {
 
     use super::Animal;
 
-    pub type Id = u16;
+    // The id space, the vanilla type ids and the metadata flags come straight
+    // from the real registry.
+    #[allow(unused_imports)]
+    pub use rosebed_mobs::mob::{
+        BURNING_FLAG, CHICKEN, COW, CREEPER, FLAGS_KEY, GHAST, GIANT, Id, PIG, PIG_ZOMBIE, SHEEP,
+        SKELETON, SLIME, SPIDER, SQUID, WOLF, ZOMBIE,
+    };
 
-    pub const PIG: Id = 0;
-    pub const SHEEP: Id = 1;
-    pub const COW: Id = 2;
-    pub const CHICKEN: Id = 3;
-    pub const SLIME: Id = 4;
-    pub const WOLF: Id = 5;
-    pub const GHAST: Id = 6;
-    pub const CREEPER: Id = 7;
-    pub const SKELETON: Id = 8;
-    pub const SPIDER: Id = 9;
-    pub const ZOMBIE: Id = 10;
-    pub const PIG_ZOMBIE: Id = 11;
-    pub const SQUID: Id = 12;
-    pub const GIANT: Id = 13;
-
-    pub const FLAGS_KEY: u8 = 0;
-    pub const BURNING_FLAG: u8 = 0;
-
-    /// PORT-STUB: only the hooks `Connection.zig` calls are kept; the real
-    /// per-mob AI lives in each entity module.
+    // PORT-STUB: `rosebed-mobs`' registry is built around raw-pointer
+    // ownership (`Type.spawn` returns `*mut Animal`, `destroy` frees it) and
+    // its own shim `Animal`, `Metadata` and `World`, none of which are the
+    // types this connection drives. Only the hooks `Connection.zig` calls are
+    // kept locally over `rosebed-animal::Animal`; the ids, names and wire ids
+    // are read from the real registry.
     pub struct Type {
         pub name: &'static str,
         pub wire_id: Option<u8>,
@@ -422,10 +303,11 @@ pub mod mob {
 
     fn adopt_default(_animal: &mut Animal, _metadata: &packet::Metadata) {}
 
-    const fn type_of(name: &'static str, wire_id: Option<u8>) -> Type {
+    pub fn get(id: Id) -> Type {
+        let real = rosebed_mobs::mob::get(id);
         Type {
-            name,
-            wire_id,
+            name: real.name,
+            wire_id: real.wire_id,
             spawn: spawn_default,
             tick: tick_default,
             destroy: destroy_default,
@@ -433,32 +315,8 @@ pub mod mob {
         }
     }
 
-    pub const TYPES: [Type; 14] = [
-        type_of("Pig", Some(90)),
-        type_of("Sheep", Some(91)),
-        type_of("Cow", Some(92)),
-        type_of("Chicken", Some(93)),
-        type_of("Slime", Some(55)),
-        type_of("Wolf", Some(95)),
-        type_of("Ghast", Some(56)),
-        type_of("Creeper", Some(50)),
-        type_of("Skeleton", Some(51)),
-        type_of("Spider", Some(52)),
-        type_of("Zombie", Some(54)),
-        type_of("PigZombie", Some(57)),
-        type_of("Squid", Some(94)),
-        type_of("Giant", Some(53)),
-    ];
-
-    pub fn get(id: Id) -> &'static Type {
-        &TYPES[id as usize]
-    }
-
     pub fn by_wire_id(id: u8) -> Option<Id> {
-        TYPES
-            .iter()
-            .position(|entry| entry.wire_id == Some(id))
-            .map(|index| index as Id)
+        rosebed_mobs::mob::by_wire_id(id)
     }
 
     pub fn adopt(type_id: Id, animal: &mut Animal, metadata: &packet::Metadata) {
@@ -533,6 +391,13 @@ impl PickupFx {
 
 // --- src/game/Entities.zig ---------------------------------------------
 
+// PORT-STUB: `rosebed-entities` ports the whole entity manager, but over a
+// local Copy `shim::entity::Entity` (the real `Entity` is not Copy), shim item
+// stacks and a shim world, and it stores mobs as heap-pinned `*mut Animal`.
+// The connection drives the real `rosebed-entity` bodies and a value
+// `rosebed-animal::Animal`, so adopting it would fork the entity model. This
+// adapter keeps exactly the lists and methods `Connection.zig` reaches, with
+// every entity kind that has a real `rosebed-entity`-based port now using it.
 pub struct Mob {
     pub type_id: u16,
     pub animal: Animal,
@@ -665,11 +530,14 @@ impl Entities {
     }
 
     pub fn show_lightning(&mut self, _id: EntityId, _at: Vec3, _rand: &mut JavaRandom) {
-        // PORT-STUB: `src/game/entity/Lightning.zig` is not ported.
+        // PORT-STUB: `rosebed-entities-misc` ports Lightning, but its scorch is
+        // bound to that crate's shim world and this adapter keeps no bolt list
+        // (the connection only ever renders them through the world).
     }
 
     pub fn tick_lightning(&mut self, _world_map: &mut world::World, _roster: &mut [EntityId]) {
-        // PORT-STUB: `src/game/entity/Lightning.zig` is not ported.
+        // PORT-STUB: as show_lightning above; the bolt tick has nothing to
+        // iterate without the real entity list.
     }
 
     pub fn tick_items(&mut self, world_map: &mut world::World, _roster: &[EntityId]) {
@@ -679,32 +547,38 @@ impl Entities {
     }
 
     pub fn tick_primed(&mut self, _world_map: &mut world::World, _roster: &[EntityId]) {
-        // PORT-STUB: TNT explosion is part of the unported world simulation.
+        // PORT-STUB: the TNT tick (explosion, entity hit) lives in
+        // `rosebed-entities-misc` over its shim world; only the body is here.
     }
 
     pub fn tick_arrows(&mut self, _world_map: &mut world::World, _roster: &[EntityId]) {
-        // PORT-STUB: arrow physics is not ported.
+        // PORT-STUB: the per-tick orchestration (collision, sticking, pickup,
+        // damage) lives in `rosebed-entities` over its shim entity types.
     }
 
     pub fn tick_fireballs(&mut self, _world_map: &mut world::World, _roster: &[EntityId]) {
-        // PORT-STUB: fireball physics is not ported.
+        // PORT-STUB: the per-tick orchestration lives in `rosebed-entities`.
     }
 
     pub fn tick_thrown(&mut self, _world_map: &mut world::World, _roster: &[EntityId]) {
-        // PORT-STUB: thrown projectile physics is not ported.
+        // PORT-STUB: the per-tick orchestration lives in `rosebed-entities`.
     }
 
     pub fn tick_hooks(&mut self, _world_map: &mut world::World, _roster: &[EntityId]) {
-        // PORT-STUB: fishing hook physics is not ported.
+        // PORT-STUB: the per-tick orchestration lives in `rosebed-entities`.
     }
 }
 
 // --- src/game/Level.zig ------------------------------------------------
 
-// PORT-STUB: `rosebed-level`'s `Level` is shaped around `Rc<RefCell<Player>>`
-// and its own entity/inventory shims, so it would fork the real `World`,
-// `Player` and `Entities` used here. This adapter keeps exactly the Level
-// surface `Connection.zig` uses.
+// PORT-STUB: `rosebed-level` ports `Level.zig`, but its `Level` is itself a hub
+// over a local `Entities` adapter that has only items/falling blocks/primed
+// tnt/mobs/boats/minecarts/hooks (no arrows, fireballs, thrown, paintings,
+// pickups or particles), keeps occupants as `Rc<RefCell<Player>>` and the
+// roster as `PlayerRef`s with `PlayerView`s. Adopting it would lose the wire
+// entities the connection owns and fork its value `Player`, so this adapter
+// keeps exactly the Level surface `Connection.zig` uses over the real `World`,
+// `Generator` and `Entities`.
 pub struct Occupant {
     pub player: Player,
     pub active: bool,
@@ -758,12 +632,12 @@ impl Level {
 }
 
 // The wire bodies below expose their base entity and, where they have one, a
-// yaw/pitch pair. `Player` and `Animal` already implement the rosebed-entity
-// traits in their own crates; the local entity kinds implement them here.
+// yaw/pitch pair. Every kind bridges to the local `WireBody`; `Player` and
+// `Animal` also bring their own `rosebed-entity` trait impls.
 
 macro_rules! base_body {
     ($type:ty) => {
-        impl HasBase for $type {
+        impl WireBody for $type {
             fn base(&self) -> &Entity {
                 &self.base
             }
@@ -775,21 +649,17 @@ macro_rules! base_body {
     };
 }
 
-macro_rules! plain_body {
-    ($type:ty) => {
-        base_body!($type);
-
-        impl RemoteBody for $type {}
-
-        impl PlaceBody for $type {}
-    };
-}
-
 macro_rules! angled_body {
     ($type:ty) => {
-        base_body!($type);
+        impl WireBody for $type {
+            fn base(&self) -> &Entity {
+                &self.base
+            }
 
-        impl RemoteBody for $type {
+            fn base_mut(&mut self) -> &mut Entity {
+                &mut self.base
+            }
+
             fn yaw(&self) -> Option<f32> {
                 Some(self.yaw)
             }
@@ -805,9 +675,7 @@ macro_rules! angled_body {
             fn set_pitch(&mut self, value: f32) {
                 self.pitch = value;
             }
-        }
 
-        impl PlaceBody for $type {
             fn set_prev_yaw_pitch(&mut self, yaw: f32, pitch: f32) {
                 self.prev_yaw = yaw;
                 self.prev_pitch = pitch;
@@ -816,9 +684,9 @@ macro_rules! angled_body {
     };
 }
 
-plain_body!(ItemEntity);
-plain_body!(FallingBlock);
-plain_body!(PrimedTnt);
+base_body!(ItemEntity);
+base_body!(FallingBlock);
+base_body!(PrimedTnt);
 angled_body!(Arrow);
 angled_body!(Fireball);
 angled_body!(Thrown);
@@ -826,7 +694,31 @@ angled_body!(Boat);
 angled_body!(Minecart);
 angled_body!(FishHook);
 
-impl PlaceBody for Player {
+impl WireBody for Player {
+    fn base(&self) -> &Entity {
+        &self.base
+    }
+
+    fn base_mut(&mut self) -> &mut Entity {
+        &mut self.base
+    }
+
+    fn yaw(&self) -> Option<f32> {
+        Some(self.yaw)
+    }
+
+    fn set_yaw(&mut self, value: f32) {
+        self.yaw = value;
+    }
+
+    fn pitch(&self) -> Option<f32> {
+        Some(self.pitch)
+    }
+
+    fn set_pitch(&mut self, value: f32) {
+        self.pitch = value;
+    }
+
     fn set_prev_yaw_pitch(&mut self, yaw: f32, pitch: f32) {
         self.prev_yaw = yaw;
         self.prev_pitch = pitch;
@@ -838,7 +730,31 @@ impl PlaceBody for Player {
     }
 }
 
-impl PlaceBody for Animal {
+impl WireBody for Animal {
+    fn base(&self) -> &Entity {
+        &self.base
+    }
+
+    fn base_mut(&mut self) -> &mut Entity {
+        &mut self.base
+    }
+
+    fn yaw(&self) -> Option<f32> {
+        Some(self.yaw)
+    }
+
+    fn set_yaw(&mut self, value: f32) {
+        self.yaw = value;
+    }
+
+    fn pitch(&self) -> Option<f32> {
+        Some(self.pitch)
+    }
+
+    fn set_pitch(&mut self, value: f32) {
+        self.pitch = value;
+    }
+
     fn set_prev_yaw_pitch(&mut self, yaw: f32, pitch: f32) {
         self.prev_yaw = yaw;
         self.prev_pitch = pitch;
