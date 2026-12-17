@@ -155,7 +155,8 @@ impl DateTime {
             return from_sdl(time, true);
         }
         // PORT-STUB: local timezone conversion needs SDL_TimeToDateTime, which is
-        // only available with the `runtime` feature; this build returns UTC.
+        // only available with the `runtime` feature; this build returns UTC
+        // (with `utc_offset` 0) for the same instant.
         let _ = local;
         Ok(Self::from_unix_nanos(time.value))
     }

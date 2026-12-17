@@ -6,8 +6,10 @@
 //! that must be present at link time, so it is not part of the default build.
 //!
 //! PORT-STUB: `Mixer`, `Track` and `Audio` handles are unavailable unless the
-//! `mixer` feature (plus `runtime`) is enabled; the machine this crate was
-//! developed on has no SDL3_mixer development library.
+//! `mixer` feature (plus `runtime`) is enabled. SDL3_mixer is a separate
+//! native library exposed here as an optional dependency, so the handles are
+//! runtime-gated by design; only the 3D math above is available to no-link
+//! builds and tests.
 
 #[cfg(all(feature = "runtime", feature = "mixer"))]
 use crate::Result;

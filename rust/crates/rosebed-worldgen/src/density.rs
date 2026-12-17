@@ -1,6 +1,7 @@
 //! Port of `src/world/gen/density.zig`.
 
-use crate::shim::{Block, Chunk};
+use rosebed_block::block::Block;
+use rosebed_chunk::chunk::Chunk;
 
 pub const SIZE_X: usize = 5;
 pub const SIZE_Y: usize = 17;
@@ -89,7 +90,7 @@ pub fn fill<P: Picker>(chunk: &mut Chunk, field: &Field, picker: P) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shim::VOLUME;
+    use rosebed_chunk::chunk::VOLUME;
 
     #[test]
     fn blend_clamps_outside_the_unit_interval_and_interpolates_inside() {
@@ -108,7 +109,7 @@ mod tests {
 
     #[test]
     fn fill_writes_every_block_once_with_the_interpolated_value() {
-        let mut chunk = Chunk::new(0, 0);
+        let mut chunk = Chunk::init(0, 0);
         let mut field = [0.0f64; SIZE_X * SIZE_Y * SIZE_Z];
         field.fill(8.0);
 
@@ -117,7 +118,7 @@ mod tests {
             &field,
             |_x: u32, _y: u32, _z: u32, value: f64| {
                 assert_eq!(value, 8.0);
-                Block::Grass
+                Block::grass
             },
         );
 
@@ -125,7 +126,7 @@ mod tests {
         let written = chunk
             .blocks
             .iter()
-            .filter(|block| **block == Block::Grass)
+            .filter(|block| **block == Block::grass)
             .count();
         assert_eq!(written, VOLUME);
     }
