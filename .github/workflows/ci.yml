@@ -73,6 +73,8 @@ jobs:
         uses: actions/checkout@v7
       - name: setup rust
         uses: dtolnay/rust-toolchain@stable
+      - name: fetch game assets
+        run: cargo run --release -p rosebed-assets --bin rosebed-fetch-assets
       - name: test
         # rosebed-client-app enables the SDL3 `runtime` feature, which cargo
         # unifies across the workspace build. The sdl3 and chunk-renderer test
