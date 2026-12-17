@@ -1,13 +1,15 @@
 //! Port of `src/render/screen/container.zig`.
 //!
 //! Shared layout, hit testing and drawing for every container screen.
-//! `!void` becomes `()` because the shim mesh operations cannot fail, and the
-//! `std.mem.Allocator` parameters are dropped because Rust owns the buffers.
+//! `!void` becomes `()` because the mesh operations cannot fail in the Rust
+//! port, and the `std.mem.Allocator` parameters are dropped because Rust owns
+//! the buffers.
 
-use crate::shim::atlas::Atlas;
-use crate::shim::game;
-use crate::shim::gui::{self, Scaled};
-use crate::shim::mesh_builder::MeshBuilder;
+use rosebed_atlas::atlas::Atlas;
+use rosebed_gl::Gl;
+use rosebed_gui::gui::{self, Scaled};
+use rosebed_inventory::inventory::{self, ItemStack};
+use rosebed_render_core::mesh_builder::MeshBuilder;
 
 pub const WIDTH: f32 = 176.0;
 pub const HEIGHT: f32 = 166.0;
@@ -88,7 +90,7 @@ pub struct QuickRange {
 
 pub fn quick_range(slots: &[Slot], from: usize) -> QuickRange {
     let player_start = slots.len() - PLAYER_SLOT_COUNT;
-    let hotbar_start = slots.len() - game::Inventory::HOTBAR_SIZE;
+    let hotbar_start = slots.len() - usize::from(inventory::hotbar_size);
 
     if from < player_start {
         let reverse = matches!(
@@ -169,25 +171,25 @@ pub fn is_outside(mouse_x: f32, mouse_y: f32, res: Scaled, box_height: f32) -> b
     gx < org[0] || gy < org[1] || gx >= org[0] + WIDTH || gy >= org[1] + box_height
 }
 
-pub fn begin() {
-    gui::begin_overlay();
+pub fn begin(gl: &mut dyn Gl) {
+    gui::begin_overlay(gl);
 }
 
-pub fn end() {
-    gui::end_overlay();
+pub fn end(gl: &mut dyn Gl) {
+    gui::end_overlay(gl);
 }
 
-pub fn draw_veil(ui: &gui::Ui) {
+pub fn draw_veil(gl: &mut dyn Gl, ui: &gui::Ui) {
     let mut veil = MeshBuilder::default();
     gui::append_veil(&mut veil, ui.res);
-    gui::draw_textured_mesh(&veil, ui.shader, &ui.textures.gui);
+    gui::draw_textured_mesh(gl, &veil, &ui.shader, &ui.textures.gui);
     veil.deinit();
 }
 
-pub fn draw_backdrop(ui: &gui::Ui, texture: &Atlas) {
+pub fn draw_backdrop(gl: &mut dyn Gl, ui: &gui::Ui, texture: &Atlas) {
     let org = origin(ui.res, HEIGHT);
 
-    draw_veil(ui);
+    draw_veil(gl, ui);
 
     let mut background = MeshBuilder::default();
     gui::append_rect(
@@ -199,16 +201,17 @@ pub fn draw_backdrop(ui: &gui::Ui, texture: &Atlas) {
         gui::pixel_uv(0.0, 0.0, WIDTH, HEIGHT, TEXTURE_SIZE, TEXTURE_SIZE),
         ui.res,
     );
-    gui::draw_textured_mesh(&background, ui.shader, texture);
+    gui::draw_textured_mesh(gl, &background, &ui.shader, texture);
     background.deinit();
 }
 
 pub fn draw_contents(
+    gl: &mut dyn Gl,
     ui: &gui::Ui,
     slots: &[Slot],
-    stacks: &[Option<game::ItemStack>],
+    stacks: &[Option<ItemStack>],
     labels: &[Label<'_>],
-    held: Option<game::ItemStack>,
+    held: Option<ItemStack>,
     box_height: f32,
 ) {
     assert_eq!(slots.len(), stacks.len());
@@ -226,7 +229,7 @@ pub fn draw_contents(
             &mut item_icons,
             &mut bars,
             &mut text,
-            ui.font,
+            &ui.font,
             *stack,
             org[0] + slot.x,
             org[1] + slot.y,
@@ -234,10 +237,10 @@ pub fn draw_contents(
         );
     }
 
-    gui::draw_textured_mesh(&block_icons, ui.shader, &ui.textures.terrain);
-    gui::draw_textured_mesh(&item_icons, ui.shader, &ui.textures.items);
-    gui::draw_color_mesh(&bars, ui.shader);
-    gui::draw_textured_mesh(&text, ui.shader, &ui.font);
+    gui::draw_textured_mesh(gl, &block_icons, &ui.shader, &ui.textures.terrain);
+    gui::draw_textured_mesh(gl, &item_icons, &ui.shader, &ui.textures.items);
+    gui::draw_color_mesh(gl, &bars, &ui.shader);
+    gui::draw_textured_mesh(gl, &text, &ui.shader, &ui.font);
 
     let hovered = slot_at(slots, ui.mouse_x, ui.mouse_y, ui.res, box_height);
 
@@ -255,7 +258,7 @@ pub fn draw_contents(
             ui.res,
         );
     }
-    gui::draw_color_mesh(&highlight, ui.shader);
+    gui::draw_color_mesh(gl, &highlight, &ui.shader);
 
     let mut foreground = MeshBuilder::default();
 
@@ -270,15 +273,15 @@ pub fn draw_contents(
             &mut cursor_items,
             &mut cursor_bars,
             &mut foreground,
-            ui.font,
+            &ui.font,
             stack,
             hx,
             hy,
             ui.res,
         );
-        gui::draw_textured_mesh(&cursor_blocks, ui.shader, &ui.textures.terrain);
-        gui::draw_textured_mesh(&cursor_items, ui.shader, &ui.textures.items);
-        gui::draw_color_mesh(&cursor_bars, ui.shader);
+        gui::draw_textured_mesh(gl, &cursor_blocks, &ui.shader, &ui.textures.terrain);
+        gui::draw_textured_mesh(gl, &cursor_items, &ui.shader, &ui.textures.items);
+        gui::draw_color_mesh(gl, &cursor_bars, &ui.shader);
         cursor_blocks.deinit();
         cursor_items.deinit();
         cursor_bars.deinit();
@@ -287,15 +290,15 @@ pub fn draw_contents(
     for label in labels {
         gui::append_text_no_shadow(
             &mut foreground,
-            ui.font,
-            label.text,
+            &ui.font,
+            label.text.as_bytes(),
             org[0] + label.x,
             org[1] + label.y,
             LABEL_COLOR,
             ui.res,
         );
     }
-    gui::draw_textured_mesh(&foreground, ui.shader, &ui.font);
+    gui::draw_textured_mesh(gl, &foreground, &ui.shader, &ui.font);
 
     if held.is_some() {
         return;
@@ -306,17 +309,26 @@ pub fn draw_contents(
     let Some(hovered_stack) = stacks[hovered_index] else {
         return;
     };
-    let name = hovered_stack.display_name();
-    draw_tooltip(ui, &name);
+    let name = display_name(hovered_stack);
+    draw_tooltip(gl, ui, &name);
 }
 
-fn draw_tooltip(ui: &gui::Ui, name: &str) {
+/// `Stack.displayName` from `block.zig`: the block name for block ids, the
+/// item name otherwise.
+fn display_name(stack: ItemStack) -> String {
+    match stack.id {
+        inventory::Id::Block(id) => id.display_name((stack.meta & 0xF) as u8).to_string(),
+        inventory::Id::Item(id) => id.display_name(stack.meta).to_string(),
+    }
+}
+
+fn draw_tooltip(gl: &mut dyn Gl, ui: &gui::Ui, name: &str) {
     if name.is_empty() {
         return;
     }
     let x = ui.mouse_x / ui.res.factor + TOOLTIP_OFFSET_X;
     let y = ui.mouse_y / ui.res.factor + TOOLTIP_OFFSET_Y;
-    let text_width: f32 = ui.font.string_width(name) as f32;
+    let text_width: f32 = ui.font.string_width(name.as_bytes()) as f32;
 
     let mut background = MeshBuilder::default();
     gui::append_rect_color(
@@ -329,12 +341,20 @@ fn draw_tooltip(ui: &gui::Ui, name: &str) {
         TOOLTIP_BACKGROUND,
         ui.res,
     );
-    gui::draw_color_mesh(&background, ui.shader);
+    gui::draw_color_mesh(gl, &background, &ui.shader);
     background.deinit();
 
     let mut text = MeshBuilder::default();
-    gui::append_text_color(&mut text, ui.font, name, x, y, TOOLTIP_COLOR, ui.res);
-    gui::draw_textured_mesh(&text, ui.shader, &ui.font);
+    gui::append_text_color(
+        &mut text,
+        &ui.font,
+        name.as_bytes(),
+        x,
+        y,
+        TOOLTIP_COLOR,
+        ui.res,
+    );
+    gui::draw_textured_mesh(gl, &text, &ui.shader, &ui.font);
     text.deinit();
 }
 

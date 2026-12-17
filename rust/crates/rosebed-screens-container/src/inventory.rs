@@ -1,22 +1,23 @@
 //! Port of `src/render/screen/inventory.zig`.
 //!
 //! The player's inventory screen: crafting grid, armor column and the
-//! rotating player preview. `!void` becomes `()` because the shim mesh
-//! operations cannot fail.
+//! rotating player preview. `!void` becomes `()` because the mesh operations
+//! cannot fail.
 
 use rosebed_core::math::Mat4;
+use rosebed_gl::constants::{DEPTH_BUFFER_BIT, DEPTH_TEST};
+use rosebed_gl::Gl;
+use rosebed_gui::gui::{self, Scaled};
+use rosebed_inventory::crafting;
+use rosebed_inventory::inventory::{self, Id, Inventory, ItemStack};
+use rosebed_mob_model::mob_model;
+use rosebed_render_core::item_lighting;
+use rosebed_render_core::mesh_builder::MeshBuilder;
 
 use crate::container;
-use crate::shim::game;
-use crate::shim::gl;
-use crate::shim::gui::{self, Scaled};
-use crate::shim::item_lighting;
-use crate::shim::mesh_builder::MeshBuilder;
-use crate::shim::mob_model;
-use crate::shim::world;
 
-pub const GRID_SIZE: u8 = game::crafting::PLAYER_GRID_SIZE;
-const ARMOR_SIZE: usize = game::Inventory::ARMOR_SIZE;
+pub const GRID_SIZE: u8 = crafting::player_grid_size;
+const ARMOR_SIZE: usize = inventory::armor_size;
 
 const LABEL_X: f32 = 86.0;
 const LABEL_Y: f32 = 16.0;
@@ -72,6 +73,7 @@ pub fn slots() -> [container::Slot; SLOT_COUNT] {
     result
 }
 
+#[allow(clippy::too_many_arguments)]
 fn append_player_preview(
     mesh: &mut MeshBuilder,
     model: mob_model::Model,
@@ -131,23 +133,36 @@ fn append_player_preview(
     }
 }
 
-fn worn_armor(stack: Option<game::ItemStack>) -> Option<world::item::Armor> {
+fn worn_armor(stack: Option<ItemStack>) -> Option<rosebed_item::item::Armor> {
     let worn = stack?;
     match worn.id {
-        world::Id::Item(id) => id.armor(),
-        world::Id::Block(_) => None,
+        Id::Item(id) => id.armor(),
+        Id::Block(_) => None,
     }
 }
 
-fn draw_preview(ui: &gui::Ui, player_model: mob_model::Model, inventory: &game::Inventory) {
+// PORT-STUB: `rosebed-mob-model` mirrors `world.item.ArmorSlot` as its own
+// enum (it does not depend on `rosebed-item`), so the two four-variant enums
+// are mapped here.
+fn armor_slot(slot: rosebed_item::item::ArmorSlot) -> mob_model::ArmorSlot {
+    use rosebed_item::item::ArmorSlot;
+    match slot {
+        ArmorSlot::Helmet => mob_model::ArmorSlot::Helmet,
+        ArmorSlot::Chestplate => mob_model::ArmorSlot::Chestplate,
+        ArmorSlot::Leggings => mob_model::ArmorSlot::Leggings,
+        ArmorSlot::Boots => mob_model::ArmorSlot::Boots,
+    }
+}
+
+fn draw_preview(gl: &mut dyn Gl, ui: &gui::Ui, player_model: mob_model::Model, inventory: &Inventory) {
     let org = container::origin(ui.res, container::HEIGHT);
 
     let anchor = [org[0] + PREVIEW_ANCHOR_X, org[1] + PREVIEW_ANCHOR_Y];
     let dx = anchor[0] - ui.mouse_x / ui.res.factor;
     let dy = (anchor[1] - PREVIEW_PITCH_ANCHOR_Y) - ui.mouse_y / ui.res.factor;
 
-    gl::clear(gl::DEPTH_BUFFER_BIT);
-    gl::enable(gl::DEPTH_TEST);
+    gl.clear(DEPTH_BUFFER_BIT);
+    gl.enable(DEPTH_TEST);
 
     let mut preview = MeshBuilder::default();
     let all_visible: [bool; mob_model::BIPED_PART_COUNT] = [true; mob_model::BIPED_PART_COUNT];
@@ -161,12 +176,12 @@ fn draw_preview(ui: &gui::Ui, player_model: mob_model::Model, inventory: &game::
         dy,
         ui.res,
     );
-    gui::draw_textured_mesh(&preview, ui.shader, &ui.textures.char);
+    gui::draw_textured_mesh(gl, &preview, &ui.shader, &ui.textures.char);
     preview.deinit();
 
     for stack in inventory.armor {
         let Some(piece) = worn_armor(stack) else { continue };
-        let layer = mob_model::biped_armor(piece.slot);
+        let layer = mob_model::biped_armor(armor_slot(piece.slot));
 
         let mut worn = MeshBuilder::default();
         append_player_preview(
@@ -180,30 +195,32 @@ fn draw_preview(ui: &gui::Ui, player_model: mob_model::Model, inventory: &game::
             ui.res,
         );
         gui::draw_textured_mesh(
+            gl,
             &worn,
-            ui.shader,
+            &ui.shader,
             &ui.textures.armor(piece.material, layer.second_texture),
         );
         worn.deinit();
     }
 
-    gl::disable(gl::DEPTH_TEST);
+    gl.disable(DEPTH_TEST);
 }
 
 pub fn draw(
+    gl: &mut dyn Gl,
     ui: &gui::Ui,
     player_model: mob_model::Model,
-    inventory: &game::Inventory,
-    crafting_grid: [Option<game::ItemStack>; GRID_SIZE as usize * GRID_SIZE as usize],
-    held: Option<game::ItemStack>,
+    inventory: &Inventory,
+    crafting_grid: [Option<ItemStack>; GRID_SIZE as usize * GRID_SIZE as usize],
+    held: Option<ItemStack>,
 ) {
-    container::begin();
-    container::draw_backdrop(ui, &ui.textures.inventory);
-    draw_preview(ui, player_model, inventory);
+    container::begin(gl);
+    container::draw_backdrop(gl, ui, &ui.textures.inventory);
+    draw_preview(gl, ui, player_model, inventory);
 
-    let craft_result = game::crafting::find_match(&crafting_grid, GRID_SIZE);
+    let craft_result = crafting::find_match(&crafting_grid, GRID_SIZE);
     let layout = slots();
-    let mut stacks: [Option<game::ItemStack>; SLOT_COUNT] = [None; SLOT_COUNT];
+    let mut stacks: [Option<ItemStack>; SLOT_COUNT] = [None; SLOT_COUNT];
     for (slot, stack) in layout.iter().zip(stacks.iter_mut()) {
         *stack = match slot.kind {
             container::SlotKind::Inventory => inventory.slots[slot.index],
@@ -215,6 +232,7 @@ pub fn draw(
     }
 
     container::draw_contents(
+        gl,
         ui,
         &layout,
         &stacks,
@@ -226,11 +244,13 @@ pub fn draw(
         held,
         container::HEIGHT,
     );
-    container::end();
+    container::end(gl);
 }
 
 #[cfg(test)]
 mod tests {
+    use rosebed_window::window::{self, Kind, Window};
+
     use super::*;
 
     #[test]
@@ -242,53 +262,57 @@ mod tests {
                 continue;
             }
             assert_eq!(8.0, slot.x);
-            assert_eq!(
-                8.0 + slot.index as f32 * container::SLOT_PITCH,
-                slot.y
-            );
+            assert_eq!(8.0 + slot.index as f32 * container::SLOT_PITCH, slot.y);
             found += 1;
         }
         assert_eq!(ARMOR_SIZE, found);
-        assert_eq!(world::item::ArmorSlot::Helmet as usize, layout[5].index);
+        assert_eq!(inventory::ArmorSlot::Helmet as usize, layout[5].index);
     }
 
     #[test]
     fn the_inventory_screens_slots_line_up_with_the_protocol_window_slot_for_slot() {
-        let mut grid: [Option<world::Stack>; game::Window::CRAFTING_GRID] =
-            [None; game::Window::CRAFTING_GRID];
-        let mut player = game::Inventory::default();
+        let mut grid: [Option<window::world::Stack>; window::CRAFTING_GRID] =
+            [None; window::CRAFTING_GRID];
+        let mut player = window::inventory::Inventory::default();
 
-        let mut window = game::Window::default();
-        window.add_grid(&mut grid, game::Window::CRAFTING_SIDE);
-        for piece in 0..game::Inventory::ARMOR_SIZE {
-            window.add(game::Slot {
+        let mut window = Window::default();
+        window.add_grid(&mut grid, window::CRAFTING_SIDE);
+        for piece in 0..inventory::armor_size {
+            window.add(window::Slot {
                 stack: Some(&mut player.armor[piece] as *mut _),
-                kind: game::Kind::Armor,
-                armor: Some(world::item::ArmorSlot::from_backing_int(piece)),
+                kind: Kind::Armor,
+                armor: Some(window::world::item::ArmorSlot::from_backing_int(piece as u8)),
             });
         }
         window.add_player(&mut player);
 
         let screen = slots();
         assert_eq!(screen.len(), window.count);
+        // The window borrows the crafting grid, so snapshot its slots before
+        // reading the grid back in the loop below.
+        let window_slots = window.slots;
+        drop(window);
         for (index, slot) in screen.iter().enumerate() {
             match slot.kind {
                 container::SlotKind::CraftResult => {
-                    assert_eq!(game::Kind::CraftResult, window.slots[index].kind)
+                    assert_eq!(Kind::CraftResult, window_slots[index].kind)
                 }
                 container::SlotKind::CraftInput => {
-                    assert_eq!(&raw mut grid[slot.index], window.slots[index].stack.unwrap())
+                    assert_eq!(
+                        &raw mut grid[slot.index],
+                        window_slots[index].stack.unwrap()
+                    )
                 }
                 container::SlotKind::Armor => {
                     assert_eq!(
                         &raw mut player.armor[slot.index],
-                        window.slots[index].stack.unwrap()
+                        window_slots[index].stack.unwrap()
                     )
                 }
                 container::SlotKind::Inventory => {
                     assert_eq!(
                         &raw mut player.slots[slot.index],
-                        window.slots[index].stack.unwrap()
+                        window_slots[index].stack.unwrap()
                     )
                 }
                 _ => unreachable!(),

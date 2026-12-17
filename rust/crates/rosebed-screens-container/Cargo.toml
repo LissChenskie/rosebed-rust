@@ -8,6 +8,15 @@ repository = "https://github.com/LissChenskie/rosebed-rust"
 
 [dependencies]
 rosebed-core = { path = "../rosebed-core" }
+rosebed-atlas = { path = "../rosebed-atlas" }
+rosebed-font = { path = "../rosebed-font" }
+rosebed-gl = { path = "../rosebed-gl" }
+rosebed-gui = { path = "../rosebed-gui" }
+rosebed-inventory = { path = "../rosebed-inventory" }
+rosebed-item = { path = "../rosebed-item" }
+rosebed-mob-model = { path = "../rosebed-mob-model" }
+rosebed-render-core = { path = "../rosebed-render-core" }
+rosebed-tiles = { path = "../rosebed-tiles" }
 
-# Standalone crate: it lives under the rust workspace directory but is not a
-# member of that workspace.
+[dev-dependencies]
+rosebed-window = { path = "../rosebed-window" }

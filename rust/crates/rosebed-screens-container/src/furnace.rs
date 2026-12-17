@@ -1,13 +1,16 @@
 //! Port of `src/render/screen/furnace.zig`.
 //!
 //! The furnace screen with its flame and progress-arrow overlays. `!void`
-//! becomes `()` because the shim mesh operations cannot fail.
+//! becomes `()` because the mesh operations cannot fail.
+
+use rosebed_gl::Gl;
+use rosebed_gui::gui::{self, Scaled};
+use rosebed_inventory::inventory::{Inventory, ItemStack};
+use rosebed_render_core::mesh_builder::MeshBuilder;
+use rosebed_tiles::furnace;
 
 use crate::container;
-use crate::shim::game;
-use crate::shim::gui::{self, Scaled};
-use crate::shim::mesh_builder::MeshBuilder;
-use crate::shim::world;
+use crate::stacks::from_tile_stack;
 
 const TEXTURE_SIZE: f32 = 256.0;
 
@@ -34,7 +37,7 @@ const ARROW_SPAN: i32 = 24;
 const OVERLAY_U: f32 = 176.0;
 const ARROW_V: f32 = 14.0;
 
-pub const SLOT_COUNT: usize = world::furnace::SLOT_COUNT + container::PLAYER_SLOT_COUNT;
+pub const SLOT_COUNT: usize = furnace::slot_count + container::PLAYER_SLOT_COUNT;
 
 pub fn slots() -> [container::Slot; SLOT_COUNT] {
     let mut result: [container::Slot; SLOT_COUNT] = [container::Slot::default(); SLOT_COUNT];
@@ -56,7 +59,7 @@ pub fn slots() -> [container::Slot; SLOT_COUNT] {
         kind: container::SlotKind::FurnaceOutput,
         index: 2,
     };
-    container::append_player_slots(&mut result[world::furnace::SLOT_COUNT..]);
+    container::append_player_slots(&mut result[furnace::slot_count..]);
     result
 }
 
@@ -64,12 +67,10 @@ fn append_progress(
     mesh: &mut MeshBuilder,
     res: Scaled,
     org: [f32; 2],
-    state: world::furnace::Furnace,
+    state: &mut furnace::Furnace,
 ) {
-    let mut reading = state;
-
-    if reading.is_burning() {
-        let lit: f32 = reading.burn_time_remaining_scaled(FLAME_SPAN) as f32;
+    if state.is_burning() {
+        let lit: f32 = state.burn_time_remaining_scaled(FLAME_SPAN) as f32;
         gui::append_rect(
             mesh,
             org[0] + FLAME_X,
@@ -88,7 +89,7 @@ fn append_progress(
         );
     }
 
-    let cooked: f32 = reading.cook_progress_scaled(ARROW_SPAN) as f32;
+    let cooked: f32 = state.cook_progress_scaled(ARROW_SPAN) as f32;
     if cooked <= 0.0 {
         return;
     }
@@ -111,37 +112,39 @@ fn append_progress(
 }
 
 pub fn draw(
+    gl: &mut dyn Gl,
     ui: &gui::Ui,
-    inventory: &game::Inventory,
-    state: world::furnace::Furnace,
-    held: Option<game::ItemStack>,
+    inventory: &Inventory,
+    mut state: furnace::Furnace,
+    held: Option<ItemStack>,
 ) {
-    container::begin();
-    container::draw_backdrop(ui, &ui.textures.furnace);
+    container::begin(gl);
+    container::draw_backdrop(gl, ui, &ui.textures.furnace);
 
     let mut overlay = MeshBuilder::default();
     append_progress(
         &mut overlay,
         ui.res,
         container::origin(ui.res, container::HEIGHT),
-        state,
+        &mut state,
     );
-    gui::draw_textured_mesh(&overlay, ui.shader, &ui.textures.furnace);
+    gui::draw_textured_mesh(gl, &overlay, &ui.shader, &ui.textures.furnace);
     overlay.deinit();
 
     let layout = slots();
-    let mut stacks: [Option<game::ItemStack>; SLOT_COUNT] = [None; SLOT_COUNT];
+    let mut stacks: [Option<ItemStack>; SLOT_COUNT] = [None; SLOT_COUNT];
     for (slot, stack) in layout.iter().zip(stacks.iter_mut()) {
         *stack = match slot.kind {
             container::SlotKind::Inventory => inventory.slots[slot.index],
-            container::SlotKind::FurnaceInput => state.input,
-            container::SlotKind::FurnaceFuel => state.fuel,
-            container::SlotKind::FurnaceOutput => state.output,
+            container::SlotKind::FurnaceInput => state.input.map(from_tile_stack),
+            container::SlotKind::FurnaceFuel => state.fuel.map(from_tile_stack),
+            container::SlotKind::FurnaceOutput => state.output.map(from_tile_stack),
             _ => unreachable!(),
         };
     }
 
     container::draw_contents(
+        gl,
         ui,
         &layout,
         &stacks,
@@ -160,11 +163,13 @@ pub fn draw(
         held,
         container::HEIGHT,
     );
-    container::end();
+    container::end(gl);
 }
 
 #[cfg(test)]
 mod tests {
+    use rosebed_window::window::{self, Kind, Window};
+
     use super::*;
 
     #[test]
@@ -182,22 +187,25 @@ mod tests {
 
     #[test]
     fn the_furnace_screens_slots_line_up_with_the_protocol_window_slot_for_slot() {
-        let mut fire = world::furnace::Furnace::default();
-        let mut player = game::Inventory::default();
+        // The window is built on rosebed-window's own stack type, so the
+        // furnace's three slots are mirrored into a plain buffer of that type.
+        let mut fire: [Option<window::world::Stack>; furnace::slot_count] =
+            [None; furnace::slot_count];
+        let mut player = window::inventory::Inventory::default();
 
-        let mut window = game::Window::default();
-        window.add(game::Slot {
-            stack: Some(&mut fire.input as *mut _),
-            ..game::Slot::default()
+        let mut window = Window::default();
+        window.add(window::Slot {
+            stack: Some(&mut fire[0] as *mut _),
+            ..window::Slot::default()
         });
-        window.add(game::Slot {
-            stack: Some(&mut fire.fuel as *mut _),
-            ..game::Slot::default()
+        window.add(window::Slot {
+            stack: Some(&mut fire[1] as *mut _),
+            ..window::Slot::default()
         });
-        window.add(game::Slot {
-            stack: Some(&mut fire.output as *mut _),
-            kind: game::Kind::Output,
-            ..game::Slot::default()
+        window.add(window::Slot {
+            stack: Some(&mut fire[2] as *mut _),
+            kind: Kind::Output,
+            ..window::Slot::default()
         });
         window.store_count = window.count;
         window.add_player(&mut player);
@@ -205,15 +213,15 @@ mod tests {
         let screen = slots();
         assert_eq!(screen.len(), window.count);
         for (index, slot) in screen.iter().enumerate() {
-            let expected: *mut Option<world::Stack> = match slot.kind {
-                container::SlotKind::FurnaceInput => &raw mut fire.input,
-                container::SlotKind::FurnaceFuel => &raw mut fire.fuel,
-                container::SlotKind::FurnaceOutput => &raw mut fire.output,
+            let expected: *mut Option<window::world::Stack> = match slot.kind {
+                container::SlotKind::FurnaceInput => &raw mut fire[0],
+                container::SlotKind::FurnaceFuel => &raw mut fire[1],
+                container::SlotKind::FurnaceOutput => &raw mut fire[2],
                 container::SlotKind::Inventory => &raw mut player.slots[slot.index],
                 _ => unreachable!(),
             };
             assert_eq!(expected, window.slots[index].stack.unwrap());
         }
-        assert_eq!(game::Kind::Output, window.slots[2].kind);
+        assert_eq!(Kind::Output, window.slots[2].kind);
     }
 }

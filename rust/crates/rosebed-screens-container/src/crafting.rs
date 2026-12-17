@@ -1,13 +1,16 @@
 //! Port of `src/render/screen/crafting.zig`.
 //!
-//! The workbench screen. `!void` becomes `()` because the shim mesh
-//! operations cannot fail.
+//! The workbench screen. `!void` becomes `()` because the mesh operations
+//! cannot fail.
+
+use rosebed_gl::Gl;
+use rosebed_gui::gui;
+use rosebed_inventory::crafting;
+use rosebed_inventory::inventory::{Inventory, ItemStack};
 
 use crate::container;
-use crate::shim::game;
-use crate::shim::gui;
 
-pub const GRID_SIZE: u8 = game::crafting::WORKBENCH_GRID_SIZE;
+pub const GRID_SIZE: u8 = crafting::workbench_grid_size;
 
 const GRID_X: f32 = 30.0;
 const GRID_Y: f32 = 17.0;
@@ -48,17 +51,18 @@ pub fn slots() -> [container::Slot; SLOT_COUNT] {
 }
 
 pub fn draw(
+    gl: &mut dyn Gl,
     ui: &gui::Ui,
-    inventory: &game::Inventory,
-    grid: [Option<game::ItemStack>; GRID_SIZE as usize * GRID_SIZE as usize],
-    held: Option<game::ItemStack>,
+    inventory: &Inventory,
+    grid: [Option<ItemStack>; GRID_SIZE as usize * GRID_SIZE as usize],
+    held: Option<ItemStack>,
 ) {
-    container::begin();
-    container::draw_backdrop(ui, &ui.textures.crafting);
+    container::begin(gl);
+    container::draw_backdrop(gl, ui, &ui.textures.crafting);
 
-    let craft_result = game::crafting::find_match(&grid, GRID_SIZE);
+    let craft_result = crafting::find_match(&grid, GRID_SIZE);
     let layout = slots();
-    let mut stacks: [Option<game::ItemStack>; SLOT_COUNT] = [None; SLOT_COUNT];
+    let mut stacks: [Option<ItemStack>; SLOT_COUNT] = [None; SLOT_COUNT];
     for (slot, stack) in layout.iter().zip(stacks.iter_mut()) {
         *stack = match slot.kind {
             container::SlotKind::Inventory => inventory.slots[slot.index],
@@ -69,6 +73,7 @@ pub fn draw(
     }
 
     container::draw_contents(
+        gl,
         ui,
         &layout,
         &stacks,
@@ -87,39 +92,46 @@ pub fn draw(
         held,
         container::HEIGHT,
     );
-    container::end();
+    container::end(gl);
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::shim::world;
+    use rosebed_window::window::{self, Kind, Window};
 
     use super::*;
 
     #[test]
     fn the_workbench_screens_slots_line_up_with_the_protocol_window_slot_for_slot() {
-        let mut grid: [Option<world::Stack>; game::Window::WORKBENCH_GRID] =
-            [None; game::Window::WORKBENCH_GRID];
-        let mut player = game::Inventory::default();
+        let mut grid: [Option<window::world::Stack>; window::WORKBENCH_GRID] =
+            [None; window::WORKBENCH_GRID];
+        let mut player = window::inventory::Inventory::default();
 
-        let mut window = game::Window::default();
-        window.add_grid(&mut grid, game::Window::WORKBENCH_SIDE);
+        let mut window = Window::default();
+        window.add_grid(&mut grid, window::WORKBENCH_SIDE);
         window.add_player(&mut player);
 
         let screen = slots();
         assert_eq!(screen.len(), window.count);
+        // The window borrows the crafting grid, so snapshot its slots before
+        // reading the grid back in the loop below.
+        let window_slots = window.slots;
+        drop(window);
         for (index, slot) in screen.iter().enumerate() {
             match slot.kind {
                 container::SlotKind::CraftResult => {
-                    assert_eq!(game::Kind::CraftResult, window.slots[index].kind)
+                    assert_eq!(Kind::CraftResult, window_slots[index].kind)
                 }
                 container::SlotKind::CraftInput => {
-                    assert_eq!(&raw mut grid[slot.index], window.slots[index].stack.unwrap())
+                    assert_eq!(
+                        &raw mut grid[slot.index],
+                        window_slots[index].stack.unwrap()
+                    )
                 }
                 container::SlotKind::Inventory => {
                     assert_eq!(
                         &raw mut player.slots[slot.index],
-                        window.slots[index].stack.unwrap()
+                        window_slots[index].stack.unwrap()
                     )
                 }
                 _ => unreachable!(),

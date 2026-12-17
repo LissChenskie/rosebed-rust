@@ -911,18 +911,14 @@ name = "rosebed-screens-container"
 version = "0.1.0"
 dependencies = [
  "rosebed-atlas",
- "rosebed-block",
- "rosebed-chunk-mesher",
- "rosebed-chunk-renderer",
  "rosebed-core",
  "rosebed-font",
  "rosebed-gl",
+ "rosebed-gui",
  "rosebed-inventory",
  "rosebed-item",
  "rosebed-mob-model",
  "rosebed-render-core",
- "rosebed-render-gl",
- "rosebed-textures",
  "rosebed-tiles",
  "rosebed-window",
 ]

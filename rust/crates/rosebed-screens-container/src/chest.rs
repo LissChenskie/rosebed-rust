@@ -1,14 +1,17 @@
 //! Port of `src/render/screen/chest.zig`.
 //!
 //! The chest screen, including the large-chest variant and the minecart
-//! cargo variant. `!void` becomes `()` because the shim mesh operations
-//! cannot fail.
+//! cargo variant. `!void` becomes `()` because the mesh operations cannot
+//! fail.
+
+use rosebed_gl::Gl;
+use rosebed_gui::gui;
+use rosebed_inventory::inventory::{Inventory, ItemStack};
+use rosebed_render_core::mesh_builder::MeshBuilder;
+use rosebed_tiles::chest;
 
 use crate::container;
-use crate::shim::game;
-use crate::shim::gui;
-use crate::shim::mesh_builder::MeshBuilder;
-use crate::shim::world;
+use crate::stacks::from_tile_stack;
 
 const TEXTURE_SIZE: f32 = 256.0;
 
@@ -75,11 +78,11 @@ pub fn slots(
     &out[0..n]
 }
 
-fn draw_backdrop(ui: &gui::Ui, rows: u8) {
+fn draw_backdrop(gl: &mut dyn Gl, ui: &gui::Ui, rows: u8) {
     let org = container::origin(ui.res, height(rows));
     let upper = rows as f32 * container::SLOT_PITCH + 17.0;
 
-    container::draw_veil(ui);
+    container::draw_veil(gl, ui);
 
     let mut background = MeshBuilder::default();
     gui::append_rect(
@@ -114,45 +117,48 @@ fn draw_backdrop(ui: &gui::Ui, rows: u8) {
         ),
         ui.res,
     );
-    gui::draw_textured_mesh(&background, ui.shader, &ui.textures.container);
+    gui::draw_textured_mesh(gl, &background, &ui.shader, &ui.textures.container);
     background.deinit();
 }
 
 pub fn draw(
+    gl: &mut dyn Gl,
     ui: &gui::Ui,
-    inventory: &game::Inventory,
-    upper: &world::chest::Chest,
-    lower: Option<&world::chest::Chest>,
-    held: Option<game::ItemStack>,
+    inventory: &Inventory,
+    upper: &chest::Chest,
+    lower: Option<&chest::Chest>,
+    held: Option<ItemStack>,
 ) {
     let rows: u8 = if lower.is_none() {
-        world::chest::ROWS
+        chest::rows as u8
     } else {
-        world::chest::ROWS * 2
+        chest::rows as u8 * 2
     };
 
-    container::begin();
-    draw_backdrop(ui, rows);
+    container::begin(gl);
+    draw_backdrop(gl, ui, rows);
 
     let mut buffer: [container::Slot; MAX_SLOT_COUNT] = [container::Slot::default(); MAX_SLOT_COUNT];
     let layout = slots(rows, &mut buffer, container::SlotKind::Chest);
 
-    let mut stacks: [Option<game::ItemStack>; MAX_SLOT_COUNT] = [None; MAX_SLOT_COUNT];
+    let mut stacks: [Option<ItemStack>; MAX_SLOT_COUNT] = [None; MAX_SLOT_COUNT];
     for (slot, stack) in layout.iter().zip(stacks.iter_mut()) {
         *stack = match slot.kind {
             container::SlotKind::Inventory => inventory.slots[slot.index],
             container::SlotKind::Chest => {
-                if slot.index < world::chest::SLOT_COUNT {
+                let tile = if slot.index < chest::slot_count {
                     upper.items[slot.index]
                 } else {
-                    lower.unwrap().items[slot.index - world::chest::SLOT_COUNT]
-                }
+                    lower.unwrap().items[slot.index - chest::slot_count]
+                };
+                tile.map(from_tile_stack)
             }
             _ => unreachable!(),
         };
     }
 
     container::draw_contents(
+        gl,
         ui,
         layout,
         &stacks[0..layout.len()],
@@ -175,25 +181,26 @@ pub fn draw(
         held,
         height(rows),
     );
-    container::end();
+    container::end(gl);
 }
 
 pub fn draw_cargo(
+    gl: &mut dyn Gl,
     ui: &gui::Ui,
-    inventory: &game::Inventory,
-    cargo: &[Option<world::Stack>],
+    inventory: &Inventory,
+    cargo: &[Option<ItemStack>],
     title: &str,
-    held: Option<game::ItemStack>,
+    held: Option<ItemStack>,
 ) {
-    let rows: u8 = world::chest::ROWS;
+    let rows: u8 = chest::rows as u8;
 
-    container::begin();
-    draw_backdrop(ui, rows);
+    container::begin(gl);
+    draw_backdrop(gl, ui, rows);
 
     let mut buffer: [container::Slot; MAX_SLOT_COUNT] = [container::Slot::default(); MAX_SLOT_COUNT];
     let layout = slots(rows, &mut buffer, container::SlotKind::Minecart);
 
-    let mut stacks: [Option<game::ItemStack>; MAX_SLOT_COUNT] = [None; MAX_SLOT_COUNT];
+    let mut stacks: [Option<ItemStack>; MAX_SLOT_COUNT] = [None; MAX_SLOT_COUNT];
     for (slot, stack) in layout.iter().zip(stacks.iter_mut()) {
         *stack = match slot.kind {
             container::SlotKind::Inventory => inventory.slots[slot.index],
@@ -203,6 +210,7 @@ pub fn draw_cargo(
     }
 
     container::draw_contents(
+        gl,
         ui,
         layout,
         &stacks[0..layout.len()],
@@ -221,11 +229,13 @@ pub fn draw_cargo(
         held,
         height(rows),
     );
-    container::end();
+    container::end(gl);
 }
 
 #[cfg(test)]
 mod tests {
+    use rosebed_window::window::{self, Kind, Window};
+
     use super::*;
 
     #[test]
@@ -265,17 +275,17 @@ mod tests {
                 [container::Slot::default(); MAX_SLOT_COUNT];
             let screen = slots(rows, &mut layout, container::SlotKind::Chest);
 
-            let mut cargo: [Option<world::Stack>; MAX_ROWS as usize * 9] =
+            let mut cargo: [Option<window::world::Stack>; MAX_ROWS as usize * 9] =
                 [None; MAX_ROWS as usize * 9];
-            let mut inventory = game::Inventory::default();
+            let mut inventory = window::inventory::Inventory::default();
 
-            let mut window = game::Window::default();
-            window.add_store(&mut cargo[0..rows as usize * 9], game::Kind::Chest);
+            let mut window = Window::default();
+            window.add_store(&mut cargo[0..rows as usize * 9], Kind::Chest);
             window.add_player(&mut inventory);
 
             assert_eq!(screen.len(), window.count);
             for (index, slot) in screen.iter().enumerate() {
-                let expected: *mut Option<world::Stack> = match slot.kind {
+                let expected: *mut Option<window::world::Stack> = match slot.kind {
                     container::SlotKind::Chest => &raw mut cargo[slot.index],
                     container::SlotKind::Inventory => &raw mut inventory.slots[slot.index],
                     _ => unreachable!(),
