@@ -1,9 +1,8 @@
 //! Rust port of four miscellaneous rosebed GUI screens.
 //!
 //! One module per Zig file: `controls`, `stats`, `texture_packs` and `title`.
-//! The dependencies of those screens are not ported yet, so `shims` holds the
-//! smallest local stand-ins for exactly what they use, each marked
-//! `PORT-STUB:` where it stands in for the real thing.
+//! The screens are wired to the workspace ports of their dependencies; the few
+//! remaining adapters are marked `PORT-STUB:` with the reason.
 
 pub mod controls;
 pub mod stats;

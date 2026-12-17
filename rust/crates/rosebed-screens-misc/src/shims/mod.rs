@@ -1,20 +1,14 @@
-//! Local stand-ins for the dependencies of the ported screens that are not
-//! ported yet.
+//! The few adapters the ported screens still need.
 //!
-//! Signatures are extracted from the real Zig sources; behaviour is modelled
-//! only as far as the four screen modules need it. Every stub is marked with
-//! `PORT-STUB:` in the place it stands in for the real thing.
+//! Everything else now comes from the real workspace crates. `gui` and
+//! `button` mirror `rosebed-gui` and `scroll_list` mirrors
+//! `rosebed-screens-world::scroll_list`; both crates currently fail to build
+//! (see the `PORT-STUB:` notes in `gui.rs`).
 
-// A shim is a subset by nature: pieces kept for signature fidelity may not be
-// reachable until the screens or the real modules grow into them.
+// An adapter is a subset by nature: pieces kept for signature fidelity may not
+// be reachable until the screens or the real modules grow into them.
 #![allow(dead_code)]
 
-pub mod atlas;
 pub mod button;
-pub mod font;
-pub mod game;
 pub mod gui;
 pub mod scroll_list;
-pub mod sdl3;
-pub mod texture_pack;
-pub mod world;

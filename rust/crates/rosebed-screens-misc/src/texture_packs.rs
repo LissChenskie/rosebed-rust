@@ -1,12 +1,13 @@
 //! Port of `src/render/screen/texture_packs.zig`.
 
+use rosebed_atlas::atlas::{Atlas, Uv};
+use rosebed_gl::Gl;
 use rosebed_render_core::mesh_builder::MeshBuilder;
+use rosebed_textures::texture_pack::Pack;
 
-use crate::shims::atlas::{Atlas, Uv};
-use crate::shims::button::{self, Button, Hitbox, HitboxBox};
+use crate::shims::button::{self, Button, HasButton};
 use crate::shims::gui::{self, Scaled};
 use crate::shims::scroll_list::{self, List, Thumb};
-use crate::shims::texture_pack::Pack;
 
 /// `builtin.target.cpu.arch.isWasm()`.
 const WASM: bool = cfg!(target_arch = "wasm32");
@@ -25,6 +26,10 @@ const THUMBNAIL_SIZE: f32 = 32.0;
 const TEXT_LEFT_GAP: f32 = THUMBNAIL_SIZE + 2.0;
 const EDGE_SHADOW_HEIGHT: f32 = 4.0;
 
+/// Only the scrolling test reads this, exactly like the Zig original.
+#[cfg(test)]
+const SCROLLBAR_OFFSET: f32 = 124.0;
+
 const TITLE: &str = "Select Texture Pack";
 const FOLDER_INFO: &str = "(Place texture pack files here)";
 
@@ -34,10 +39,6 @@ pub enum Hit {
     OpenFolder,
     Done,
 }
-
-/// Only the scrolling test reads this, exactly like the Zig original.
-#[cfg(test)]
-const SCROLLBAR_OFFSET: f32 = 124.0;
 
 const LIST: List = List::new(LIST_BOTTOM_MARGIN);
 
@@ -82,19 +83,19 @@ fn append_scrollbar(mesh: &mut MeshBuilder, res: Scaled, count: usize, scroll: f
     LIST.append_scrollbar(mesh, res, count, scroll);
 }
 
+fn append_background(mesh: &mut MeshBuilder, res: Scaled, scroll: f32) {
+    LIST.append_background(mesh, res, scroll);
+}
+
 #[derive(Clone, Debug)]
 struct Entry {
-    button: Button,
+    button: Button<'static>,
     hit: Hit,
 }
 
-impl Hitbox for Entry {
-    fn hitbox(&self) -> HitboxBox {
-        self.button.hitbox()
-    }
-
-    fn label(&self) -> &str {
-        &self.button.label
+impl HasButton for Entry {
+    fn button(&self) -> Button<'_> {
+        self.button
     }
 }
 
@@ -103,11 +104,23 @@ fn buttons(res: Scaled) -> [Entry; 2] {
     let y = res.height - 48.0;
     [
         Entry {
-            button: Button::new(cx - 154.0, y, 150.0, "Open texture pack folder", !WASM && !ANDROID),
+            button: Button {
+                x: cx - 154.0,
+                y,
+                w: 150.0,
+                label: "Open texture pack folder",
+                enabled: !WASM && !ANDROID,
+            },
             hit: Hit::OpenFolder,
         },
         Entry {
-            button: Button::new(cx + 4.0, y, 150.0, "Done", true),
+            button: Button {
+                x: cx + 4.0,
+                y,
+                w: 150.0,
+                label: "Done",
+                enabled: true,
+            },
             hit: Hit::Done,
         },
     ]
@@ -136,6 +149,7 @@ const WHOLE_TEXTURE: Uv = Uv {
 };
 
 pub fn draw(
+    gl: &mut dyn Gl,
     ui: &gui::Ui,
     packs: &[Pack],
     thumbnails: &[Atlas],
@@ -145,15 +159,15 @@ pub fn draw(
     let gx = ui.mouse_x / ui.res.factor;
     let gy = ui.mouse_y / ui.res.factor;
 
-    gui::begin_overlay();
+    gui::begin_overlay(gl);
 
     let bottom = list_bottom(ui.res);
     let cx = (ui.res.width / 2.0).floor();
     let slot_left = cx - scroll_list::ENTRY_HALF_WIDTH + 2.0;
 
     let mut back = MeshBuilder::default();
-    LIST.append_background(&mut back, ui.res, scroll);
-    gui::draw_textured_mesh(&back, ui.shader, &ui.textures.dirt);
+    append_background(&mut back, ui.res, scroll);
+    gui::draw_textured_mesh(gl, &back, &ui.shader, &ui.textures.dirt);
 
     let mut highlights = MeshBuilder::default();
     for (index, _) in packs.iter().enumerate() {
@@ -186,7 +200,7 @@ pub fn draw(
             ui.res,
         );
     }
-    gui::draw_textured_mesh(&highlights, ui.shader, &ui.textures.gui);
+    gui::draw_textured_mesh(gl, &highlights, &ui.shader, &ui.textures.gui);
 
     for (index, (_, thumbnail)) in packs.iter().zip(thumbnails).enumerate() {
         let y = entry_y(index, scroll);
@@ -196,7 +210,7 @@ pub fn draw(
 
         let mut icon = MeshBuilder::default();
         gui::append_rect(&mut icon, slot_left, y, THUMBNAIL_SIZE, THUMBNAIL_SIZE, WHOLE_TEXTURE, ui.res);
-        gui::draw_textured_mesh(&icon, ui.shader, thumbnail);
+        gui::draw_textured_mesh(gl, &icon, &ui.shader, thumbnail);
     }
 
     let mut entry_text = MeshBuilder::default();
@@ -212,18 +226,18 @@ pub fn draw(
         gui::append_text_color(&mut entry_text, &ui.font, &pack.lines[0], text_x, y + 12.0, DESCRIPTION_COLOR, ui.res);
         gui::append_text_color(&mut entry_text, &ui.font, &pack.lines[1], text_x, y + 22.0, DESCRIPTION_COLOR, ui.res);
     }
-    gui::draw_textured_mesh(&entry_text, ui.shader, &ui.font);
+    gui::draw_textured_mesh(gl, &entry_text, &ui.shader, &ui.font);
 
     let mut backgrounds = MeshBuilder::default();
     let mut text = MeshBuilder::default();
 
-    gui::draw_edge_bands(ui, scroll_list::LIST_TOP, bottom);
+    gui::draw_edge_bands(gl, *ui, scroll_list::LIST_TOP, bottom);
     gui::append_edge_shadows(&mut backgrounds, ui.res, scroll_list::LIST_TOP, bottom, EDGE_SHADOW_HEIGHT);
     append_scrollbar(&mut backgrounds, ui.res, packs.len(), scroll);
 
     for entry in buttons(ui.res) {
         let hovered = button::contains(&entry.button, gx, gy);
-        button::append(&mut backgrounds, &mut text, &ui.font, &entry.button, hovered, ui.res);
+        button::append(&mut backgrounds, &mut text, &ui.font, entry.button, hovered, ui.res);
     }
 
     gui::append_centered_text(&mut text, &ui.font, TITLE.as_bytes(), 16.0, TITLE_COLOR, ui.res);
@@ -239,10 +253,10 @@ pub fn draw(
         ui.res,
     );
 
-    gui::draw_textured_mesh(&backgrounds, ui.shader, &ui.textures.gui);
-    gui::draw_textured_mesh(&text, ui.shader, &ui.font);
+    gui::draw_textured_mesh(gl, &backgrounds, &ui.shader, &ui.textures.gui);
+    gui::draw_textured_mesh(gl, &text, &ui.shader, &ui.font);
 
-    gui::end_overlay();
+    gui::end_overlay(gl);
 }
 
 #[cfg(test)]
@@ -257,7 +271,7 @@ mod tests {
         assert!(pair[0].button.x + pair[0].button.w < pair[1].button.x);
         assert!(pair[0].button.y >= list_bottom(res));
 
-        fn centre_of(b: &Button, res: Scaled) -> [f32; 2] {
+        fn centre_of(b: &Button<'_>, res: Scaled) -> [f32; 2] {
             [(b.x + b.w / 2.0) * res.factor, (b.y + 10.0) * res.factor]
         }
         let open = centre_of(&pair[0].button, res);

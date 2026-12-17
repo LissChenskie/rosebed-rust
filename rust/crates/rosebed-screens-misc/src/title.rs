@@ -1,10 +1,11 @@
 //! Port of `src/render/screen/title.zig`.
 
+use rosebed_atlas::atlas::Atlas;
 use rosebed_core::math::util::sin;
+use rosebed_gl::Gl;
 use rosebed_render_core::mesh_builder::MeshBuilder;
 
-use crate::shims::atlas::Atlas;
-use crate::shims::button::{self, Button, Hitbox, HitboxBox};
+use crate::shims::button::{self, Button, HasButton};
 use crate::shims::gui::{self, Scaled, Transform};
 
 /// `builtin.target.cpu.arch.isWasm()`.
@@ -36,17 +37,13 @@ pub enum Action {
 
 #[derive(Clone, Debug)]
 struct Entry {
-    button: Button,
+    button: Button<'static>,
     action: Option<Action>,
 }
 
-impl Hitbox for Entry {
-    fn hitbox(&self) -> HitboxBox {
-        self.button.hitbox()
-    }
-
-    fn label(&self) -> &str {
-        &self.button.label
+impl HasButton for Entry {
+    fn button(&self) -> Button<'_> {
+        self.button
     }
 }
 
@@ -60,37 +57,67 @@ fn entries(scaled_width: f32, scaled_height: f32) -> Vec<Entry> {
 
     let mut list = Vec::with_capacity(MENU_LEN);
     list.push(Entry {
-        button: Button::new(cx - 100.0, top, 200.0, "Singleplayer", true),
+        button: Button {
+            x: cx - 100.0,
+            y: top,
+            w: 200.0,
+            label: "Singleplayer",
+            enabled: true,
+        },
         action: Some(Action::Singleplayer),
     });
     list.push(Entry {
-        button: Button::new(cx - 100.0, top + 24.0, 200.0, "Multiplayer", true),
+        button: Button {
+            x: cx - 100.0,
+            y: top + 24.0,
+            w: 200.0,
+            label: "Multiplayer",
+            enabled: true,
+        },
         action: Some(Action::Multiplayer),
     });
     list.push(Entry {
-        button: Button::new(cx - 100.0, top + 48.0, 200.0, "Mods and Texture Packs", true),
+        button: Button {
+            x: cx - 100.0,
+            y: top + 48.0,
+            w: 200.0,
+            label: "Mods and Texture Packs",
+            enabled: true,
+        },
         action: Some(Action::TexturePacks),
     });
     list.push(Entry {
-        button: Button::new(cx - 100.0, bottom_row, if HIDE_QUIT { 200.0 } else { 98.0 }, "Options...", true),
+        button: Button {
+            x: cx - 100.0,
+            y: bottom_row,
+            w: if HIDE_QUIT { 200.0 } else { 98.0 },
+            label: "Options...",
+            enabled: true,
+        },
         action: Some(Action::Options),
     });
     if !HIDE_QUIT {
         list.push(Entry {
-            button: Button::new(cx + 2.0, bottom_row, 98.0, "Quit Game", true),
+            button: Button {
+                x: cx + 2.0,
+                y: bottom_row,
+                w: 98.0,
+                label: "Quit Game",
+                enabled: true,
+            },
             action: Some(Action::Quit),
         });
     }
     list
 }
 
-fn github_button(scaled_width: f32, scaled_height: f32) -> Button {
-    let options = entries(scaled_width, scaled_height)[3].button.clone();
+fn github_button(scaled_width: f32, scaled_height: f32) -> Button<'static> {
+    let options = entries(scaled_width, scaled_height)[3].button;
     Button {
         x: options.x - button::HEIGHT - GITHUB_GAP,
         y: options.y,
         w: button::HEIGHT,
-        label: String::new(),
+        label: "",
         enabled: true,
     }
 }
@@ -108,13 +135,19 @@ pub fn action_at(mouse_x: f32, mouse_y: f32, res: Scaled) -> Option<Action> {
     None
 }
 
-pub fn draw(ui: &gui::Ui, splash: &[u8], time_ms: u64, github_icon: Option<Atlas>) {
+pub fn draw(
+    gl: &mut dyn Gl,
+    ui: &gui::Ui,
+    splash: &[u8],
+    time_ms: u64,
+    github_icon: Option<Atlas>,
+) {
     let gx = ui.mouse_x / ui.res.factor;
     let gy = ui.mouse_y / ui.res.factor;
 
-    gui::begin_overlay();
+    gui::begin_overlay(gl);
 
-    gui::draw_dirt_background(ui);
+    gui::draw_dirt_background(gl, *ui);
 
     let mut logo = MeshBuilder::default();
     let logo_left = (ui.res.width / 2.0).floor() - (LOGO_LAYOUT_WIDTH / 2.0).floor();
@@ -136,17 +169,17 @@ pub fn draw(ui: &gui::Ui, splash: &[u8], time_ms: u64, github_icon: Option<Atlas
         gui::pixel_uv(0.0, 45.0, LOGO_PIECE_WIDTH, LOGO_HEIGHT, LOGO_TEXTURE_SIZE, LOGO_TEXTURE_SIZE),
         ui.res,
     );
-    gui::draw_textured_mesh(&logo, ui.shader, &ui.textures.logo);
+    gui::draw_textured_mesh(gl, &logo, &ui.shader, &ui.textures.logo);
 
     let mut backgrounds = MeshBuilder::default();
     let mut text = MeshBuilder::default();
 
     for entry in entries(ui.res.width, ui.res.height) {
         let hovered = button::contains(&entry.button, gx, gy);
-        button::append(&mut backgrounds, &mut text, &ui.font, &entry.button, hovered, ui.res);
+        button::append(&mut backgrounds, &mut text, &ui.font, entry.button, hovered, ui.res);
     }
 
-    let github: Option<Button> = if WASM {
+    let github: Option<Button<'static>> = if WASM {
         Some(github_button(ui.res.width, ui.res.height))
     } else {
         None
@@ -181,8 +214,8 @@ pub fn draw(ui: &gui::Ui, splash: &[u8], time_ms: u64, github_icon: Option<Atlas
         ui.res,
     );
 
-    gui::draw_textured_mesh(&backgrounds, ui.shader, &ui.textures.gui);
-    gui::draw_textured_mesh(&text, ui.shader, &ui.font);
+    gui::draw_textured_mesh(gl, &backgrounds, &ui.shader, &ui.textures.gui);
+    gui::draw_textured_mesh(gl, &text, &ui.shader, &ui.font);
 
     if let Some(entry) = &github {
         if let Some(atlas) = &github_icon {
@@ -198,9 +231,9 @@ pub fn draw(ui: &gui::Ui, splash: &[u8], time_ms: u64, github_icon: Option<Atlas
                 uv,
                 ui.res,
             );
-            gui::draw_textured_mesh(&mark, ui.shader, atlas);
+            gui::draw_textured_mesh(gl, &mark, &ui.shader, atlas);
         }
     }
 
-    gui::end_overlay();
+    gui::end_overlay(gl);
 }

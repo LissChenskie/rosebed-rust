@@ -4,12 +4,15 @@
 //! details (last played date, size), a selection highlight, a scrollbar and
 //! the action buttons along the bottom.
 
+use rosebed_gl::Gl;
+use rosebed_gui::button::{self, Button};
+use rosebed_gui::gui::{self, Scaled};
+use rosebed_render_core::mesh_builder::MeshBuilder;
+use rosebed_save::save;
+use rosebed_sdl3::time::{DateTime, Time};
+
+use crate::entry::Entry;
 use crate::scroll_list;
-use crate::shims::button::{self, Button, Entry};
-use crate::shims::gui::{self, Scaled};
-use crate::shims::mesh_builder::MeshBuilder;
-use crate::shims::sdl3;
-use crate::shims::world::save;
 
 const TITLE_COLOR: [u8; 4] = [255, 255, 255, 255];
 const ENTRY_NAME_COLOR: [u8; 4] = [255, 255, 255, 255];
@@ -166,10 +169,10 @@ pub fn hit_at(
 const NS_PER_MS: i64 = 1_000_000;
 
 pub fn local_offset_seconds(last_played: i64) -> i32 {
-    let stamp = sdl3::time::Time {
+    let stamp = Time {
         value: last_played * NS_PER_MS,
     };
-    let local = match sdl3::time::DateTime::from_time(stamp, true) {
+    let local = match DateTime::from_time(stamp, true) {
         Ok(local) => local,
         Err(_) => return 0,
     };
@@ -255,11 +258,11 @@ pub fn format_detail<'a>(
     &buffer[..detail.len()]
 }
 
-pub fn draw(ui: gui::Ui, summaries: &[save::Summary], selected: Option<usize>, scroll: f32) {
+pub fn draw(gl: &mut dyn Gl, ui: gui::Ui, summaries: &[save::Summary], selected: Option<usize>, scroll: f32) {
     let gx = ui.mouse_x / ui.res.factor;
     let gy = ui.mouse_y / ui.res.factor;
 
-    gui::begin_overlay();
+    gui::begin_overlay(gl);
 
     let bottom = list_bottom(ui.res);
     let cx = (ui.res.width / 2.0).floor();
@@ -268,7 +271,7 @@ pub fn draw(ui: gui::Ui, summaries: &[save::Summary], selected: Option<usize>, s
     let mut back = MeshBuilder::default();
 
     LIST.append_background(&mut back, ui.res, scroll);
-    gui::draw_textured_mesh(&back, ui.shader, ui.textures.dirt);
+    gui::draw_textured_mesh(gl, &back, &ui.shader, &ui.textures.dirt);
 
     let mut highlights = MeshBuilder::default();
     let mut entry_text = MeshBuilder::default();
@@ -337,13 +340,13 @@ pub fn draw(ui: gui::Ui, summaries: &[save::Summary], selected: Option<usize>, s
         );
     }
 
-    gui::draw_textured_mesh(&highlights, ui.shader, ui.textures.gui);
-    gui::draw_textured_mesh(&entry_text, ui.shader, ui.font);
+    gui::draw_textured_mesh(gl, &highlights, &ui.shader, &ui.textures.gui);
+    gui::draw_textured_mesh(gl, &entry_text, &ui.shader, &ui.font);
 
     let mut backgrounds = MeshBuilder::default();
     let mut text = MeshBuilder::default();
 
-    gui::draw_edge_bands(ui, scroll_list::LIST_TOP, bottom);
+    gui::draw_edge_bands(gl, ui, scroll_list::LIST_TOP, bottom);
     gui::append_edge_shadows(
         &mut backgrounds,
         ui.res,
@@ -373,10 +376,10 @@ pub fn draw(ui: gui::Ui, summaries: &[save::Summary], selected: Option<usize>, s
         ui.res,
     );
 
-    gui::draw_textured_mesh(&backgrounds, ui.shader, ui.textures.gui);
-    gui::draw_textured_mesh(&text, ui.shader, ui.font);
+    gui::draw_textured_mesh(gl, &backgrounds, &ui.shader, &ui.textures.gui);
+    gui::draw_textured_mesh(gl, &text, &ui.shader, &ui.font);
 
-    gui::end_overlay();
+    gui::end_overlay(gl);
 
     back.deinit();
     highlights.deinit();

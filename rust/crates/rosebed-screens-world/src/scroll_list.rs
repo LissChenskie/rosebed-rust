@@ -7,9 +7,9 @@
 //! type. Rust has no `f32` const generics, so [`List`] carries the margin as a
 //! field instead; every formula is unchanged.
 
-use crate::shims::atlas::Uv;
-use crate::shims::gui::{self, Scaled};
-use crate::shims::mesh_builder::MeshBuilder;
+use rosebed_atlas::atlas::Uv;
+use rosebed_gui::gui::{self, Scaled};
+use rosebed_render_core::mesh_builder::MeshBuilder;
 
 pub const LIST_TOP: f32 = 32.0;
 pub const ENTRY_HEIGHT: f32 = 36.0;

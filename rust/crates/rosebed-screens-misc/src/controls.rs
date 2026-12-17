@@ -1,14 +1,15 @@
 //! Port of `src/render/screen/controls.zig`.
 
+use rosebed_gl::Gl;
 use rosebed_render_core::mesh_builder::MeshBuilder;
+use rosebed_sdl3::keycode::Keycode;
+use rosebed_settings::settings::Settings;
 
-use crate::shims::button::{self, Button, Hitbox, HitboxBox};
-use crate::shims::game::settings::Settings;
+use crate::shims::button::{self, Button, HasButton};
 use crate::shims::gui::{self, Scaled};
-use crate::shims::sdl3;
 
-pub use crate::shims::game::settings::Binding;
 pub use crate::shims::gui::Backdrop;
+pub use rosebed_settings::settings::Binding;
 
 const BIND_WIDTH: f32 = 70.0;
 const DESCRIPTION_GAP: f32 = 6.0;
@@ -34,12 +35,13 @@ struct Control {
     hit: Hit,
 }
 
-impl Hitbox for Control {
-    fn hitbox(&self) -> HitboxBox {
-        HitboxBox {
+impl HasButton for Control {
+    fn button(&self) -> Button<'_> {
+        Button {
             x: self.x,
             y: self.y,
             w: self.w,
+            label: "",
             enabled: true,
         }
     }
@@ -85,10 +87,37 @@ pub fn hit_at(mouse_x: f32, mouse_y: f32, res: Scaled) -> Option<Hit> {
 }
 
 pub fn key_name(code: u32) -> &'static str {
-    let Some(key) = sdl3::keycode::Keycode::from_sdl(code) else {
+    let Some(key) = Keycode::from_sdl(code) else {
         return UNKNOWN_KEY;
     };
-    sdl3::keyboard::get_key_name(key).unwrap_or(UNKNOWN_KEY)
+    named_key(key).unwrap_or(UNKNOWN_KEY)
+}
+
+/// PORT-STUB: `rosebed_sdl3::keyboard::get_key_name` is gated behind
+/// rosebed-sdl3's `runtime` feature (it calls into native SDL3) and returns an
+/// owned `String`, while this screen builds with the default `no-link`
+/// feature and wants a `&'static str`. The table below keeps exactly the names
+/// the extracted Zig behaviour gave: space, letters and left shift.
+fn named_key(key: Keycode) -> Option<&'static str> {
+    const LETTER_NAMES: [&str; 26] = [
+        "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R",
+        "S", "T", "U", "V", "W", "X", "Y", "Z",
+    ];
+
+    let code = key.to_sdl();
+    if code == u32::from(b' ') {
+        return Some("Space");
+    }
+    if (u32::from(b'a')..=u32::from(b'z')).contains(&code) {
+        // SDL names letters by their shifted (uppercase) form.
+        return Some(LETTER_NAMES[(code - u32::from(b'a')) as usize]);
+    }
+    // SDL keycodes for modifiers carry the scancode mask.
+    const SCANCODE_MASK: u32 = 1 << 30;
+    if code == SCANCODE_MASK | 225 {
+        return Some("Left Shift");
+    }
+    None
 }
 
 /// `std.mem.print(buf, "> {s} <", .{name}) catch name`.
@@ -120,29 +149,36 @@ fn control_label<'a>(
     print_into(buf, name).unwrap_or(name)
 }
 
-pub fn draw(ui: &gui::Ui, settings: &Settings, backdrop: Backdrop, rebinding: Option<Binding>) {
+pub fn draw(
+    gl: &mut dyn Gl,
+    ui: &gui::Ui,
+    settings: &Settings,
+    backdrop: Backdrop,
+    rebinding: Option<Binding>,
+) {
     let gx = ui.mouse_x / ui.res.factor;
     let gy = ui.mouse_y / ui.res.factor;
 
-    gui::begin_overlay();
+    gui::begin_overlay(gl);
 
-    gui::draw_backdrop(ui, backdrop);
+    gui::draw_backdrop(gl, *ui, backdrop);
 
     let mut backgrounds = MeshBuilder::default();
     let mut text = MeshBuilder::default();
 
     for control in controls(ui.res.width, ui.res.height) {
-        let hovered = button::contains(&control, gx, gy);
+        let hitbox = control.button();
+        let hovered = button::contains(&hitbox, gx, gy);
         let mut buf = [0u8; 64];
         let label = control_label(control.hit, settings, rebinding, &mut buf);
-        button::append(
-            &mut backgrounds,
-            &mut text,
-            &ui.font,
-            &Button::new(control.x, control.y, control.w, label, true),
-            hovered,
-            ui.res,
-        );
+        let entry = Button {
+            x: control.x,
+            y: control.y,
+            w: control.w,
+            label,
+            enabled: true,
+        };
+        button::append(&mut backgrounds, &mut text, &ui.font, entry, hovered, ui.res);
         match control.hit {
             Hit::Binding(binding) => gui::append_text_color(
                 &mut text,
@@ -160,10 +196,10 @@ pub fn draw(ui: &gui::Ui, settings: &Settings, backdrop: Backdrop, rebinding: Op
     let title = "Controls";
     gui::append_centered_text(&mut text, &ui.font, title.as_bytes(), 20.0, TITLE_COLOR, ui.res);
 
-    gui::draw_textured_mesh(&backgrounds, ui.shader, &ui.textures.gui);
-    gui::draw_textured_mesh(&text, ui.shader, &ui.font);
+    gui::draw_textured_mesh(gl, &backgrounds, &ui.shader, &ui.textures.gui);
+    gui::draw_textured_mesh(gl, &text, &ui.shader, &ui.font);
 
-    gui::end_overlay();
+    gui::end_overlay(gl);
 }
 
 #[cfg(test)]

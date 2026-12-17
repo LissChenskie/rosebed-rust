@@ -1,14 +1,14 @@
 //! Port of `src/render/screen/stats.zig`.
 
+use rosebed_atlas::atlas::Uv;
+use rosebed_font::font::Font;
+use rosebed_gl::Gl;
+use rosebed_inventory::inventory::ItemStack;
 use rosebed_render_core::mesh_builder::MeshBuilder;
+use rosebed_stats::stats::{self, world, General, Kind, Stats};
 
-use crate::shims::atlas::Uv;
-use crate::shims::button::{self, Button, Hitbox, HitboxBox};
-use crate::shims::font::Font;
-use crate::shims::game::inventory::ItemStack;
-use crate::shims::game::stats::{self, General, Kind, Stats};
+use crate::shims::button::{self, Button, HasButton};
 use crate::shims::gui::{self, Scaled};
-use crate::shims::world::Id;
 
 const DIRT_TILE_SCALE: f32 = 32.0;
 const LIST_DIRT_TINT: [u8; 4] = [32, 32, 32, 255];
@@ -65,8 +65,8 @@ pub struct State {
     pub scroll: [f32; 3],
     pub sort: [Option<Sort>; 3],
     pub pressed: Option<usize>,
-    pub blocks: Vec<Id>,
-    pub items: Vec<Id>,
+    pub blocks: Vec<world::Id>,
+    pub items: Vec<world::Id>,
 }
 
 impl State {
@@ -87,7 +87,7 @@ impl State {
         self.scroll[self.tab.index()]
     }
 
-    pub fn rows(&self) -> &[Id] {
+    pub fn rows(&self) -> &[world::Id] {
         match self.tab {
             Tab::General => &self.blocks[0..0],
             Tab::Blocks => &self.blocks,
@@ -95,7 +95,7 @@ impl State {
         }
     }
 
-    pub fn rows_mut(&mut self) -> &mut [Id] {
+    pub fn rows_mut(&mut self) -> &mut [world::Id] {
         match self.tab {
             Tab::General => &mut self.blocks[0..0],
             Tab::Blocks => &mut self.blocks,
@@ -268,17 +268,13 @@ pub enum Hit {
 
 #[derive(Clone, Debug)]
 struct Entry {
-    button: Button,
+    button: Button<'static>,
     hit: Hit,
 }
 
-impl Hitbox for Entry {
-    fn hitbox(&self) -> HitboxBox {
-        self.button.hitbox()
-    }
-
-    fn label(&self) -> &str {
-        &self.button.label
+impl HasButton for Entry {
+    fn button(&self) -> Button<'_> {
+        self.button
     }
 }
 
@@ -287,19 +283,43 @@ fn buttons(res: Scaled, state: &State) -> [Entry; 4] {
     let bottom = res.height;
     [
         Entry {
-            button: Button::new(cx + 4.0, bottom - 28.0, 150.0, "Done", true),
+            button: Button {
+                x: cx + 4.0,
+                y: bottom - 28.0,
+                w: 150.0,
+                label: "Done",
+                enabled: true,
+            },
             hit: Hit::Done,
         },
         Entry {
-            button: Button::new(cx - 154.0, bottom - 52.0, 100.0, "General", true),
+            button: Button {
+                x: cx - 154.0,
+                y: bottom - 52.0,
+                w: 100.0,
+                label: "General",
+                enabled: true,
+            },
             hit: Hit::Tab(Tab::General),
         },
         Entry {
-            button: Button::new(cx - 46.0, bottom - 52.0, 100.0, "Blocks", !state.blocks.is_empty()),
+            button: Button {
+                x: cx - 46.0,
+                y: bottom - 52.0,
+                w: 100.0,
+                label: "Blocks",
+                enabled: !state.blocks.is_empty(),
+            },
             hit: Hit::Tab(Tab::Blocks),
         },
         Entry {
-            button: Button::new(cx + 62.0, bottom - 52.0, 100.0, "Items", !state.items.is_empty()),
+            button: Button {
+                x: cx + 62.0,
+                y: bottom - 52.0,
+                w: 100.0,
+                label: "Items",
+                enabled: !state.items.is_empty(),
+            },
             hit: Hit::Tab(Tab::Items),
         },
     ]
@@ -377,15 +397,27 @@ fn append_value(
     res: Scaled,
 ) {
     let mut buffer = [0u8; 32];
-    let text = match value {
+    let text: &[u8] = match value {
         Some(number) => stats::format_value(&mut buffer, unit, number),
-        None => "-",
+        None => b"-",
     };
-    let width = font.string_width(text.as_bytes()) as f32;
-    gui::append_text_no_shadow(mesh, font, text.as_bytes(), right - width, y, color, res);
+    let width = font.string_width(text) as f32;
+    gui::append_text_no_shadow(mesh, font, text, right - width, y, color, res);
 }
 
-fn draw_tooltip(ui: &gui::Ui, text: &str) {
+/// `world.Id` -> the inventory's stack id, so the real icon renderer can be
+/// used. Both sides wrap the same backing block/item numbers.
+fn stack(id: world::Id) -> ItemStack {
+    use rosebed_inventory::inventory as inv;
+
+    let id = match id {
+        world::Id::Block(block) => inv::Id::Block(inv::Block::from_id(block.backing_int())),
+        world::Id::Item(item) => inv::Id::Item(inv::Item::from_raw(item.backing_int())),
+    };
+    ItemStack::new(id, 1)
+}
+
+fn draw_tooltip(gl: &mut dyn Gl, ui: &gui::Ui, text: &str) {
     if text.is_empty() {
         return;
     }
@@ -404,11 +436,11 @@ fn draw_tooltip(ui: &gui::Ui, text: &str) {
         TOOLTIP_BACKGROUND,
         ui.res,
     );
-    gui::draw_color_mesh(&background, ui.shader);
+    gui::draw_color_mesh(gl, &background, &ui.shader);
 
     let mut label = MeshBuilder::default();
     gui::append_text_color(&mut label, &ui.font, text.as_bytes(), x, y, TITLE_COLOR, ui.res);
-    gui::draw_textured_mesh(&label, ui.shader, &ui.font);
+    gui::draw_textured_mesh(gl, &label, &ui.shader, &ui.font);
 }
 
 fn tooltip_text(ui: &gui::Ui, state: &State) -> Option<&'static str> {
@@ -437,11 +469,11 @@ fn tooltip_text(ui: &gui::Ui, state: &State) -> Option<&'static str> {
     None
 }
 
-pub fn draw(ui: &gui::Ui, state: &State, source: &Stats) {
+pub fn draw(gl: &mut dyn Gl, ui: &gui::Ui, state: &State, source: &Stats) {
     let gx = ui.mouse_x / ui.res.factor;
     let gy = ui.mouse_y / ui.res.factor;
 
-    gui::begin_overlay();
+    gui::begin_overlay(gl);
 
     let bottom = list_bottom(ui.res);
     let left = content_left(ui.res);
@@ -455,7 +487,7 @@ pub fn draw(ui: &gui::Ui, state: &State, source: &Stats) {
         v1: (bottom + state.scroll_of()) / DIRT_TILE_SCALE,
     };
     gui::append_rect_color(&mut band, 0.0, LIST_TOP, ui.res.width, bottom - LIST_TOP, band_uv, LIST_DIRT_TINT, ui.res);
-    gui::draw_textured_mesh(&band, ui.shader, &ui.textures.dirt);
+    gui::draw_textured_mesh(gl, &band, &ui.shader, &ui.textures.dirt);
 
     let mut sprites = MeshBuilder::default();
     let mut block_icons = MeshBuilder::default();
@@ -525,7 +557,7 @@ pub fn draw(ui: &gui::Ui, state: &State, source: &Stats) {
                 &mut bars,
                 &mut row_text,
                 &ui.font,
-                ItemStack::new(*id, 1),
+                stack(*id),
                 left + ICON_COLUMN_X + 2.0,
                 y + 2.0,
                 ui.res,
@@ -546,13 +578,13 @@ pub fn draw(ui: &gui::Ui, state: &State, source: &Stats) {
         }
     }
 
-    gui::draw_textured_mesh(&sprites, ui.shader, &ui.textures.slot);
-    gui::draw_textured_mesh(&block_icons, ui.shader, &ui.textures.terrain);
-    gui::draw_textured_mesh(&item_icons, ui.shader, &ui.textures.items);
-    gui::draw_color_mesh(&bars, ui.shader);
-    gui::draw_textured_mesh(&row_text, ui.shader, &ui.font);
+    gui::draw_textured_mesh(gl, &sprites, &ui.shader, &ui.textures.slot);
+    gui::draw_textured_mesh(gl, &block_icons, &ui.shader, &ui.textures.terrain);
+    gui::draw_textured_mesh(gl, &item_icons, &ui.shader, &ui.textures.items);
+    gui::draw_color_mesh(gl, &bars, &ui.shader);
+    gui::draw_textured_mesh(gl, &row_text, &ui.shader, &ui.font);
 
-    gui::draw_edge_bands(ui, LIST_TOP, bottom);
+    gui::draw_edge_bands(gl, *ui, LIST_TOP, bottom);
 
     let mut overlays = MeshBuilder::default();
     gui::append_edge_shadows(&mut overlays, ui.res, LIST_TOP, bottom, EDGE_SHADOW_HEIGHT);
@@ -564,14 +596,14 @@ pub fn draw(ui: &gui::Ui, state: &State, source: &Stats) {
     let title = "Statistics";
     gui::append_centered_text(&mut overlay_text, &ui.font, title.as_bytes(), 20.0, TITLE_COLOR, ui.res);
 
-    gui::draw_textured_mesh(&overlays, ui.shader, &ui.textures.gui);
-    gui::draw_textured_mesh(&overlay_text, ui.shader, &ui.font);
+    gui::draw_textured_mesh(gl, &overlays, &ui.shader, &ui.textures.gui);
+    gui::draw_textured_mesh(gl, &overlay_text, &ui.shader, &ui.font);
 
     if let Some(text) = tooltip_text(ui, state) {
-        draw_tooltip(ui, text);
+        draw_tooltip(gl, ui, text);
     }
 
-    gui::end_overlay();
+    gui::end_overlay(gl);
 }
 
 fn append_scrollbar(mesh: &mut MeshBuilder, res: Scaled, state: &State) {
@@ -589,7 +621,7 @@ fn append_scrollbar(mesh: &mut MeshBuilder, res: Scaled, state: &State) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shims::world::{Block, Item};
+    use rosebed_stats::stats::world::{Block, Id, Item};
 
     #[test]
     fn the_tab_buttons_stay_disabled_until_their_list_has_rows() {
@@ -603,8 +635,8 @@ mod tests {
         assert_eq!(None, hit_at((cx + 112.0) * res.factor, y, res, &empty));
 
         let filled = State {
-            blocks: vec![Id::Block(Block::Stone)],
-            items: vec![Id::Item(Item::Stick)],
+            blocks: vec![Id::Block(Block::stone)],
+            items: vec![Id::Item(Item::stick)],
             ..State::default()
         };
         assert_eq!(Some(Hit::Tab(Tab::Blocks)), hit_at((cx + 4.0) * res.factor, y, res, &filled));
@@ -614,7 +646,7 @@ mod tests {
     #[test]
     fn dragging_the_thumb_the_length_of_its_travel_scrolls_the_whole_list() {
         let res = gui::scaled_resolution(640.0, 480.0, 1000.0);
-        let many = [Id::Block(Block::Stone); 64];
+        let many = [Id::Block(Block::stone); 64];
         let filled = State {
             tab: Tab::Blocks,
             blocks: many.to_vec(),
@@ -639,7 +671,7 @@ mod tests {
 
         let table = State {
             tab: Tab::Blocks,
-            blocks: vec![Id::Block(Block::Stone)],
+            blocks: vec![Id::Block(Block::stone)],
             ..State::default()
         };
         assert_eq!(Some(Hit::Header(0)), hit_at((cx - LIST_HALF_WIDTH + 90.0) * res.factor, header_y, res, &table));
@@ -657,11 +689,11 @@ mod tests {
     #[test]
     fn clicking_a_header_cycles_descending_ascending_and_back_to_unsorted() {
         let mut source = Stats::default();
-        source.mine(Block::Stone);
+        source.mine(Block::stone);
 
         let mut state = State {
             tab: Tab::Blocks,
-            blocks: vec![Id::Block(Block::Stone)],
+            blocks: vec![Id::Block(Block::stone)],
             ..State::default()
         };
 
@@ -682,13 +714,13 @@ mod tests {
         let res = gui::scaled_resolution(640.0, 480.0, 1000.0);
         let short = State {
             tab: Tab::Blocks,
-            blocks: vec![Id::Block(Block::Stone)],
+            blocks: vec![Id::Block(Block::stone)],
             ..State::default()
         };
         assert!(scroll_limit(res, &short) < 0.0);
         assert_eq!(scroll_limit(res, &short), clamp_scroll(res, &short, 0.0));
 
-        let many = [Id::Block(Block::Stone); 64];
+        let many = [Id::Block(Block::stone); 64];
         let filled = State {
             tab: Tab::Blocks,
             blocks: many.to_vec(),

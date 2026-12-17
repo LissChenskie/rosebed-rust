@@ -76,19 +76,8 @@ fn render_color(id: Block, metadata: u8) -> [u8; 3] {
     }
 }
 
-// PORT-STUB: `rosebed-chunk-mesher`'s `cropped_uv` is still typed on its local
-// `world.Bounds` shim, so convert the real block `Bounds` at the call.
 fn cropped_uv(edge: f32, opposite: f32, bounds: Bounds, axis: usize, corner: f32) -> f32 {
-    rosebed_chunk_mesher::chunk_mesher::cropped_uv(
-        edge,
-        opposite,
-        rosebed_chunk_mesher::shims::world::Bounds {
-            min: bounds.min,
-            max: bounds.max,
-        },
-        axis,
-        corner,
-    )
+    rosebed_chunk_mesher::chunk_mesher::cropped_uv(edge, opposite, bounds, axis, corner)
 }
 
 /// `Stack.blockMeta`: the low nibble of the damage field.

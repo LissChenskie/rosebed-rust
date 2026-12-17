@@ -4,10 +4,13 @@
 //! button, and the seed-to-number helper the game uses once the form is
 //! submitted.
 
-use crate::shims::button::{self, Button, Entry};
-use crate::shims::gui::{self, Scaled};
-use crate::shims::mesh_builder::MeshBuilder;
-use crate::shims::text_field::{self, TextField};
+use rosebed_font::text_field::{self, TextField};
+use rosebed_gl::Gl;
+use rosebed_gui::button::{self, Button};
+use rosebed_gui::gui::{self, Scaled};
+use rosebed_render_core::mesh_builder::MeshBuilder;
+
+use crate::entry::Entry;
 
 const TITLE_COLOR: [u8; 4] = [255, 255, 255, 255];
 const LABEL_COLOR: [u8; 4] = [160, 160, 160, 255];
@@ -113,6 +116,18 @@ pub fn seed_rect(res: Scaled) -> text_field::Rect {
     }
 }
 
+/// `text_field` carries its own `Scaled` (it cannot import `rosebed-gui`,
+/// which depends on it), so convert the gui resolution at the call.
+fn text_field_res(res: Scaled) -> text_field::Scaled {
+    text_field::Scaled {
+        factor: res.factor,
+        ortho_width: res.ortho_width,
+        ortho_height: res.ortho_height,
+        width: res.width,
+        height: res.height,
+    }
+}
+
 fn confirm_label(mode: Mode) -> &'static str {
     match mode {
         Mode::Create => "Create New World",
@@ -177,13 +192,13 @@ fn folder_line(folder: &[u8]) -> Vec<u8> {
     }
 }
 
-pub fn draw(ui: gui::Ui, state: &State) {
+pub fn draw(gl: &mut dyn Gl, ui: gui::Ui, state: &State) {
     let gx = ui.mouse_x / ui.res.factor;
     let gy = ui.mouse_y / ui.res.factor;
 
-    gui::begin_overlay();
+    gui::begin_overlay(gl);
 
-    gui::draw_dirt_background(ui);
+    gui::draw_dirt_background(gl, ui);
 
     let mut backgrounds = MeshBuilder::default();
     let mut text = MeshBuilder::default();
@@ -204,7 +219,7 @@ pub fn draw(ui: gui::Ui, state: &State) {
         &ui.font,
         &state.name,
         name_rect(ui.res),
-        ui.res,
+        text_field_res(ui.res),
     );
     if state.mode == Mode::Create {
         text_field::append(
@@ -213,7 +228,7 @@ pub fn draw(ui: gui::Ui, state: &State) {
             &ui.font,
             &state.seed,
             seed_rect(ui.res),
-            ui.res,
+            text_field_res(ui.res),
         );
     }
 
@@ -264,10 +279,10 @@ pub fn draw(ui: gui::Ui, state: &State) {
         );
     }
 
-    gui::draw_textured_mesh(&backgrounds, ui.shader, ui.textures.gui);
-    gui::draw_textured_mesh(&text, ui.shader, ui.font);
+    gui::draw_textured_mesh(gl, &backgrounds, &ui.shader, &ui.textures.gui);
+    gui::draw_textured_mesh(gl, &text, &ui.shader, &ui.font);
 
-    gui::end_overlay();
+    gui::end_overlay(gl);
 
     backgrounds.deinit();
     text.deinit();

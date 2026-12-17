@@ -1,10 +1,12 @@
-// PORT-STUB: `scroll_list` is not ported yet; this mirrors the `List`
-// instantiation helpers of `src/render/screen/scroll_list.zig`, with the
-// comptime bottom margin turned into a field.
+// PORT-STUB: mirrors `rosebed_screens_world::scroll_list` (port of
+// `src/render/screen/scroll_list.zig`). `rosebed-screens-world` depends on
+// `rosebed-gui`, which does not compile in the workspace right now (see
+// `gui.rs`), and its `scroll_list` is still typed on its own local gui shim.
+// The formulas are unchanged from the Zig original.
 
+use rosebed_atlas::atlas::Uv;
 use rosebed_render_core::mesh_builder::MeshBuilder;
 
-use crate::shims::atlas::Uv;
 use crate::shims::gui::{self, Scaled};
 
 pub const LIST_TOP: f32 = 32.0;

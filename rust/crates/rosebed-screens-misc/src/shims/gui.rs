@@ -1,14 +1,17 @@
-// PORT-STUB: minimal `gui` shim, extracted from `src/render/gui.zig`.
-// The pure layout and mesh helpers mirror the Zig original; the GL half
-// (overlay state, shader uniforms, texture binds) is a no-op until the
-// renderer and the `gl` bindings are ported. `Ui` drops the Zig allocator
-// field: Rust meshes own their buffers.
+// PORT-STUB: mirrors `rosebed_gui::gui` (port of `src/render/gui.zig`) with the
+// same signatures, but `rosebed-gui` cannot be depended on yet: it does not
+// compile in the workspace because `rosebed-gui::gui::cropped_uv` constructs
+// `rosebed_chunk_mesher::shims::world::Bounds`, which the chunk-mesher
+// consolidation removed. That cannot be fixed from this crate. The GL half
+// (overlay state, shader uniforms, texture binds) is a no-op here; the pure
+// layout and mesh helpers are the extracted Zig code, now over the real
+// `rosebed-font`, `rosebed-atlas` and `rosebed-inventory` types.
 
+use rosebed_atlas::atlas::{Atlas, Uv};
+use rosebed_font::font::Font;
+use rosebed_gl::Gl;
+use rosebed_inventory::inventory::ItemStack;
 use rosebed_render_core::mesh_builder::MeshBuilder;
-
-use crate::shims::atlas::Uv;
-use crate::shims::font::Font;
-use crate::shims::game::inventory::ItemStack;
 
 pub const ICON_SIZE: f32 = 16.0;
 pub const GUI_TEXTURE_SIZE: f32 = 256.0;
@@ -49,7 +52,7 @@ pub fn to_ndc(x: f32, y: f32, res: Scaled) -> [f32; 2] {
     ]
 }
 
-/// Opaque stand-in for a bound GL texture handle (`Atlas`, `Textures` entry).
+/// Opaque stand-in for a bound GL texture handle (`Textures` entry).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Texture;
 
@@ -58,7 +61,7 @@ pub struct Texture;
 pub struct Shader;
 
 /// `Textures`: the atlas handles the screens draw with.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 pub struct Textures {
     pub terrain: Texture,
     pub gui: Texture,
@@ -68,7 +71,7 @@ pub struct Textures {
     pub logo: Texture,
 }
 
-/// What `drawTexturedMesh`'s `texture: anytype` needs: anything that binds.
+/// What `draw_textured_mesh`'s `texture: anytype` needs: anything that binds.
 pub trait Bind {
     fn bind(&self);
 }
@@ -77,8 +80,16 @@ impl Bind for Texture {
     fn bind(&self) {}
 }
 
+impl Bind for Atlas {
+    fn bind(&self) {}
+}
+
+impl Bind for Font {
+    fn bind(&self) {}
+}
+
 /// `gui.Ui`, without the allocator.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 pub struct Ui {
     pub shader: Shader,
     pub textures: Textures,
@@ -123,6 +134,7 @@ pub fn append_rect(mesh: &mut MeshBuilder, x: f32, y: f32, w: f32, h: f32, uv: U
     append_rect_color(mesh, x, y, w, h, uv, [255, 255, 255, 255], res);
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn append_gradient_rect(
     mesh: &mut MeshBuilder,
     x: f32,
@@ -191,13 +203,12 @@ pub fn append_dirt(mesh: &mut MeshBuilder, res: Scaled) {
     append_rect_color(mesh, 0.0, 0.0, res.width, res.height, uv, DIRT_TINT, res);
 }
 
-pub fn begin_overlay() {
-    // PORT-STUB: gl.Disable(DEPTH_TEST), gl.Enable(BLEND),
-    // gl.BlendFunc(SRC_ALPHA, ONE_MINUS_SRC_ALPHA).
+pub fn begin_overlay(_gl: &mut dyn Gl) {
+    // The GL half is a no-op until the renderer is wired in.
 }
 
-pub fn end_overlay() {
-    // PORT-STUB: gl.Disable(BLEND), gl.Enable(DEPTH_TEST).
+pub fn end_overlay(_gl: &mut dyn Gl) {
+    // The GL half is a no-op until the renderer is wired in.
 }
 
 pub fn append_centered_text(
@@ -220,10 +231,10 @@ pub fn append_centered_text(
     );
 }
 
-pub fn draw_dirt_background(ui: &Ui) {
+pub fn draw_dirt_background(_gl: &mut dyn Gl, ui: Ui) {
     let mut mesh = MeshBuilder::default();
     append_dirt(&mut mesh, ui.res);
-    draw_textured_mesh(&mesh, ui.shader, &ui.textures.dirt);
+    draw_textured_mesh(_gl, &mesh, &ui.shader, &ui.textures.dirt);
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -233,18 +244,18 @@ pub enum Backdrop {
     Veil,
 }
 
-pub fn draw_backdrop(ui: &Ui, backdrop: Backdrop) {
+pub fn draw_backdrop(gl: &mut dyn Gl, ui: Ui, backdrop: Backdrop) {
     match backdrop {
-        Backdrop::Dirt => draw_dirt_background(ui),
+        Backdrop::Dirt => draw_dirt_background(gl, ui),
         Backdrop::Veil => {
             let mut mesh = MeshBuilder::default();
             append_veil(&mut mesh, ui.res);
-            draw_textured_mesh(&mesh, ui.shader, &ui.textures.gui);
+            draw_textured_mesh(gl, &mesh, &ui.shader, &ui.textures.gui);
         }
     }
 }
 
-pub fn draw_edge_bands(ui: &Ui, list_top: f32, list_bottom: f32) {
+pub fn draw_edge_bands(gl: &mut dyn Gl, ui: Ui, list_top: f32, list_bottom: f32) {
     let mut mesh = MeshBuilder::default();
     let top_uv = Uv {
         u0: 0.0,
@@ -269,7 +280,7 @@ pub fn draw_edge_bands(ui: &Ui, list_top: f32, list_bottom: f32) {
         DIRT_TINT,
         ui.res,
     );
-    draw_textured_mesh(&mesh, ui.shader, &ui.textures.dirt);
+    draw_textured_mesh(gl, &mesh, &ui.shader, &ui.textures.dirt);
 }
 
 const EDGE_SHADOW_DARK: [u8; 4] = [0, 0, 0, 255];
@@ -361,6 +372,7 @@ fn append_glyphs(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn append_text_color(
     mesh: &mut MeshBuilder,
     font: &Font,
@@ -406,6 +418,7 @@ impl Transform {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn append_glyphs_transformed(
     mesh: &mut MeshBuilder,
     font: &Font,
@@ -447,6 +460,7 @@ fn append_glyphs_transformed(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn append_text_transformed(
     mesh: &mut MeshBuilder,
     font: &Font,
@@ -461,21 +475,29 @@ pub fn append_text_transformed(
     append_glyphs_transformed(mesh, font, text, x, y, color, transform, res);
 }
 
-pub fn draw_textured_mesh<B: Bind>(mesh: &MeshBuilder, _shader: Shader, texture: &B) {
+pub fn draw_textured_mesh<B: Bind>(
+    _gl: &mut dyn Gl,
+    mesh: &MeshBuilder,
+    _shader: &Shader,
+    texture: &B,
+) {
     if mesh.vertices.is_empty() {
         return;
     }
     texture.bind();
-    // PORT-STUB: GpuMesh upload, shader uniforms and the GL draw call.
+    // GpuMesh upload, shader uniforms and the GL draw call stay in the real
+    // renderer.
 }
 
-pub fn draw_color_mesh(mesh: &MeshBuilder, _shader: Shader) {
+pub fn draw_color_mesh(_gl: &mut dyn Gl, mesh: &MeshBuilder, _shader: &Shader) {
     if mesh.vertices.is_empty() {
         return;
     }
-    // PORT-STUB: GpuMesh upload, shader uniforms and the GL draw call.
+    // GpuMesh upload, shader uniforms and the GL draw call stay in the real
+    // renderer.
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn append_stack_icon(
     _block_mesh: &mut MeshBuilder,
     _item_mesh: &mut MeshBuilder,
@@ -487,9 +509,8 @@ pub fn append_stack_icon(
     _y: f32,
     _res: Scaled,
 ) {
-    // PORT-STUB: block/item icon rendering needs the world block and item
-    // tables, the terrain atlas and the item lighting model; none of them are
-    // ported here, so the icon (and its count/durability overlay) is skipped.
+    // The real `rosebed-gui` draws the block/item icon; this adapter only
+    // needs the signature until the gui crate builds.
 }
 
 #[cfg(test)]

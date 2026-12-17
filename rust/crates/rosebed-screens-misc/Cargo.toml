@@ -9,4 +9,11 @@ repository = "https://github.com/LissChenskie/rosebed-rust"
 [dependencies]
 rosebed-core = { path = "../rosebed-core" }
 rosebed-render-core = { path = "../rosebed-render-core" }
-
+rosebed-gl = { path = "../rosebed-gl" }
+rosebed-font = { path = "../rosebed-font" }
+rosebed-atlas = { path = "../rosebed-atlas" }
+rosebed-sdl3 = { path = "../rosebed-sdl3" }
+rosebed-settings = { path = "../rosebed-settings" }
+rosebed-stats = { path = "../rosebed-stats" }
+rosebed-inventory = { path = "../rosebed-inventory" }
+rosebed-textures = { path = "../rosebed-textures" }

@@ -3,10 +3,13 @@
 //! The multiplayer address form, plus the parsing helpers that turn the typed
 //! `host:port` text into an address and back into the stored form.
 
-use crate::shims::button::{self, Button, Entry};
-use crate::shims::gui::{self, Scaled};
-use crate::shims::mesh_builder::MeshBuilder;
-use crate::shims::text_field::{self, TextField};
+use rosebed_font::text_field::{self, TextField};
+use rosebed_gl::Gl;
+use rosebed_gui::button::{self, Button};
+use rosebed_gui::gui::{self, Scaled};
+use rosebed_render_core::mesh_builder::MeshBuilder;
+
+use crate::entry::Entry;
 
 const TITLE_COLOR: [u8; 4] = [255, 255, 255, 255];
 const INFO_COLOR: [u8; 4] = [160, 160, 160, 255];
@@ -157,6 +160,18 @@ pub fn address_rect(res: Scaled) -> text_field::Rect {
     }
 }
 
+/// `text_field` carries its own `Scaled` (it cannot import `rosebed-gui`,
+/// which depends on it), so convert the gui resolution at the call.
+fn text_field_res(res: Scaled) -> text_field::Scaled {
+    text_field::Scaled {
+        factor: res.factor,
+        ortho_width: res.ortho_width,
+        ortho_height: res.ortho_height,
+        width: res.width,
+        height: res.height,
+    }
+}
+
 fn buttons(res: Scaled, can_connect: bool) -> [Entry<Hit>; 2] {
     let cx = (res.width / 2.0).floor();
     let quarter = (res.height / 4.0).floor();
@@ -199,13 +214,13 @@ pub fn hit_at(mouse_x: f32, mouse_y: f32, res: Scaled, state: &State) -> Option<
     None
 }
 
-pub fn draw(ui: gui::Ui, state: &State) {
+pub fn draw(gl: &mut dyn Gl, ui: gui::Ui, state: &State) {
     let gx = ui.mouse_x / ui.res.factor;
     let gy = ui.mouse_y / ui.res.factor;
 
-    gui::begin_overlay();
+    gui::begin_overlay(gl);
 
-    gui::draw_dirt_background(ui);
+    gui::draw_dirt_background(gl, ui);
 
     let mut backgrounds = MeshBuilder::default();
     let mut text = MeshBuilder::default();
@@ -267,13 +282,13 @@ pub fn draw(ui: gui::Ui, state: &State) {
         &ui.font,
         &state.address,
         address_rect(ui.res),
-        ui.res,
+        text_field_res(ui.res),
     );
 
-    gui::draw_textured_mesh(&backgrounds, ui.shader, ui.textures.gui);
-    gui::draw_textured_mesh(&text, ui.shader, ui.font);
+    gui::draw_textured_mesh(gl, &backgrounds, &ui.shader, &ui.textures.gui);
+    gui::draw_textured_mesh(gl, &text, &ui.shader, &ui.font);
 
-    gui::end_overlay();
+    gui::end_overlay(gl);
 
     backgrounds.deinit();
     text.deinit();
