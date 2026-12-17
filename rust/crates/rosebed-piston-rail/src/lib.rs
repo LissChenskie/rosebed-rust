@@ -3,9 +3,10 @@
 //! [`piston`] mirrors `src/world/piston.zig` and [`rail`] mirrors
 //! `src/world/rail.zig` operation for operation. The `*_shim` modules are local
 //! `PORT-STUB` extractions of the not-yet-ported `block.zig`, `Chunk.zig`,
-//! `World.zig`, `redstone.zig`, `tile.zig`, `testing.zig` and `assets` pieces
-//! that the two modules depend on; they keep this crate standalone while those
-//! ports are done in parallel elsewhere.
+//! `World.zig`, `redstone.zig`, `tile.zig` and `testing.zig` pieces that the
+//! two modules depend on; they keep this crate standalone while those ports
+//! are done in parallel elsewhere. [`assets_shim`] is instead a thin adapter
+//! over the generated `rosebed-assets` registry.
 
 pub mod piston;
 pub mod rail;

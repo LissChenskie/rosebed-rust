@@ -135,22 +135,6 @@ pub mod sdl3 {
     }
 }
 
-// PORT-STUB: minimal `assets` shim, extracted from the generated
-// `src/assets/root.zig`. The color-table PNGs are produced by `fetch-assets`
-// and the asset pipeline is not ported, so the byte slices are empty.
-#[allow(non_upper_case_globals)]
-pub mod assets {
-    pub mod misc {
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub struct Png {
-            pub bytes: &'static [u8],
-        }
-
-        pub const grasscolor_png: Png = Png { bytes: &[] };
-        pub const foliagecolor_png: Png = Png { bytes: &[] };
-    }
-}
-
 /// `@intFromFloat` to `usize`: Zig's safety-checked conversion panics on
 /// values that do not fit, so mirror that instead of Rust's saturating `as`.
 fn int_from_float(value: f64) -> usize {
@@ -192,8 +176,8 @@ fn table_from_surface(surface: sdl3::surface::Surface) -> Result<Vec<[u8; 3]>, C
 }
 
 pub fn load() -> Result<Colorizer<'static>, ColorizerError> {
-    let grass = load_table(assets::misc::grasscolor_png.bytes)?;
-    let foliage = load_table(assets::misc::foliagecolor_png.bytes)?;
+    let grass = load_table(rosebed_assets::misc::grasscolor_png.bytes)?;
+    let foliage = load_table(rosebed_assets::misc::foliagecolor_png.bytes)?;
     Ok(Colorizer {
         grass: Cow::Owned(grass),
         foliage: Cow::Owned(foliage),
@@ -278,6 +262,23 @@ mod tests {
             .map(|i| [(i >> 8) as u8, (i & 255) as u8, 7])
             .collect();
         assert_eq!(table, expected);
+    }
+
+    #[test]
+    fn the_color_tables_come_from_the_assets_registry() {
+        // The registry entries are the single source of the colorizer PNGs.
+        assert_eq!(
+            rosebed_assets::misc::grasscolor_png.path,
+            "misc/grasscolor.png"
+        );
+        assert_eq!(
+            rosebed_assets::misc::foliagecolor_png.path,
+            "misc/foliagecolor.png"
+        );
+        if !rosebed_assets::IS_STUB {
+            assert!(!rosebed_assets::misc::grasscolor_png.bytes.is_empty());
+            assert!(!rosebed_assets::misc::foliagecolor_png.bytes.is_empty());
+        }
     }
 
     #[test]

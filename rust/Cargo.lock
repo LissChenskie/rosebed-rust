@@ -866,6 +866,7 @@ name = "rosebed-player"
 version = "0.1.0"
 dependencies = [
  "rosebed-achievements",
+ "rosebed-assets",
  "rosebed-block",
  "rosebed-chunk",
  "rosebed-core",
