@@ -1,20 +1,38 @@
-// PORT-STUB: stands in for the generated `assets` module (`src/assets/root.zig`)
-// that `tnt.zig` imports for `assets.Sound` and `assets.sounds.random.fuse`.
-// `Sound` keeps the `key` field the Zig sources read; the embedded audio bytes
-// and variants are not needed by the ported files.
+//! Adapter over the generated `rosebed-assets` registry.
+//!
+//! `tnt.zig` imports the generated `assets` module (`src/assets/root.zig`) for
+//! `assets.Sound` and `assets.sounds.random.fuse`. `rosebed-assets` embeds
+//! `rust/assets/` and generates the same nested module tree, so this module
+//! re-exports it directly: sound entries carry the real generated key and
+//! audio variants, and access paths like `assets::sounds::random::fuse` keep
+//! working.
 
-// The generated table keeps the Minecraft resource names (lowercase).
 #![allow(non_upper_case_globals)]
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub struct Sound {
-    pub key: &'static str,
-}
+pub use rosebed_assets::sounds;
+pub use rosebed_assets::{Asset, Sound, IS_STUB};
 
-pub mod sounds {
-    pub mod random {
-        use crate::shims::assets::Sound;
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-        pub const fuse: Sound = Sound { key: "random/fuse" };
+    #[test]
+    fn fuse_sound_comes_from_the_generated_registry() {
+        assert_eq!(
+            rosebed_assets::sounds::random::fuse.key,
+            sounds::random::fuse.key
+        );
+        assert_eq!("random.fuse", sounds::random::fuse.key);
+    }
+
+    #[test]
+    fn fuse_sound_keeps_its_embedded_variants() {
+        let fuse = sounds::random::fuse;
+        if IS_STUB {
+            assert!(fuse.variants.is_empty());
+        } else {
+            assert!(!fuse.variants.is_empty());
+            assert!(fuse.variants.iter().all(|variant| !variant.bytes.is_empty()));
+        }
     }
 }
