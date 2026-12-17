@@ -87,8 +87,39 @@ pub mod shim {
 
     pub type Result<T> = std::result::Result<T, Error>;
 
+    /// Writes a diagnostic line to logcat on Android and to stderr elsewhere.
+    ///
+    /// Native stderr is not redirected by `SDLActivity`, so logcat is the
+    /// only channel that survives on a device.
+    pub fn log_line(message: &str) {
+        #[cfg(target_os = "android")]
+        {
+            use std::ffi::{CString, c_char, c_int};
+            unsafe extern "C" {
+                fn __android_log_print(
+                    prio: c_int,
+                    tag: *const c_char,
+                    fmt: *const c_char,
+                    ...
+                ) -> c_int;
+            }
+            const ANDROID_LOG_ERROR: c_int = 6;
+            let tag = c"rosebed";
+            let fmt = c"%s";
+            let msg = CString::new(message).unwrap_or_default();
+            unsafe {
+                __android_log_print(ANDROID_LOG_ERROR, tag.as_ptr(), fmt.as_ptr(), msg.as_ptr());
+            }
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            eprintln!("{message}");
+        }
+    }
+
     impl From<rosebed_sdl3::Error> for Error {
-        fn from(_: rosebed_sdl3::Error) -> Error {
+        fn from(error: rosebed_sdl3::Error) -> Error {
+            log_line(&format!("rosebed: SDL error: {error}"));
             Error::Other
         }
     }
