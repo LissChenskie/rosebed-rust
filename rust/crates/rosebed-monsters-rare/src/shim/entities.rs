@@ -3,8 +3,10 @@
 //! PORT-STUB: `rosebed-entities` is the real port, but it depends on this
 //! crate (`rosebed-monsters-rare` registers the ghast shot), so depending back
 //! on it here would be a dependency cycle. Its `Entities`/`Mob` are also typed
-//! against `rosebed-entities`' own `shim::animal::Animal`, not the real
-//! `rosebed-animal` value this crate runs on.
+//! against `rosebed-entities`' own shim surface: `shim::animal::Animal` is a
+//! wrapper around the real `rosebed_animal::animal::Animal` that adds the
+//! Sheep state its manager reads, and its `PlayerView`/`Players` carry an
+//! owned player name rather than this crate's roster views.
 //!
 //! The collection keeps the animal entries plus the hooks the six monsters
 //! reach, ported from the Zig source with the real workspace ports

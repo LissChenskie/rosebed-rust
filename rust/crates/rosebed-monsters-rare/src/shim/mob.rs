@@ -5,8 +5,10 @@
 //!
 //! PORT-STUB: `rosebed_mobs::mob::Type` types every callback against
 //! `rosebed_mobs::shim::animal::Animal`, that crate's own reduced animal
-//! adapter, while this crate runs on the real `rosebed_animal::animal::Animal`.
-//! Adopting the real registry would fork the entity model, so only the
+//! adapter (it does not depend on `rosebed-animal`), while this crate runs on
+//! the real `rosebed_animal::animal::Animal`; the payload shapes differ too
+//! (`Metadata`/`Compound` by value there, by reference here). Adopting the
+//! real registry would fork the entity model, so only the
 //! registry-independent pieces are re-exported and the callback table stays
 //! here with the same shape as the Zig original. [`get`] registers exactly the
 //! six monster types this crate hosts (Ghast, Giant, PigZombie, Slime, Squid,

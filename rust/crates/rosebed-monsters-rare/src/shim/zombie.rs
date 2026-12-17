@@ -1,8 +1,9 @@
 //! PORT-STUB: minimal local stand-in for `src/game/entity/Zombie.zig`.
 //!
 //! `rosebed-monsters` is a real port, but its `Zombie::burn_in_daylight` takes
-//! `rosebed-monsters`' own shim `Animal`/`World` types, not the real
-//! `rosebed-animal`/`rosebed-world` ones this crate runs on.
+//! `rosebed-monsters`' local `shims::animal::Animal` - a reduced adapter over
+//! its own mob/entity surface - not the real `rosebed_animal::animal::Animal`
+//! this crate runs on.
 //!
 //! Only the shared dimensions and `burnInDaylight` are extracted, because
 //! `PigZombie` reuses them.

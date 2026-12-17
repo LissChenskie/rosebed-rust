@@ -4,7 +4,8 @@
 //! Fully backed by real crates:
 //! - [`world`] re-exports `rosebed-world`, `rosebed-block`, `rosebed-chunk`,
 //!   `rosebed-core`, `rosebed-entity-nbt`, `rosebed-light` and
-//!   `rosebed-pathfinder`.
+//!   `rosebed-pathfinder`; its `testing` builders are `rosebed-chunk-view`'s
+//!   port of `src/world/testing.zig`.
 //! - [`animal`] re-exports `rosebed-animal`.
 //! - [`physics`]/[`raycast`] re-export `rosebed-game-physics`.
 //! - [`player`] re-exports `rosebed-player`.
@@ -15,7 +16,7 @@
 //!   `rosebed-world`'s key-only sound type.
 //!
 //! Still local (each documents its `PORT-STUB:` reason): [`entities`],
-//! [`gpa`], [`mob`], [`zombie`] and the [`world::testing`] builders.
+//! [`gpa`], [`mob`] and [`zombie`].
 
 pub mod assets;
 pub mod animal;

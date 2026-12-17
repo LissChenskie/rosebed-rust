@@ -3,8 +3,8 @@
 //! `World`/`Difficulty` are `rosebed-world`, `Block` is `rosebed-block`,
 //! `Chunk` is `rosebed-chunk`, `BlockPos`/`JavaRandom`/NBT are `rosebed-core`,
 //! the entity save records are `rosebed-entity-nbt`, and `Id`/`Stack` are
-//! `rosebed-world`'s item bridge. Only the helpers the dependency crates cannot
-//! host stay local; each is marked `PORT-STUB:` with the exact reason.
+//! `rosebed-world`'s item bridge. Everything here is a re-export; no local
+//! stand-ins remain.
 
 pub use rosebed_block::block::Block;
 pub use rosebed_chunk::chunk::Chunk;
@@ -64,37 +64,11 @@ pub mod pathfinder {
 }
 
 pub mod testing {
-    //! PORT-STUB: test world builders.
-    //!
-    //! `src/world/testing.zig` has no port in `rosebed-world`. `flat_world`
-    //! reuses `rosebed-mobs`' port of the same helper; `stone_floor` is kept
-    //! here, on the real `World`, `Chunk` and `Block` types.
+    //! `src/world/testing.zig` is the real `rosebed-chunk-view::testing` port,
+    //! built on the same `rosebed-world` `World`, `rosebed-chunk` chunk
+    //! column, `rosebed-block` registry and key-only `Sound` this crate uses.
 
-    use rosebed_chunk::chunk::WIDTH;
-
-    use super::{Block, World};
-
-    pub fn flat_world(floor_height: u32) -> World {
-        rosebed_mobs::shim::world::testing::flat_world(floor_height)
-    }
-
-    pub fn stone_floor(sky_light: Option<u8>) -> World {
-        let mut w = World::new();
-        for chunk_x in -2..=2 {
-            for chunk_z in -2..=2 {
-                let chunk = w.create_chunk(chunk_x, chunk_z);
-                for x in 0..WIDTH as u32 {
-                    for z in 0..WIDTH as u32 {
-                        chunk.set_block(x, 0, z, Block::stone);
-                        if let Some(level) = sky_light {
-                            chunk.set_sky_light(x, 1, z, level);
-                        }
-                    }
-                }
-            }
-        }
-        w
-    }
+    pub use rosebed_chunk_view::testing::{flat_world, stone_floor};
 }
 
 /// The Zig `Id` union has field-style accessors (`.item`, `.block`); the real
