@@ -6,11 +6,10 @@
 
 #![allow(non_upper_case_globals)]
 
+use rosebed_gl::Gl;
+use rosebed_gui::button::{self, Button};
+use rosebed_gui::gui::{self, Scaled, Ui};
 use rosebed_render_core::mesh_builder::MeshBuilder;
-
-use crate::shims::button::{self, Button};
-use crate::shims::gl::Gl;
-use crate::shims::gui::{self, Scaled, Ui};
 
 const title_color: [u8; 4] = [255, 255, 255, 255];
 const message_color: [u8; 4] = [255, 255, 255, 255];
@@ -29,7 +28,7 @@ struct Entry<'a> {
 }
 
 /// `confirm.buttons`.
-fn buttons(res: Scaled, confirm_label: &[u8]) -> [Entry<'_>; 2] {
+fn buttons<'a>(res: Scaled, confirm_label: &'a str) -> [Entry<'a>; 2] {
     let cx = (res.width / 2.0).floor();
     let top = (res.height / 6.0).floor() + 96.0;
     [
@@ -48,7 +47,7 @@ fn buttons(res: Scaled, confirm_label: &[u8]) -> [Entry<'_>; 2] {
                 x: cx - 155.0 + 160.0,
                 y: top,
                 w: 150.0,
-                label: b"Cancel",
+                label: "Cancel",
                 enabled: true,
             },
             hit: Hit::Cancel,
@@ -60,7 +59,8 @@ fn buttons(res: Scaled, confirm_label: &[u8]) -> [Entry<'_>; 2] {
 pub fn hit_at(mouse_x: f32, mouse_y: f32, res: Scaled, confirm_label: &[u8]) -> Option<Hit> {
     let gx = mouse_x / res.factor;
     let gy = mouse_y / res.factor;
-    for entry in buttons(res, confirm_label) {
+    let label = std::str::from_utf8(confirm_label).unwrap_or("");
+    for entry in buttons(res, label) {
         if button::contains(&entry.button, gx, gy) {
             return Some(entry.hit);
         }
@@ -69,15 +69,7 @@ pub fn hit_at(mouse_x: f32, mouse_y: f32, res: Scaled, confirm_label: &[u8]) -> 
 }
 
 /// `confirm.draw`.
-///
-/// `gl` stands in for the global `gl` bindings the original calls.
-pub fn draw(
-    gl: &mut dyn Gl,
-    ui: Ui,
-    title: &[u8],
-    message: &[u8],
-    confirm_label: &[u8],
-) {
+pub fn draw(gl: &mut dyn Gl, ui: Ui, title: &[u8], message: &[u8], confirm_label: &[u8]) {
     let gx = ui.mouse_x / ui.res.factor;
     let gy = ui.mouse_y / ui.res.factor;
 
@@ -88,12 +80,13 @@ pub fn draw(
     let mut backgrounds = MeshBuilder::default();
     let mut text = MeshBuilder::default();
 
-    for entry in buttons(ui.res, confirm_label) {
+    let label = std::str::from_utf8(confirm_label).unwrap_or("");
+    for entry in buttons(ui.res, label) {
         button::append(
             &mut backgrounds,
             &mut text,
             &ui.font,
-            &entry.button,
+            entry.button,
             button::contains(&entry.button, gx, gy),
             ui.res,
         );
@@ -102,8 +95,8 @@ pub fn draw(
     gui::append_centered_text(&mut text, &ui.font, title, 70.0, title_color, ui.res);
     gui::append_centered_text(&mut text, &ui.font, message, 90.0, message_color, ui.res);
 
-    gui::draw_textured_mesh(gl, &backgrounds, ui.shader, &ui.textures.gui);
-    gui::draw_textured_mesh(gl, &text, ui.shader, &ui.font);
+    gui::draw_textured_mesh(gl, &backgrounds, &ui.shader, &ui.textures.gui);
+    gui::draw_textured_mesh(gl, &text, &ui.shader, &ui.font);
 
     gui::end_overlay(gl);
 }

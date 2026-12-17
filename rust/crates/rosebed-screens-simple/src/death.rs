@@ -5,11 +5,10 @@
 
 #![allow(non_upper_case_globals)]
 
+use rosebed_gl::Gl;
+use rosebed_gui::button::{self, Button};
+use rosebed_gui::gui::{self, Scaled, Ui};
 use rosebed_render_core::mesh_builder::MeshBuilder;
-
-use crate::shims::button::{self, Button};
-use crate::shims::gl::Gl;
-use crate::shims::gui::{self, Scaled, Ui};
 
 const title_color: [u8; 4] = [255, 255, 255, 255];
 const veil_top: [u8; 4] = [80, 0, 0, 96];
@@ -38,7 +37,7 @@ fn entries(res: Scaled) -> [Entry; 2] {
                 x: cx - 100.0,
                 y: quarter + 72.0,
                 w: 200.0,
-                label: b"Respawn",
+                label: "Respawn",
                 enabled: true,
             },
             action: Action::Respawn,
@@ -48,7 +47,7 @@ fn entries(res: Scaled) -> [Entry; 2] {
                 x: cx - 100.0,
                 y: quarter + 96.0,
                 w: 200.0,
-                label: b"Title menu",
+                label: "Title menu",
                 enabled: true,
             },
             action: Action::TitleMenu,
@@ -69,8 +68,6 @@ pub fn action_at(mouse_x: f32, mouse_y: f32, res: Scaled) -> Option<Action> {
 }
 
 /// `death.draw`.
-///
-/// `gl` stands in for the global `gl` bindings the original calls.
 pub fn draw(gl: &mut dyn Gl, ui: Ui) {
     let gx = ui.mouse_x / ui.res.factor;
     let gy = ui.mouse_y / ui.res.factor;
@@ -86,7 +83,7 @@ pub fn draw(gl: &mut dyn Gl, ui: Ui) {
         0.0,
         ui.res.width,
         ui.res.height,
-        gui::opaque_texel,
+        gui::OPAQUE_TEXEL,
         veil_top,
         veil_bottom,
         ui.res,
@@ -97,7 +94,7 @@ pub fn draw(gl: &mut dyn Gl, ui: Ui) {
             &mut backgrounds,
             &mut text,
             &ui.font,
-            &entry.button,
+            entry.button,
             button::contains(&entry.button, gx, gy),
             ui.res,
         );
@@ -106,8 +103,8 @@ pub fn draw(gl: &mut dyn Gl, ui: Ui) {
     let title: &[u8] = b"Game over!";
     gui::append_centered_text(&mut text, &ui.font, title, 30.0, title_color, ui.res);
 
-    gui::draw_textured_mesh(gl, &backgrounds, ui.shader, &ui.textures.gui);
-    gui::draw_textured_mesh(gl, &text, ui.shader, &ui.font);
+    gui::draw_textured_mesh(gl, &backgrounds, &ui.shader, &ui.textures.gui);
+    gui::draw_textured_mesh(gl, &text, &ui.shader, &ui.font);
 
     gui::end_overlay(gl);
 }

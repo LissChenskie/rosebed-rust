@@ -5,10 +5,9 @@
 
 #![allow(non_upper_case_globals)]
 
+use rosebed_gl::Gl;
+use rosebed_gui::gui::{self, Ui};
 use rosebed_render_core::mesh_builder::MeshBuilder;
-
-use crate::shims::gl::Gl;
-use crate::shims::gui::{self, Ui};
 
 const text_color: [u8; 4] = [255, 255, 255, 255];
 const bar_background: [u8; 4] = [128, 128, 128, 255];
@@ -18,15 +17,7 @@ pub const bar_width: f32 = 100.0;
 pub const bar_height: f32 = 2.0;
 
 /// `loading.draw`.
-///
-/// `gl` stands in for the global `gl` bindings the original calls.
-pub fn draw(
-    gl: &mut dyn Gl,
-    ui: Ui,
-    title: &[u8],
-    subtitle: &[u8],
-    progress: Option<i32>,
-) {
+pub fn draw(gl: &mut dyn Gl, ui: Ui, title: &[u8], subtitle: &[u8], progress: Option<i32>) {
     gui::begin_overlay(gl);
 
     gui::draw_dirt_background(gl, ui);
@@ -46,7 +37,7 @@ pub fn draw(
             y,
             bar_width,
             bar_height,
-            gui::opaque_texel,
+            gui::OPAQUE_TEXEL,
             bar_background,
             ui.res,
         );
@@ -56,11 +47,11 @@ pub fn draw(
             y,
             filled as f32,
             bar_height,
-            gui::opaque_texel,
+            gui::OPAQUE_TEXEL,
             bar_fill,
             ui.res,
         );
-        gui::draw_color_mesh(&backgrounds, ui.shader);
+        gui::draw_color_mesh(gl, &backgrounds, &ui.shader);
     }
 
     let title_width = ui.font.string_width(title) as f32;
@@ -85,7 +76,7 @@ pub fn draw(
         ui.res,
     );
 
-    gui::draw_textured_mesh(gl, &text, ui.shader, &ui.font);
+    gui::draw_textured_mesh(gl, &text, &ui.shader, &ui.font);
 
     gui::end_overlay(gl);
 }

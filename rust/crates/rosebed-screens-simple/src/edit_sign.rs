@@ -9,14 +9,14 @@
 
 use std::f32::consts::PI;
 
+use rosebed_block::block::Block;
+use rosebed_core::world::block_pos::BlockPos;
+use rosebed_gl::Gl;
+use rosebed_gui::button::{self, Button};
+use rosebed_gui::gui::{self, Backdrop, Scaled, Ui};
+use rosebed_held_item::sign_render;
 use rosebed_render_core::mesh_builder::MeshBuilder;
-
-use crate::shims::button::{self, Button};
-use crate::shims::gl::Gl;
-use crate::shims::gui::{self, Backdrop, Scaled, Ui};
-use crate::shims::sign_render;
-use crate::shims::world::sign::{self, Sign};
-use crate::shims::world::{Block, BlockPos};
+use rosebed_tiles::sign::{self, Sign};
 
 pub const title: &[u8] = b"Edit sign message:";
 pub const title_y: f32 = 40.0;
@@ -79,7 +79,7 @@ fn done_button(res: Scaled) -> Button<'static> {
         x: (res.width / 2.0).floor() - 100.0,
         y: (res.height / 4.0).floor() + 120.0,
         w: 200.0,
-        label: b"Done",
+        label: "Done",
         enabled: true,
     }
 }
@@ -116,16 +116,7 @@ fn project_since(mesh: &mut MeshBuilder, first_vertex: usize, angle: f32, res: S
 }
 
 /// `edit_sign.draw`.
-///
-/// `gl` stands in for the global `gl` bindings the original calls.
-pub fn draw(
-    gl: &mut dyn Gl,
-    ui: Ui,
-    state: State,
-    id: Block,
-    metadata: u8,
-    sign: Sign,
-) {
+pub fn draw(gl: &mut dyn Gl, ui: Ui, state: State, id: Block, metadata: u8, sign: Sign) {
     let gx = ui.mouse_x / ui.res.factor;
     let gy = ui.mouse_y / ui.res.factor;
 
@@ -141,7 +132,7 @@ pub fn draw(
         &mut backgrounds,
         &mut text,
         &ui.font,
-        &done,
+        done,
         button::contains(&done, gx, gy),
         ui.res,
     );
@@ -165,7 +156,7 @@ pub fn draw(
     let mut board_text = MeshBuilder::default();
     sign_render::append_text_at(
         &mut board_text,
-        &ui.font,
+        ui.font,
         id,
         metadata,
         preview_origin[0],
@@ -180,10 +171,10 @@ pub fn draw(
     );
     project_since(&mut board_text, 0, turn, ui.res);
 
-    gui::draw_textured_mesh(gl, &board, ui.shader, &ui.textures.sign);
-    gui::draw_textured_mesh(gl, &board_text, ui.shader, &ui.font);
-    gui::draw_textured_mesh(gl, &backgrounds, ui.shader, &ui.textures.gui);
-    gui::draw_textured_mesh(gl, &text, ui.shader, &ui.font);
+    gui::draw_textured_mesh(gl, &board, &ui.shader, &ui.textures.sign);
+    gui::draw_textured_mesh(gl, &board_text, &ui.shader, &ui.font);
+    gui::draw_textured_mesh(gl, &backgrounds, &ui.shader, &ui.textures.gui);
+    gui::draw_textured_mesh(gl, &text, &ui.shader, &ui.font);
 
     gui::end_overlay(gl);
 }
