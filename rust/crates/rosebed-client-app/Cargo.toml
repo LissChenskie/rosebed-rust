@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 rosebed-assets = { path = "../rosebed-assets" }
+rosebed-atlas = { path = "../rosebed-atlas" }
 rosebed-core = { path = "../rosebed-core" }
 rosebed-block = { path = "../rosebed-block" }
 rosebed-chunk = { path = "../rosebed-chunk" }
@@ -19,6 +20,19 @@ rosebed-map = { path = "../rosebed-map" }
 rosebed-mobs = { path = "../rosebed-mobs" }
 rosebed-net = { path = "../rosebed-net" }
 rosebed-player = { path = "../rosebed-player" }
+rosebed-render-core = { path = "../rosebed-render-core" }
+rosebed-render-gl = { path = "../rosebed-render-gl" }
+rosebed-sky = { path = "../rosebed-sky" }
+rosebed-mob-model = { path = "../rosebed-mob-model" }
+rosebed-chunk-mesher = { path = "../rosebed-chunk-mesher" }
+rosebed-map-render = { path = "../rosebed-map-render" }
+rosebed-textures = { path = "../rosebed-textures" }
+rosebed-gui = { path = "../rosebed-gui" }
+rosebed-held-item = { path = "../rosebed-held-item" }
+rosebed-touch = { path = "../rosebed-touch" }
+rosebed-chat-hud = { path = "../rosebed-chat-hud" }
+rosebed-debug-render = { path = "../rosebed-debug-render" }
+rosebed-weather-render = { path = "../rosebed-weather-render" }
 rosebed-runtime = { path = "../rosebed-runtime" }
 rosebed-save = { path = "../rosebed-save" }
 rosebed-terrain = { path = "../rosebed-terrain" }

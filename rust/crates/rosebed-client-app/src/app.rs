@@ -65,6 +65,9 @@ pub mod shim {
     // Frequently used world leaves, hoisted so nested shim modules can reach
     // them through `use crate::app::shim::*;`.
     pub use world::{ArmorSlotExt, Block, BlockExt, BlockIds, Chunk, ChunkExt, Dimension, DimensionExt, Generator, Item, ItemExt, ItemIds, MapDataExt, MaterialExt, Side, SideExt, Stack, StackExt, StackId, World, WorldExt};
+    // Extension traits that keep the Zig-era call shapes over real crate
+    // types; hoisted so `use shim::*` brings them into the app's scope.
+    pub use render::MeshBuilderExt;
 
     /// Error set used in place of the Zig error sets the original propagates.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -196,6 +199,13 @@ pub mod shim {
                     f(backend);
                 }
             });
+        }
+
+        /// Run `f` against the loaded GL backend, when one is present. This is
+        /// the bridge that lets real render crates (which take `&mut dyn Gl`)
+        /// be driven from the app's free-function call sites.
+        pub fn with<R>(f: impl FnOnce(&mut dyn Gl) -> R) -> Option<R> {
+            BACKEND.with(|slot| slot.borrow_mut().as_mut().map(|backend| f(backend)))
         }
 
         pub fn DepthFunc(func: GLenum) {
@@ -4219,7 +4229,13 @@ pub mod shim {
         }
     }
 
-    /// PORT-STUB: `render` (all client rendering and UI drawing).
+    /// Client rendering and UI drawing. The self-contained modules are the
+    /// real ports (`MeshBuilder`, `Uniform`, `Filtering`, the sky math,
+    /// anaglyph, item lighting, mob models, chunk mesher, weather, lightning,
+    /// held item, selection, colorizer and parts of map render / texture
+    /// packs / touch / hud / chat / gui / signs). What remains here are the
+    /// GL-owning handles (textures, font, shader, atlas, chunk renderer) and
+    /// the screens, each marked `PORT-STUB` with its reason.
     pub mod render {
         use super::*;
 
@@ -4231,11 +4247,7 @@ pub mod shim {
             pub fn applyFiltering(&self, _filtering: Filtering) {}
         }
 
-        #[derive(Clone, Copy, Default)]
-        pub struct Filtering {
-            pub mipmaps: bool,
-            pub anisotropy: u8,
-        }
+        pub use rosebed_atlas::atlas::Filtering;
 
         #[derive(Clone, Copy)]
         pub struct Atlas {
@@ -4260,29 +4272,22 @@ pub mod shim {
             pub fn bind(&self) {}
         }
 
-        #[derive(Clone, Copy)]
-        pub struct Vertex;
+        pub use rosebed_render_core::mesh_builder::{MeshBuilder, Vertex};
 
-        pub struct MeshBuilder {
-            pub origin: Vec3,
-            pub vertices: Vec<Vertex>,
+        /// `MeshBuilder.at(origin)` from the Zig source: the real builder has no
+        /// constructor taking an origin, so the app keeps its call shape through
+        /// this extension trait (in scope through `use shim::*`).
+        pub trait MeshBuilderExt {
+            fn at(origin: Vec3) -> Self;
         }
 
-        impl Default for MeshBuilder {
-            fn default() -> MeshBuilder {
-                MeshBuilder { origin: Vec3::ZERO, vertices: Vec::new() }
-            }
-        }
-
-        impl MeshBuilder {
-            pub fn at(origin: Vec3) -> MeshBuilder {
+        impl MeshBuilderExt for MeshBuilder {
+            fn at(origin: Vec3) -> MeshBuilder {
                 MeshBuilder {
                     origin,
-                    vertices: Vec::new(),
+                    ..MeshBuilder::default()
                 }
             }
-
-            pub fn deinit(&mut self, _frame: Gpa) {}
         }
 
         pub struct GpuMesh;
@@ -4314,49 +4319,71 @@ pub mod shim {
             pub fn bind(&self) {}
         }
 
-        #[derive(Clone, Copy)]
-        pub enum Uniform {
-            u_fog_enabled,
-            u_fog_color,
-            u_fog_exponential,
-            u_fog_density,
-            u_fog_start,
-            u_fog_end,
-            u_alpha_cutoff,
-            u_view_proj,
-            u_model_offset,
-            u_atlas,
-            u_alpha_test,
-            u_textured,
-            u_tint,
-        }
+        pub use rosebed_render_gl::shader::Uniform;
 
+        /// PORT-STUB: the app calls shader methods from free functions that do
+        /// not thread a `Gl` value, so this keeps the Zig call shape around the
+        /// real `rosebed_render_gl::shader::Shader`. It holds the real program
+        /// once a GL context is loaded and no-ops in headless builds; the
+        /// `Option` is only `None` before `terrain_shader.init`/without GL.
         #[derive(Clone, Copy, Default)]
-        pub struct Shader;
+        pub struct Shader(Option<rosebed_render_gl::shader::Shader>);
 
         impl Shader {
-            pub const default_alpha_cutoff: f32 = 0.1;
+            pub const default_alpha_cutoff: f32 = rosebed_render_gl::shader::DEFAULT_ALPHA_CUTOFF;
 
-            pub fn deinit(self) {}
+            pub fn deinit(self) {
+                if let Some(shader) = self.0 {
+                    gl::with(|gl| shader.deinit(gl));
+                }
+            }
 
-            pub fn use_(&self) {}
+            pub fn use_(&self) {
+                if let Some(shader) = self.0 {
+                    gl::with(|gl| shader.use_program(gl));
+                }
+            }
 
-            pub fn setInt(&self, _uniform: Uniform, _value: i32) {}
+            pub fn setInt(&self, uniform: Uniform, value: i32) {
+                if let Some(shader) = self.0 {
+                    gl::with(|gl| shader.set_int(gl, uniform, value));
+                }
+            }
 
-            pub fn setFloat(&self, _uniform: Uniform, _value: f32) {}
+            pub fn setFloat(&self, uniform: Uniform, value: f32) {
+                if let Some(shader) = self.0 {
+                    gl::with(|gl| shader.set_float(gl, uniform, value));
+                }
+            }
 
-            pub fn setVec3(&self, _uniform: Uniform, _value: [f32; 3]) {}
+            pub fn setVec3(&self, uniform: Uniform, value: [f32; 3]) {
+                if let Some(shader) = self.0 {
+                    gl::with(|gl| shader.set_vec3(gl, uniform, value));
+                }
+            }
 
-            pub fn setVec4(&self, _uniform: Uniform, _value: [f32; 4]) {}
+            pub fn setVec4(&self, uniform: Uniform, value: [f32; 4]) {
+                if let Some(shader) = self.0 {
+                    gl::with(|gl| shader.set_vec4(gl, uniform, value));
+                }
+            }
 
-            pub fn setMat4(&self, _uniform: Uniform, _value: [f32; 16]) {}
+            pub fn setMat4(&self, uniform: Uniform, value: [f32; 16]) {
+                if let Some(shader) = self.0 {
+                    gl::with(|gl| shader.set_mat4(gl, uniform, value));
+                }
+            }
         }
 
         pub mod terrain_shader {
             use super::*;
 
             pub fn init() -> Result<Shader> {
-                Ok(Shader)
+                match gl::with(rosebed_render_gl::terrain_shader::init) {
+                    Some(Ok(shader)) => Ok(Shader(Some(shader))),
+                    Some(Err(_)) => Err(Error::GlInitFailed),
+                    None => Ok(Shader::default()),
+                }
             }
         }
 
@@ -4451,87 +4478,14 @@ pub mod shim {
             }
         }
 
-        #[derive(Clone, Copy, Default)]
-        pub struct Colorizer;
-
-        impl Colorizer {
-            pub fn load(_gpa: Gpa) -> Result<Colorizer> {
-                Ok(Colorizer)
-            }
-
-            pub fn deinit(self, _gpa: Gpa) {}
-        }
+        pub use rosebed_render_gl::colorizer::{Colorizer, UNTINTED};
 
         pub mod sky {
-            use super::*;
-
-            pub type Color = [f32; 3];
-
-            pub const cloud_scroll_per_tick: f64 = 0.03;
-            pub const fog_brightness_step: f32 = 0.1;
-
-            pub fn skyColor(_temperature: f32, _angle: f64) -> Color {
-                [0.5, 0.7, 1.0]
-            }
-
-            pub fn fogColor(_angle: f64) -> Color {
-                [0.7, 0.8, 1.0]
-            }
-
-            pub fn blendedFogColor(sky: Color, fog: Color, _render_distance: i32) -> Color {
-                let _ = sky;
-                fog
-            }
-
-            pub fn weatheredFogColor(color: Color, _rain: f32, _thunder: f32) -> Color {
-                color
-            }
-
-            pub fn weatheredSkyColor(color: Color, _rain: f32, _thunder: f32, _flash: f32) -> Color {
-                color
-            }
-
-            pub fn dimmed(color: Color, brightness: f32) -> Color {
-                [
-                    color[0] * brightness,
-                    color[1] * brightness,
-                    color[2] * brightness,
-                ]
-            }
-
-            pub fn cloudColor(_angle: f64) -> Color {
-                [1.0, 1.0, 1.0]
-            }
-
-            pub fn farPlaneDistance(render_distance: i32) -> f32 {
-                (render_distance as f32 * 16.0).max(64.0)
-            }
-
-            pub fn fogBrightnessTarget(light: f32, _render_distance: i32) -> f32 {
-                light
-            }
+            pub use rosebed_sky::sky::*;
         }
 
         pub mod anaglyph {
-            use super::*;
-
-            pub type Pass = Option<u8>;
-
-            pub fn beginPass(_pass: Pass) {}
-
-            pub fn endPasses() {}
-
-            pub fn color(_enabled: bool, color: sky::Color) -> sky::Color {
-                color
-            }
-
-            pub fn projection(_pass: Pass, projection: Mat4) -> Mat4 {
-                projection
-            }
-
-            pub fn view(_pass: Pass, view: Mat4) -> Mat4 {
-                view
-            }
+            pub use rosebed_weather_render::anaglyph::*;
         }
 
         pub struct SkyDrawOptions {
@@ -4682,47 +4636,10 @@ pub mod shim {
         }
 
         pub mod gui {
-            #[derive(Clone, Copy, Default)]
-            pub struct Scaled {
-                pub factor: f32,
-                pub ortho_width: f32,
-                pub ortho_height: f32,
-                pub width: f32,
-                pub height: f32,
-            }
-
-            pub fn scaledResolution(
-                pixel_width: f32,
-                pixel_height: f32,
-                scale_limit: f32,
-            ) -> Scaled {
-                let mut factor: f32 = 1.0;
-                while factor < scale_limit
-                    && (pixel_width / (factor + 1.0)).floor() >= 320.0
-                    && (pixel_height / (factor + 1.0)).floor() >= 240.0
-                {
-                    factor += 1.0;
-                }
-
-                let ortho_width = pixel_width / factor;
-                let ortho_height = pixel_height / factor;
-                Scaled {
-                    factor,
-                    ortho_width,
-                    ortho_height,
-                    width: ortho_width,
-                    height: ortho_height,
-                }
-            }
-
-            #[derive(Clone, Copy, PartialEq, Eq)]
-            pub enum Backdrop {
-                dirt,
-                veil,
-            }
+            pub use rosebed_gui::gui::{scaled_resolution, Backdrop, Scaled};
         }
 
-        #[derive(Clone, Copy, Default)]
+        #[derive(Clone, Copy)]
         pub struct Ui {
             pub gpa: Gpa,
             pub shader: Shader,
@@ -4733,181 +4650,49 @@ pub mod shim {
             pub res: gui::Scaled,
         }
 
+        impl Default for Ui {
+            fn default() -> Ui {
+                Ui {
+                    gpa: Gpa,
+                    shader: Shader::default(),
+                    textures: Textures::default(),
+                    font: Font,
+                    mouse_x: 0.0,
+                    mouse_y: 0.0,
+                    res: gui::scaled_resolution(854.0, 480.0, 1.0),
+                }
+            }
+        }
+
         pub mod item_lighting {
-            use super::*;
-
-            #[derive(Clone, Copy, Default)]
-            pub struct Material;
-
-            #[derive(Clone, Copy, Default)]
-            pub struct Orient;
-
-            #[derive(Clone, Copy, Default)]
-            pub struct Normalized;
-
-            #[derive(Clone, Copy, Default)]
-            pub struct Turned;
-
-            pub fn material(_brightness: f32, _color: [f32; 3]) -> Material {
-                Material
-            }
-
-            pub fn orientOf(_matrix: Mat4) -> Orient {
-                Orient
-            }
-
-            pub fn turned(_value: Orient, _normal: [f32; 3]) -> Turned {
-                Turned
-            }
-
-            pub fn normalized(_value: Turned) -> Normalized {
-                Normalized
-            }
-
-            pub fn shade(_value: Normalized) -> f32 {
-                1.0
-            }
+            pub use rosebed_render_core::item_lighting::*;
         }
 
         pub mod mob_model {
-            use super::*;
-
-            #[derive(Clone, Copy, Default)]
-            pub struct Biped;
-
-            pub const biped: Biped = Biped;
-
-            #[derive(Clone, Copy, Default)]
-            pub struct ArmorLayer {
-                pub second_texture: Option<u8>,
-            }
-
-            pub fn bipedArmor(_slot: world::item::ArmorSlot) -> ArmorLayer {
-                ArmorLayer::default()
-            }
+            pub use rosebed_mob_model::mob_model::*;
         }
 
         pub mod held_item {
-            use super::*;
-
-            #[derive(Clone, Copy)]
-            pub enum SpriteAtlas {
-                terrain,
-                items,
-            }
-
-            #[derive(Clone, Copy)]
-            pub struct Sprite {
-                pub tile: u8,
-                pub atlas: SpriteAtlas,
-            }
-
-            #[derive(Clone, Copy)]
-            pub enum HeldShape {
-                cube(Block),
-                sprite(Sprite),
-            }
-
-            pub struct AppendOptions {
-                pub orient: item_lighting::Orient,
-                pub material: item_lighting::Material,
-            }
-
-            #[derive(Default)]
-            pub struct Equip {
-                pub shown: Option<game::ItemStack>,
-                ticks: u32,
-            }
-
-            impl Equip {
-                pub fn tick(&mut self, stack: Option<game::ItemStack>) {
-                    if stack.is_some() {
-                        self.shown = stack;
-                    }
-                    self.ticks += 1;
-                }
-
-                pub fn interpolated(&self, _partial: f32) -> f32 {
-                    0.0
-                }
-            }
-
-            pub const fire_quads: usize = 2;
-
-            pub fn heldShape(_shown: Option<game::ItemStack>) -> Option<HeldShape> {
-                None
-            }
-
-            pub fn turnsAroundInHand(_shown: Option<game::ItemStack>) -> bool {
-                false
-            }
-
-            pub fn handMatrix(_swing: f32, _equipped: f32) -> Mat4 {
-                Mat4::IDENTITY
-            }
-
-            pub fn spriteMatrix() -> Mat4 {
-                Mat4::IDENTITY
-            }
-
-            pub fn armMatrix(_swing: f32, _equipped: f32) -> Mat4 {
-                Mat4::IDENTITY
-            }
-
-            pub fn fireMatrix(_quad: usize) -> Mat4 {
-                Mat4::IDENTITY
-            }
-
-            pub fn appendBlock(
-                _mesh: &mut MeshBuilder,
-                _frame: Gpa,
-                _id: Block,
-                _options: AppendOptions,
-            ) -> Result<()> {
-                Ok(())
-            }
-
-            pub fn appendSprite(
-                _mesh: &mut MeshBuilder,
-                _frame: Gpa,
-                _tile: u8,
-                _options: AppendOptions,
-            ) -> Result<()> {
-                Ok(())
-            }
-
-            pub fn appendArm(
-                _mesh: &mut MeshBuilder,
-                _frame: Gpa,
-                _brightness: f32,
-                _orient: item_lighting::Orient,
-            ) -> Result<()> {
-                Ok(())
-            }
-
-            pub fn appendFire(_mesh: &mut MeshBuilder, _frame: Gpa, _tile: u8) -> Result<()> {
-                Ok(())
-            }
+            pub use rosebed_held_item::held_item::*;
         }
 
         pub mod chunk_mesher {
-            use super::*;
-
-            pub fn blockTint(
-                _colorizer: &Colorizer,
-                _id: Block,
-                _meta: u8,
-                _side: Side,
-                _temperature: f32,
-                _humidity: f32,
-            ) -> [u8; 3] {
-                [255, 255, 255]
-            }
+            pub use rosebed_chunk_mesher::chunk_mesher::block_tint;
         }
 
         pub mod map_render {
             use super::*;
 
+            pub use rosebed_map_render::map_render::{
+                append_background, append_face, append_markers, arm_matrix, base_matrix,
+                board_matrix, ARM_SIDES, BOARD_NORMAL,
+            };
+
+            // PORT-STUB: `map_render.Surface` owns a GL texture and its
+            // `init`/`bind`/`upload`/`deinit` all take `&mut dyn Gl`; the app's
+            // map surface is built and used from the free-function GL adapter,
+            // so this stays a local no-op handle until the app threads a `Gl`
+            // value through.
             #[derive(Clone, Copy, Default)]
             pub struct Surface;
 
@@ -4919,38 +4704,9 @@ pub mod shim {
                 pub fn upload(&mut self, _colors: &[u8], _anaglyph: bool) {}
             }
 
-            pub const arm_sides: [Side; 2] = [Side::West, Side::East];
-
-            pub fn armMatrix(_side: Side) -> Mat4 {
-                Mat4::IDENTITY
-            }
-
-            pub fn baseMatrix(_swing: f32, _equipped: f32, _pitch: f32) -> Mat4 {
-                Mat4::IDENTITY
-            }
-
-            pub fn boardMatrix(_swing: f32) -> Mat4 {
-                Mat4::IDENTITY
-            }
-
-            pub const board_normal: [f32; 3] = [0.0, 0.0, 1.0];
-
-            pub fn appendBackground(_mesh: &mut MeshBuilder, _frame: Gpa) -> Result<()> {
-                Ok(())
-            }
-
-            pub fn appendFace(_mesh: &mut MeshBuilder, _frame: Gpa) -> Result<()> {
-                Ok(())
-            }
-
-            pub fn appendMarkers(
-                _mesh: &mut MeshBuilder,
-                _frame: Gpa,
-                _markers: &[world::map::Marker],
-            ) -> Result<()> {
-                Ok(())
-            }
-
+            // PORT-STUB: the real `append_label` takes the real `Font` from
+            // `rosebed-font`; the app still carries the local `Font` shim, and
+            // `label_text` returns `&[u8]` there, so both stay adapted here.
             pub fn appendLabel(
                 _mesh: &mut MeshBuilder,
                 _frame: Gpa,
@@ -4971,8 +4727,13 @@ pub mod shim {
         pub mod chat {
             use super::*;
 
-            pub const max_message_length: usize = 100;
+            pub use rosebed_chat_hud::chat::{
+                is_allowed, line_alpha, FADE_TICKS, MAX_LINES, MAX_MESSAGE_LENGTH, WRAP_WIDTH,
+            };
 
+            // PORT-STUB: the real `chat.State` draws through the real `Ui` and
+            // `add_message` takes the real `Font`; the app's state model is
+            // string-backed and its font/textures are still local shims.
             #[derive(Default)]
             pub struct State {
                 pub open: bool,
@@ -5011,7 +4772,7 @@ pub mod shim {
 
                 pub fn typeText(&mut self, text: &[u8]) {
                     for &c in text {
-                        if isAllowed(c) && self.input.len() < max_message_length {
+                        if is_allowed(c) && self.input.len() < MAX_MESSAGE_LENGTH {
                             self.input.push(c as char);
                         }
                     }
@@ -5047,10 +4808,6 @@ pub mod shim {
                 }
             }
 
-            pub fn isAllowed(c: u8) -> bool {
-                c >= 32 && c != 127
-            }
-
             pub fn draw(_ui: Ui, _state: &mut State) -> Result<()> {
                 Ok(())
             }
@@ -5078,14 +4835,13 @@ pub mod shim {
         pub mod texture_pack {
             use super::*;
 
-            pub const folder_name: &str = "texturepacks";
+            pub use rosebed_textures::texture_pack::{
+                index_of, is_default, Pack, DEFAULT_NAME, FOLDER_NAME,
+            };
 
-            #[derive(Clone, Default)]
-            pub struct Pack {
-                pub name: Vec<u8>,
-                pub thumbnail: Option<Vec<u8>>,
-            }
-
+            // PORT-STUB: the real `open`/`scan` take a `std::path::Path`, but
+            // the app's filesystem is still the empty `Io`/`Dir` stand-in with
+            // no path behind it. `deinitAll` goes with the local `scan`.
             pub fn open(_io: Io, _base: Dir) -> Result<Dir> {
                 Ok(Dir)
             }
@@ -5095,14 +4851,6 @@ pub mod shim {
             }
 
             pub fn deinitAll(_gpa: Gpa, _packs: Vec<Pack>) {}
-
-            pub fn isDefault(_pack: &Pack) -> bool {
-                true
-            }
-
-            pub fn indexOf(packs: &[Pack], name: &[u8]) -> Option<usize> {
-                packs.iter().position(|pack| pack.name == name)
-            }
         }
 
         pub mod entity_render {
@@ -5549,6 +5297,12 @@ pub mod shim {
         pub mod hud {
             use super::*;
 
+            pub use rosebed_chat_hud::hud::{air_bubbles, blinking, AirBubbles, HOTBAR_HEIGHT};
+
+            // PORT-STUB: `draw`/`draw_cursor` take the real `Ui`, and
+            // `hotbar_slot_at` takes `rosebed-chat-hud`'s own `gui_shim::Scaled`
+            // (that crate is not wired to `rosebed-gui` yet); the app's `Ui`
+            // still wraps the local font/textures/shader shims.
             pub fn draw(
                 _ui: Ui,
                 _inventory: &game::Inventory,
@@ -5571,57 +5325,20 @@ pub mod shim {
         pub mod touch {
             use super::*;
 
-            pub const dead_zone: f32 = 0.3;
+            pub use rosebed_touch::touch::{control_at, move_at, Control, Held, DEAD_ZONE};
 
-            #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-            pub enum Control {
-                r#move,
-                jump,
-                sneak,
-                attack,
-                interact,
-                drop,
-                inventory,
-                menu,
-                chat,
-                perspective,
-                debug,
-            }
-
-            impl Control {
-                fn index(self) -> u16 {
-                    match self {
-                        Control::r#move => 0,
-                        Control::jump => 1,
-                        Control::sneak => 2,
-                        Control::attack => 3,
-                        Control::interact => 4,
-                        Control::drop => 5,
-                        Control::inventory => 6,
-                        Control::menu => 7,
-                        Control::chat => 8,
-                        Control::perspective => 9,
-                        Control::debug => 10,
-                    }
+            pub fn scheme(scheme: game::TouchScheme) -> rosebed_touch::touch::Scheme {
+                match scheme {
+                    game::TouchScheme::joystick => rosebed_touch::touch::Scheme::Joystick,
+                    game::TouchScheme::floating => rosebed_touch::touch::Scheme::Floating,
+                    game::TouchScheme::dpad => rosebed_touch::touch::Scheme::Dpad,
                 }
             }
 
-            #[derive(Clone, Copy, Default)]
-            pub struct Held {
-                bits: u16,
-            }
-
-            impl Held {
-                pub fn empty() -> Held {
-                    Held::default()
-                }
-
-                pub fn insert(&mut self, control: Control) {
-                    self.bits |= 1 << control.index();
-                }
-
-                pub fn contains(&self, control: Control) -> bool {
-                    self.bits & (1 << control.index()) != 0
+            pub fn buttons(buttons: game::TouchButtons) -> rosebed_touch::touch::Buttons {
+                match buttons {
+                    game::TouchButtons::full => rosebed_touch::touch::Buttons::Full,
+                    game::TouchButtons::minimal => rosebed_touch::touch::Buttons::Minimal,
                 }
             }
 
@@ -5633,26 +5350,9 @@ pub mod shim {
                 pub held: Held,
             }
 
-            pub fn controlAt(
-                _gx: f32,
-                _gy: f32,
-                _scheme: game::TouchScheme,
-                _buttons: game::TouchButtons,
-                _res: gui::Scaled,
-            ) -> Option<Control> {
-                None
-            }
-
-            pub fn moveAt(
-                _gx: f32,
-                _gy: f32,
-                _scheme: game::TouchScheme,
-                _origin: Option<[f32; 2]>,
-                _res: gui::Scaled,
-            ) -> [f32; 2] {
-                [0.0, 0.0]
-            }
-
+            // PORT-STUB: `draw` needs the real `Ui` (still the app's local
+            // struct around the font/textures shims) and the real `Atlas`
+            // behind a GL context.
             pub fn draw(_ui: Ui, _state: DrawOptions, _atlas: Atlas) -> Result<()> {
                 Ok(())
             }
@@ -5690,78 +5390,20 @@ pub mod shim {
         }
 
         pub mod weather {
-            use super::*;
-
-            pub const alpha_cutoff: f32 = 0.01;
-
-            #[derive(Clone, Copy)]
-            pub struct View<'a> {
-                pub world_map: &'a World,
-                pub eye: Vec3,
-                pub tick_count: i64,
-                pub partial_ticks: f32,
-                pub strength: f32,
-                pub fancy: bool,
-            }
-
-            pub fn appendSnow(
-                _mesh: &mut MeshBuilder,
-                _frame: Gpa,
-                _view: View<'_>,
-            ) -> Result<()> {
-                Ok(())
-            }
-
-            pub fn appendRain(
-                _mesh: &mut MeshBuilder,
-                _frame: Gpa,
-                _view: View<'_>,
-            ) -> Result<()> {
-                Ok(())
-            }
+            pub use rosebed_weather_render::weather::*;
         }
 
         pub mod selection {
-            use super::*;
-
-            pub fn appendCrack(
-                _mesh: &mut MeshBuilder,
-                _frame: Gpa,
-                _world: &World,
-                _colorizer: &Colorizer,
-                _id: Block,
-                _meta: u8,
-                _pos: BlockPos,
-                _progress: f32,
-            ) -> Result<()> {
-                Ok(())
-            }
-
-            pub fn appendOutline(
-                _mesh: &mut MeshBuilder,
-                _frame: Gpa,
-                _id: Block,
-                _meta: u8,
-                _pos: BlockPos,
-            ) -> Result<()> {
-                Ok(())
-            }
+            pub use rosebed_held_item::selection::{append_crack, append_outline};
         }
 
         pub mod sign_render {
             use super::*;
 
-            pub fn appendBoard(
-                _mesh: &mut MeshBuilder,
-                _frame: Gpa,
-                _world: &World,
-                _id: Block,
-                _meta: u8,
-                _pos: BlockPos,
-            ) -> Result<()> {
-                Ok(())
-            }
+            pub use rosebed_held_item::sign_render::{append_board, append_board_at};
 
+            // PORT-STUB: the real `append_text` takes the real `Font` from
+            // `rosebed-font`; the app still holds the local `Font` shim.
             pub fn appendText(
                 _mesh: &mut MeshBuilder,
                 _frame: Gpa,
@@ -5777,34 +5419,16 @@ pub mod shim {
         }
 
         pub mod lightning {
-            use super::*;
-
-            pub fn append(
-                _mesh: &mut MeshBuilder,
-                _frame: Gpa,
-                _position: Vec3,
-                _seed: i64,
-            ) -> Result<()> {
-                Ok(())
-            }
+            pub use rosebed_weather_render::lightning::append;
         }
 
         pub mod menu {
             use super::*;
 
-            #[derive(Clone, Copy, PartialEq, Eq)]
-            pub enum Action {
-                resume_game,
-                achievements,
-                statistics,
-                options,
-                quit_to_title,
-            }
+            pub use rosebed_gui::menu::{action_at, Action};
 
-            pub fn actionAt(_mouse_x: f32, _mouse_y: f32, _res: gui::Scaled) -> Option<Action> {
-                None
-            }
-
+            // PORT-STUB: the real `draw` takes the real `Ui`; the app's `Ui`
+            // still wraps the local font/textures/shader shims.
             pub fn draw(_ui: Ui, _saving: bool, _ticks: u32, _partial: f32) -> Result<()> {
                 Ok(())
             }
@@ -5813,15 +5437,10 @@ pub mod shim {
         pub mod debug_graph {
             use super::*;
 
-            #[derive(Default)]
-            pub struct Samples;
+            pub use rosebed_debug_render::debug_graph::{Samples, SAMPLE_COUNT};
 
-            impl Samples {
-                pub fn record(&mut self, _now_ns: u64, _tick_ns: u64) {}
-
-                pub fn skip(&mut self, _now_ns: u64) {}
-            }
-
+            // PORT-STUB: the real `draw` takes the real `Shader` from
+            // `rosebed-render-gl`; the app's shader is still a local handle.
             pub fn draw(
                 _frame: Gpa,
                 _shader: Shader,
@@ -5836,25 +5455,10 @@ pub mod shim {
         pub mod debug_overlay {
             use super::*;
 
-            #[derive(Default)]
-            pub struct Stats {
-                pub fps: u32,
-                pub chunk_updates: u32,
-                pub renderers_rendered: u32,
-                pub renderers_loaded: u32,
-                pub entities_rendered: u32,
-                pub entities_total: u32,
-                pub particles: u32,
-                pub chunk_cache: u32,
-                pub x: f64,
-                pub y: f64,
-                pub z: f64,
-                pub yaw: f32,
-                pub used_memory: u64,
-                pub allocated_memory: u64,
-                pub max_memory: u64,
-            }
+            pub use rosebed_debug_render::debug_overlay::Stats;
 
+            // PORT-STUB: the real `draw` takes the real `Ui` from
+            // `rosebed-gui`; the app's `Ui` still wraps local shims.
             pub fn draw(_ui: Ui, _stats: Stats) -> Result<()> {
                 Ok(())
             }
@@ -6852,7 +6456,7 @@ pub mod shim {
 
                 pub fn draw(
                     _ui: Ui,
-                    _biped: mob_model::Biped,
+                    _biped: mob_model::Model,
                     _inventory: &game::Inventory,
                     _grid: [Option<game::ItemStack>; 4],
                     _held: Option<game::ItemStack>,
@@ -7188,7 +6792,7 @@ impl Default for Touch {
         Touch {
             id: 0,
             role: TouchRole::none,
-            control: render::touch::Control::r#move,
+            control: render::touch::Control::Move,
             still_since_ms: 0,
             travel: 0.0,
             digging: false,
@@ -7312,7 +6916,7 @@ pub struct AppState {
     map_surface: render::map_render::Surface,
     texture_fx: render::TextureFx,
     sound: Option<audio::Manager>,
-    colorizer: render::Colorizer,
+    colorizer: render::Colorizer<'static>,
     sky: render::SkyRenderer,
     font: render::Font,
     shader: render::Shader,
@@ -7697,10 +7301,10 @@ pub fn init(_init_data: sdl3::Init) -> Result<(AppState, sdl3::AppResult)> {
         map_surface: render::map_render::Surface::default(),
         texture_fx: render::TextureFx::init(sdl3::timer::get_nanoseconds_since_init()),
         sound: None,
-        colorizer: render::Colorizer,
+        colorizer: render::UNTINTED,
         sky: render::SkyRenderer,
         font: render::Font,
-        shader: render::Shader,
+        shader: render::Shader::default(),
         level: game::Level::init(rosebed_level::level::world::Generator::init(
             world::Dimension::Overworld,
             0,
@@ -7844,7 +7448,7 @@ pub fn init(_init_data: sdl3::Init) -> Result<(AppState, sdl3::AppResult)> {
         app_state.touch_atlas = Some(render::Atlas::load(touch_png, app_state.settings.anaglyph)?);
     }
 
-    app_state.colorizer = render::Colorizer::load(gpa)?;
+    app_state.colorizer = rosebed_render_gl::colorizer::load().map_err(|_| Error::Other)?;
 
     app_state.font = render::Font::load(
         assets::font::default_png::bytes,
@@ -8061,13 +7665,13 @@ fn particle_tint(app_state: &AppState, id: world::Block, pos: BlockPos) -> [u8; 
     };
     let lx: u32 = pos.x.rem_euclid(width) as u32;
     let lz: u32 = pos.z.rem_euclid(width) as u32;
-    render::chunk_mesher::blockTint(
+    render::chunk_mesher::block_tint(
         &app_state.colorizer,
         id,
         app_state.level.world_map.getBlockMetadata(pos),
         world::Side::Up,
-        chunk.getTemperature(lx, lz),
-        chunk.getHumidity(lx, lz),
+        chunk.getTemperature(lx, lz) as f64,
+        chunk.getHumidity(lx, lz) as f64,
     )
 }
 
@@ -9542,7 +9146,7 @@ fn open_texture_packs(app_state: &mut AppState) -> Result<()> {
 
     let mut thumbnails = Vec::with_capacity(app_state.packs.len());
     for pack in &app_state.packs {
-        let fallback: &[u8] = if render::texture_pack::isDefault(pack) {
+        let fallback: &[u8] = if render::texture_pack::is_default(pack) {
             assets::pack_png::bytes
         } else {
             assets::gui::unknown_pack_png::bytes
@@ -9594,7 +9198,7 @@ fn apply_texture_filtering(app_state: &mut AppState) {
     let filtering = app_state.settings.texture_filtering;
     app_state.textures.terrain.applyFiltering(render::Filtering {
         mipmaps: filtering.usesMipmaps(),
-        anisotropy: filtering.anisotropy(),
+        anisotropy: f32::from(filtering.anisotropy()),
     });
 }
 
@@ -9695,7 +9299,7 @@ fn open_texture_pack_folder(app_state: &mut AppState) {
     let url = format!(
         "file://{}{}",
         app_state.base_path,
-        render::texture_pack::folder_name
+        render::texture_pack::FOLDER_NAME
     );
     let _ = sdl3::platform::open_url(&url);
 }
@@ -10424,17 +10028,17 @@ fn drag_scrollbar(app_state: &mut AppState, dy_pixels: f32) {
 
 fn pause_menu_click(app_state: &mut AppState) -> Result<()> {
     let gui = gui_size(app_state);
-    let action = match render::menu::actionAt(app_state.mouse_x, app_state.mouse_y, gui) {
+    let action = match render::menu::action_at(app_state.mouse_x, app_state.mouse_y, gui) {
         Some(action) => action,
         None => return Ok(()),
     };
     click_sound(app_state);
     match action {
-        render::menu::Action::resume_game => toggle_pause(app_state)?,
-        render::menu::Action::achievements => open_achievements(app_state)?,
-        render::menu::Action::statistics => open_stats(app_state)?,
-        render::menu::Action::options => open_options(app_state, OptionsParent::pause)?,
-        render::menu::Action::quit_to_title => quit_to_title(app_state)?,
+        render::menu::Action::ResumeGame => toggle_pause(app_state)?,
+        render::menu::Action::Achievements => open_achievements(app_state)?,
+        render::menu::Action::Statistics => open_stats(app_state)?,
+        render::menu::Action::Options => open_options(app_state, OptionsParent::pause)?,
+        render::menu::Action::QuitToTitle => quit_to_title(app_state)?,
     }
     Ok(())
 }
@@ -12167,7 +11771,7 @@ fn refresh_rate(app_state: &AppState) -> Option<f32> {
 
 fn gui_size(app_state: &AppState) -> render::gui::Scaled {
     let px = drawable_size(app_state);
-    render::gui::scaledResolution(
+    render::gui::scaled_resolution(
         px.w as f32,
         px.h as f32,
         app_state.settings.gui_scale.limit(),
@@ -12251,10 +11855,10 @@ fn step_fog_brightness(app_state: &mut AppState) {
         0,
     );
     let target =
-        render::sky::fogBrightnessTarget(light, app_state.settings.render_distance.backingInt());
+        render::sky::fog_brightness_target(light, app_state.settings.render_distance.backingInt() as u8);
 
     app_state.prev_fog_brightness = app_state.fog_brightness;
-    app_state.fog_brightness += (target - app_state.fog_brightness) * render::sky::fog_brightness_step;
+    app_state.fog_brightness += (target - app_state.fog_brightness) * render::sky::FOG_BRIGHTNESS_STEP;
 }
 
 fn compass_angle(app_state: &AppState) -> f64 {
@@ -12288,11 +11892,11 @@ fn horizon_color(app_state: &AppState) -> render::sky::Color {
         let render_distance = app_state.settings.render_distance.backingInt();
         let partial = app_state.timer.render_partial_ticks;
         let angle = app_state.level.world_map.celestialAngle(partial);
-        render::sky::weatheredFogColor(
-            render::sky::blendedFogColor(
-                render::sky::skyColor(temperature, angle),
-                render::sky::fogColor(angle),
-                render_distance,
+        render::sky::weathered_fog_color(
+            render::sky::blended_fog_color(
+                render::sky::sky_color(temperature, angle as f32),
+                render::sky::fog_color(angle as f32),
+                render_distance as u8,
             ),
             app_state.level.world_map.weather.rain_strength(partial),
             app_state.level.world_map.weather.thunder_strength(partial),
@@ -12308,34 +11912,34 @@ fn horizon_color(app_state: &AppState) -> render::sky::Color {
 fn setup_fog(app_state: &AppState, horizon: render::sky::Color) {
     app_state
         .shader
-        .setInt(render::Uniform::u_fog_enabled, 1);
+        .setInt(render::Uniform::UFogEnabled, 1);
     app_state
         .shader
-        .setVec3(render::Uniform::u_fog_color, horizon);
+        .setVec3(render::Uniform::UFogColor, horizon);
 
     if let Some(density) = camera_fog_density(app_state) {
         app_state
             .shader
-            .setInt(render::Uniform::u_fog_exponential, 1);
+            .setInt(render::Uniform::UFogExponential, 1);
         app_state
             .shader
-            .setFloat(render::Uniform::u_fog_density, density);
+            .setFloat(render::Uniform::UFogDensity, density);
         return;
     }
 
-    let far = render::sky::farPlaneDistance(app_state.settings.render_distance.backingInt());
+    let far = render::sky::far_plane_distance(app_state.settings.render_distance.backingInt() as u8);
     app_state
         .shader
-        .setInt(render::Uniform::u_fog_exponential, 0);
+        .setInt(render::Uniform::UFogExponential, 0);
     app_state.shader.setFloat(
-        render::Uniform::u_fog_start,
+        render::Uniform::UFogStart,
         if app_state.dimension.hasSky() {
             far * 0.25
         } else {
             0.0
         },
     );
-    app_state.shader.setFloat(render::Uniform::u_fog_end, far);
+    app_state.shader.setFloat(render::Uniform::UFogEnd, far);
 }
 
 fn listener_position(app_state: &AppState) -> Vec3 {
@@ -12446,19 +12050,19 @@ fn render_world(app_state: &mut AppState, horizon: render::sky::Color) -> Result
 
     app_state
         .shader
-        .setMat4(render::Uniform::u_view_proj, view_proj.m);
+        .setMat4(render::Uniform::UViewProj, view_proj.m);
     app_state
         .shader
-        .setVec3(render::Uniform::u_model_offset, [0.0, 0.0, 0.0]);
+        .setVec3(render::Uniform::UModelOffset, [0.0, 0.0, 0.0]);
     setup_fog(app_state, horizon);
     gl::ActiveTexture(gl::TEXTURE0);
     app_state.textures.terrain.bind();
-    app_state.shader.setInt(render::Uniform::u_atlas, 0);
-    app_state.shader.setInt(render::Uniform::u_alpha_test, 1);
-    app_state.shader.setInt(render::Uniform::u_textured, 1);
+    app_state.shader.setInt(render::Uniform::UAtlas, 0);
+    app_state.shader.setInt(render::Uniform::UAlphaTest, 1);
+    app_state.shader.setInt(render::Uniform::UTextured, 1);
     app_state
         .shader
-        .setVec4(render::Uniform::u_tint, [1.0, 1.0, 1.0, 1.0]);
+        .setVec4(render::Uniform::UTint, [1.0, 1.0, 1.0, 1.0]);
     let frustum = Frustum::from_view_projection(view_proj);
     gl::Enable(gl::CULL_FACE);
     app_state.chunks_drawn = app_state.chunks.drawSolid(
@@ -12928,14 +12532,13 @@ fn render_world(app_state: &mut AppState, horizon: render::sky::Color) -> Result
             continue;
         }
         let meta = app_state.level.world_map.getBlockMetadata(*pos);
-        render::sign_render::appendBoard(
+        render::sign_render::append_board(
             &mut sign_mesh,
-            app_state.frame,
             &app_state.level.world_map,
             id,
             meta,
             *pos,
-        )?;
+        );
         render::sign_render::appendText(
             &mut sign_text_mesh,
             app_state.frame,
@@ -13121,7 +12724,7 @@ fn render_world(app_state: &mut AppState, horizon: render::sky::Color) -> Result
     gl::Enable(gl::BLEND);
     gl::BlendFunc(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA);
     gl::Disable(gl::CULL_FACE);
-    app_state.shader.setInt(render::Uniform::u_alpha_test, 0);
+    app_state.shader.setInt(render::Uniform::UAlphaTest, 0);
     app_state.chunks.drawTranslucent(
         app_state.frame,
         app_state.shader,
@@ -13132,7 +12735,7 @@ fn render_world(app_state: &mut AppState, horizon: render::sky::Color) -> Result
             z: camera_eye.z as f32,
         },
     )?;
-    app_state.shader.setInt(render::Uniform::u_alpha_test, 1);
+    app_state.shader.setInt(render::Uniform::UAlphaTest, 1);
     gl::Disable(gl::BLEND);
 
     draw_lightning(app_state, view_proj, camera_eye)?;
@@ -13152,38 +12755,38 @@ fn render_world(app_state: &mut AppState, horizon: render::sky::Color) -> Result
 fn draw_fire_overlay(app_state: &mut AppState, proj: Mat4) -> Result<()> {
     gl::Enable(gl::BLEND);
     gl::BlendFunc(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA);
-    app_state.shader.setInt(render::Uniform::u_fog_enabled, 0);
-    app_state.shader.setInt(render::Uniform::u_alpha_test, 0);
-    app_state.shader.setInt(render::Uniform::u_textured, 1);
+    app_state.shader.setInt(render::Uniform::UFogEnabled, 0);
+    app_state.shader.setInt(render::Uniform::UAlphaTest, 0);
+    app_state.shader.setInt(render::Uniform::UTextured, 1);
     app_state
         .shader
-        .setVec4(render::Uniform::u_tint, [1.0, 1.0, 1.0, 1.0]);
+        .setVec4(render::Uniform::UTint, [1.0, 1.0, 1.0, 1.0]);
     app_state
         .shader
-        .setVec3(render::Uniform::u_model_offset, [0.0, 0.0, 0.0]);
+        .setVec3(render::Uniform::UModelOffset, [0.0, 0.0, 0.0]);
     gl::ActiveTexture(gl::TEXTURE0);
-    app_state.shader.setInt(render::Uniform::u_atlas, 0);
+    app_state.shader.setInt(render::Uniform::UAtlas, 0);
     app_state.textures.terrain.bind();
 
-    for quad in 0..render::held_item::fire_quads {
+    for quad in 0..render::held_item::FIRE_QUADS {
         let mut mesh: render::MeshBuilder = render::MeshBuilder::default();
 
         let tile: u8 = render::TextureFx::fire_tile + quad as u8 * render::Atlas::tiles_per_row;
-        render::held_item::appendFire(&mut mesh, app_state.frame, tile)?;
+        render::held_item::append_fire(&mut mesh, tile);
         let view = render::anaglyph::view(
             app_state.anaglyph_pass,
-            render::held_item::fireMatrix(quad),
+            render::held_item::fire_matrix(quad),
         );
         app_state
             .shader
-            .setMat4(render::Uniform::u_view_proj, proj.mul(view).m);
+            .setMat4(render::Uniform::UViewProj, proj.mul(view).m);
 
         let mut gpu = render::GpuMesh::upload(&mesh);
         gpu.draw();
         gpu.deinit();
     }
 
-    app_state.shader.setInt(render::Uniform::u_alpha_test, 1);
+    app_state.shader.setInt(render::Uniform::UAlphaTest, 1);
     gl::Disable(gl::BLEND);
     Ok(())
 }
@@ -13265,7 +12868,12 @@ fn draw_player(app_state: &mut AppState, origin: Vec3, partial: f32) -> Result<(
             },
             world::StackId::Block(_) => continue,
         };
-        let layer = render::mob_model::bipedArmor(piece.slot);
+        let layer = render::mob_model::biped_armor(match piece.slot {
+            world::item::ArmorSlot::Helmet => render::mob_model::ArmorSlot::Helmet,
+            world::item::ArmorSlot::Chestplate => render::mob_model::ArmorSlot::Chestplate,
+            world::item::ArmorSlot::Leggings => render::mob_model::ArmorSlot::Leggings,
+            world::item::ArmorSlot::Boots => render::mob_model::ArmorSlot::Boots,
+        });
 
         let mut armor_mesh: render::MeshBuilder = render::MeshBuilder::at(origin);
         render::entity_render::appendPlayerArmor(
@@ -13279,7 +12887,7 @@ fn draw_player(app_state: &mut AppState, origin: Vec3, partial: f32) -> Result<(
         )?;
         app_state
             .textures
-            .armor(piece.material as u8, layer.second_texture)
+            .armor(piece.material as u8, layer.second_texture.then_some(0))
             .bind();
         draw_entity_mesh(&armor_mesh);
     }
@@ -13374,7 +12982,7 @@ fn draw_held_map(
             .player
             .hurtMatrix(partial)
             .mul(bob)
-            .mul(render::map_render::baseMatrix(swing, equipped, pitch)),
+            .mul(render::map_render::base_matrix(swing, equipped, pitch)),
     );
     let base = proj.mul(placed);
     let lit = hand_light_rotation(&app_state.player, partial).mul(placed);
@@ -13382,67 +12990,66 @@ fn draw_held_map(
     gl::Clear(gl::DEPTH_BUFFER_BIT);
     app_state
         .shader
-        .setVec3(render::Uniform::u_model_offset, [0.0, 0.0, 0.0]);
-    app_state.shader.setInt(render::Uniform::u_fog_enabled, 0);
-    app_state.shader.setInt(render::Uniform::u_alpha_test, 1);
-    app_state.shader.setInt(render::Uniform::u_textured, 1);
+        .setVec3(render::Uniform::UModelOffset, [0.0, 0.0, 0.0]);
+    app_state.shader.setInt(render::Uniform::UFogEnabled, 0);
+    app_state.shader.setInt(render::Uniform::UAlphaTest, 1);
+    app_state.shader.setInt(render::Uniform::UTextured, 1);
     app_state.shader.setVec4(
-        render::Uniform::u_tint,
+        render::Uniform::UTint,
         [brightness, brightness, brightness, 1.0],
     );
     gl::ActiveTexture(gl::TEXTURE0);
-    app_state.shader.setInt(render::Uniform::u_atlas, 0);
+    app_state.shader.setInt(render::Uniform::UAtlas, 0);
 
-    for side in render::map_render::arm_sides {
+    for side in render::map_render::ARM_SIDES {
         let mut arm: render::MeshBuilder = render::MeshBuilder::default();
-        let arm_matrix = render::map_render::armMatrix(side);
-        render::held_item::appendArm(
+        let arm_matrix = render::map_render::arm_matrix(side);
+        render::held_item::append_arm(
             &mut arm,
-            app_state.frame,
             1.0,
-            render::item_lighting::orientOf(lit.mul(arm_matrix)),
-        )?;
+            render::item_lighting::orient_of(lit.mul(arm_matrix)),
+        );
         app_state
             .shader
-            .setMat4(render::Uniform::u_view_proj, base.mul(arm_matrix).m);
+            .setMat4(render::Uniform::UViewProj, base.mul(arm_matrix).m);
         draw_map_pass(&mut arm, app_state.textures.char);
     }
 
-    let board_matrix = render::map_render::boardMatrix(swing);
+    let board_matrix = render::map_render::board_matrix(swing);
     let board_shade = render::item_lighting::shade(render::item_lighting::normalized(
         render::item_lighting::turned(
-            render::item_lighting::orientOf(lit.mul(board_matrix)),
-            render::map_render::board_normal,
+            render::item_lighting::orient_of(lit.mul(board_matrix)),
+            render::map_render::BOARD_NORMAL,
         ),
     ));
     let board_tint = (brightness * board_shade).min(1.0);
     app_state.shader.setVec4(
-        render::Uniform::u_tint,
+        render::Uniform::UTint,
         [board_tint, board_tint, board_tint, 1.0],
     );
     app_state
         .shader
-        .setMat4(render::Uniform::u_view_proj, base.mul(board_matrix).m);
+        .setMat4(render::Uniform::UViewProj, base.mul(board_matrix).m);
     gl::Disable(gl::CULL_FACE);
 
     let mut background: render::MeshBuilder = render::MeshBuilder::default();
-    render::map_render::appendBackground(&mut background, app_state.frame)?;
+    render::map_render::append_background(&mut background);
     draw_map_pass(&mut background, app_state.textures.map_background);
 
     app_state
         .map_surface
         .upload(&data.colors, app_state.settings.anaglyph);
     let mut face: render::MeshBuilder = render::MeshBuilder::default();
-    render::map_render::appendFace(&mut face, app_state.frame)?;
+    render::map_render::append_face(&mut face);
     gl::Enable(gl::BLEND);
     gl::BlendFunc(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA);
-    app_state.shader.setInt(render::Uniform::u_alpha_test, 0);
+    app_state.shader.setInt(render::Uniform::UAlphaTest, 0);
     draw_map_pass(&mut face, app_state.map_surface);
-    app_state.shader.setInt(render::Uniform::u_alpha_test, 1);
+    app_state.shader.setInt(render::Uniform::UAlphaTest, 1);
     gl::Disable(gl::BLEND);
 
     let mut markers: render::MeshBuilder = render::MeshBuilder::default();
-    render::map_render::appendMarkers(&mut markers, app_state.frame, &data.markers)?;
+    render::map_render::append_markers(&mut markers, &data.markers);
     draw_map_pass(&mut markers, app_state.textures.map_icons);
 
     let mut label: render::MeshBuilder = render::MeshBuilder::default();
@@ -13476,7 +13083,7 @@ fn draw_held_item(app_state: &mut AppState, proj: Mat4, partial: f32) -> Result<
             return draw_held_map(app_state, proj, partial, shown);
         }
     }
-    let shape = render::held_item::heldShape(app_state.equip.shown);
+    let shape = render::held_item::held_shape(app_state.equip.shown);
 
     let placed = render::anaglyph::view(
         app_state.anaglyph_pass,
@@ -13486,74 +13093,71 @@ fn draw_held_item(app_state: &mut AppState, proj: Mat4, partial: f32) -> Result<
     let mut transform = proj.mul(placed);
     match shape {
         Some(held) => {
-            let mut held_matrix = render::held_item::handMatrix(swing, equipped);
-            if render::held_item::turnsAroundInHand(app_state.equip.shown) {
+            let mut held_matrix = render::held_item::hand_matrix(swing, equipped);
+            if render::held_item::turns_around_in_hand(app_state.equip.shown) {
                 held_matrix = held_matrix.mul(Mat4::rotation_y(std::f32::consts::PI));
             }
             transform = transform.mul(held_matrix);
             let material = render::item_lighting::material(brightness, [1.0, 1.0, 1.0]);
             match held {
-                render::held_item::HeldShape::cube(id) => {
-                    render::held_item::appendBlock(
+                render::held_item::Held::Cube(id) => {
+                    render::held_item::append_block(
                         &mut mesh,
-                        app_state.frame,
                         id,
-                        render::held_item::AppendOptions {
-                            orient: render::item_lighting::orientOf(lamps.mul(held_matrix)),
+                        render::item_lighting::Lit {
+                            orient: render::item_lighting::orient_of(lamps.mul(held_matrix)),
                             material,
                         },
-                    )?
+                    );
                 }
-                render::held_item::HeldShape::sprite(sprite) => {
-                    let sprite_matrix = render::held_item::spriteMatrix();
-                    render::held_item::appendSprite(
+                render::held_item::Held::Sprite { tile, .. } => {
+                    let sprite_matrix = render::held_item::sprite_matrix();
+                    render::held_item::append_sprite(
                         &mut mesh,
-                        app_state.frame,
-                        sprite.tile,
-                        render::held_item::AppendOptions {
-                            orient: render::item_lighting::orientOf(
+                        tile,
+                        render::item_lighting::Lit {
+                            orient: render::item_lighting::orient_of(
                                 lamps.mul(held_matrix).mul(sprite_matrix),
                             ),
                             material,
                         },
-                    )?;
+                    );
                     transform = transform.mul(sprite_matrix);
                 }
             }
         }
         None => {
-            let arm_matrix = render::held_item::armMatrix(swing, equipped);
+            let arm_matrix = render::held_item::arm_matrix(swing, equipped);
             transform = transform.mul(arm_matrix);
-            render::held_item::appendArm(
+            render::held_item::append_arm(
                 &mut mesh,
-                app_state.frame,
                 brightness,
-                render::item_lighting::orientOf(lamps.mul(arm_matrix)),
-            )?;
+                render::item_lighting::orient_of(lamps.mul(arm_matrix)),
+            );
         }
     }
 
     gl::Clear(gl::DEPTH_BUFFER_BIT);
     app_state
         .shader
-        .setMat4(render::Uniform::u_view_proj, transform.m);
+        .setMat4(render::Uniform::UViewProj, transform.m);
     app_state
         .shader
-        .setVec3(render::Uniform::u_model_offset, [0.0, 0.0, 0.0]);
-    app_state.shader.setInt(render::Uniform::u_fog_enabled, 0);
-    app_state.shader.setInt(render::Uniform::u_alpha_test, 1);
-    app_state.shader.setInt(render::Uniform::u_textured, 1);
+        .setVec3(render::Uniform::UModelOffset, [0.0, 0.0, 0.0]);
+    app_state.shader.setInt(render::Uniform::UFogEnabled, 0);
+    app_state.shader.setInt(render::Uniform::UAlphaTest, 1);
+    app_state.shader.setInt(render::Uniform::UTextured, 1);
     app_state
         .shader
-        .setVec4(render::Uniform::u_tint, [1.0, 1.0, 1.0, 1.0]);
+        .setVec4(render::Uniform::UTint, [1.0, 1.0, 1.0, 1.0]);
     gl::ActiveTexture(gl::TEXTURE0);
-    app_state.shader.setInt(render::Uniform::u_atlas, 0);
+    app_state.shader.setInt(render::Uniform::UAtlas, 0);
     match shape {
         Some(held) => match held {
-            render::held_item::HeldShape::cube(_) => app_state.textures.terrain.bind(),
-            render::held_item::HeldShape::sprite(sprite) => match sprite.atlas {
-                render::held_item::SpriteAtlas::terrain => app_state.textures.terrain.bind(),
-                render::held_item::SpriteAtlas::items => app_state.textures.items.bind(),
+            render::held_item::Held::Cube(_) => app_state.textures.terrain.bind(),
+            render::held_item::Held::Sprite { atlas, .. } => match atlas {
+                render::held_item::Atlas::Terrain => app_state.textures.terrain.bind(),
+                render::held_item::Atlas::Items => app_state.textures.items.bind(),
             },
         },
         None => app_state.textures.char.bind(),
@@ -13579,19 +13183,19 @@ fn draw_primed_tnt_flash(app_state: &mut AppState, origin: Vec3, partial: f32) -
         return Ok(());
     }
 
-    app_state.shader.setInt(render::Uniform::u_textured, 0);
-    app_state.shader.setInt(render::Uniform::u_alpha_test, 0);
+    app_state.shader.setInt(render::Uniform::UTextured, 0);
+    app_state.shader.setInt(render::Uniform::UAlphaTest, 0);
     app_state
         .shader
-        .setVec4(render::Uniform::u_tint, [1.0, 1.0, 1.0, 1.0]);
+        .setVec4(render::Uniform::UTint, [1.0, 1.0, 1.0, 1.0]);
     gl::Enable(gl::BLEND);
     gl::BlendFunc(gl::SRC_ALPHA, gl::DST_ALPHA);
 
     draw_entity_mesh(&mesh);
 
     gl::Disable(gl::BLEND);
-    app_state.shader.setInt(render::Uniform::u_textured, 1);
-    app_state.shader.setInt(render::Uniform::u_alpha_test, 1);
+    app_state.shader.setInt(render::Uniform::UTextured, 1);
+    app_state.shader.setInt(render::Uniform::UAlphaTest, 1);
     Ok(())
 }
 
@@ -13606,7 +13210,7 @@ fn draw_lightning(app_state: &mut AppState, view_proj: Mat4, origin: Vec3) -> Re
         if !bolt.is_visible() {
             continue;
         }
-        render::lightning::append(&mut mesh, app_state.frame, bolt.base.position, 0)?;
+        render::lightning::append(&mut mesh, bolt.base.position, 0);
     }
     if mesh.vertices.is_empty() {
         return Ok(());
@@ -13614,12 +13218,12 @@ fn draw_lightning(app_state: &mut AppState, view_proj: Mat4, origin: Vec3) -> Re
 
     app_state
         .shader
-        .setMat4(render::Uniform::u_view_proj, view_proj.m);
-    app_state.shader.setInt(render::Uniform::u_textured, 0);
-    app_state.shader.setInt(render::Uniform::u_alpha_test, 0);
+        .setMat4(render::Uniform::UViewProj, view_proj.m);
+    app_state.shader.setInt(render::Uniform::UTextured, 0);
+    app_state.shader.setInt(render::Uniform::UAlphaTest, 0);
     app_state
         .shader
-        .setVec4(render::Uniform::u_tint, [1.0, 1.0, 1.0, 1.0]);
+        .setVec4(render::Uniform::UTint, [1.0, 1.0, 1.0, 1.0]);
     gl::Enable(gl::BLEND);
     gl::BlendFunc(gl::SRC_ALPHA, gl::ONE);
     gl::Disable(gl::CULL_FACE);
@@ -13631,8 +13235,8 @@ fn draw_lightning(app_state: &mut AppState, view_proj: Mat4, origin: Vec3) -> Re
 
     gl::DepthMask(gl::TRUE);
     gl::Disable(gl::BLEND);
-    app_state.shader.setInt(render::Uniform::u_textured, 1);
-    app_state.shader.setInt(render::Uniform::u_alpha_test, 1);
+    app_state.shader.setInt(render::Uniform::UTextured, 1);
+    app_state.shader.setInt(render::Uniform::UAlphaTest, 1);
     app_state.textures.terrain.bind();
     Ok(())
 }
@@ -13664,11 +13268,11 @@ fn draw_weather(
 
     app_state
         .shader
-        .setMat4(render::Uniform::u_view_proj, view_proj.m);
-    app_state.shader.setInt(render::Uniform::u_alpha_test, 1);
+        .setMat4(render::Uniform::UViewProj, view_proj.m);
+    app_state.shader.setInt(render::Uniform::UAlphaTest, 1);
     app_state
         .shader
-        .setFloat(render::Uniform::u_alpha_cutoff, render::weather::alpha_cutoff);
+        .setFloat(render::Uniform::UAlphaCutoff, render::weather::ALPHA_CUTOFF);
     gl::Enable(gl::BLEND);
     gl::BlendFunc(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA);
     gl::Disable(gl::CULL_FACE);
@@ -13678,20 +13282,20 @@ fn draw_weather(
         view,
         origin,
         &app_state.textures.snow,
-        render::weather::appendSnow,
+        render::weather::append_snow,
     )?;
     draw_weather_layer(
         app_state,
         view,
         origin,
         &app_state.textures.rain,
-        render::weather::appendRain,
+        render::weather::append_rain,
     )?;
 
     gl::Disable(gl::BLEND);
     app_state
         .shader
-        .setFloat(render::Uniform::u_alpha_cutoff, render::Shader::default_alpha_cutoff);
+        .setFloat(render::Uniform::UAlphaCutoff, render::Shader::default_alpha_cutoff);
     app_state.textures.terrain.bind();
     Ok(())
 }
@@ -13701,11 +13305,11 @@ fn draw_weather_layer(
     view: render::weather::View<'_>,
     origin: Vec3,
     atlas: &render::Atlas,
-    append: fn(&mut render::MeshBuilder, Gpa, render::weather::View<'_>) -> Result<()>,
+    append: fn(&mut render::MeshBuilder, render::weather::View<'_>),
 ) -> Result<()> {
     let mut mesh: render::MeshBuilder = render::MeshBuilder::at(origin);
 
-    append(&mut mesh, app_state.frame, view)?;
+    append(&mut mesh, view);
     if mesh.vertices.is_empty() {
         return Ok(());
     }
@@ -13757,8 +13361,8 @@ fn draw_clouds(app_state: &mut AppState, proj: Mat4, partial: f32) -> Result<()>
             gpa: app_state.frame,
             view_proj: proj.mul(rotation),
             eye,
-            scroll: (ticks + partial as f64) * render::sky::cloud_scroll_per_tick,
-            color: render::sky::cloudColor(angle),
+            scroll: (ticks + partial as f64) * render::sky::CLOUD_SCROLL_PER_TICK,
+            color: render::sky::cloud_color(angle as f32),
         },
         app_state.settings.fancy_graphics,
         app_state.anaglyph_pass,
@@ -13777,7 +13381,7 @@ fn weathered_sky(
     partial: f32,
 ) -> render::sky::Color {
     let flash = app_state.level.world_map.weather.flash as f32 - partial;
-    render::sky::weatheredSkyColor(
+    render::sky::weathered_sky_color(
         color,
         app_state.level.world_map.weather.rain_strength(partial),
         app_state.level.world_map.weather.thunder_strength(partial),
@@ -13821,7 +13425,8 @@ fn draw_sky(
         },
     );
 
-    let sky_color = weathered_sky(app_state, render::sky::skyColor(temperature, angle), partial);
+    let sky_color =
+        weathered_sky(app_state, render::sky::sky_color(temperature, angle as f32), partial);
     app_state.sky.draw(render::SkyDrawOptions {
         shader: app_state.shader,
         textures: app_state.textures,
@@ -13831,7 +13436,7 @@ fn draw_sky(
         celestial_angle: angle,
         sky_color,
         fog_color: horizon,
-        far_plane_distance: render::sky::farPlaneDistance(render_distance),
+        far_plane_distance: render::sky::far_plane_distance(render_distance as u8),
         fog_density: camera_fog_density(app_state),
         pass: app_state.anaglyph_pass,
     })
@@ -13852,16 +13457,15 @@ fn draw_breaking_crack(app_state: &mut AppState, origin: Vec3) -> Result<()> {
     }
 
     let mut mesh: render::MeshBuilder = render::MeshBuilder::at(origin);
-    render::selection::appendCrack(
+    render::selection::append_crack(
         &mut mesh,
-        app_state.frame,
         &app_state.level.world_map,
-        &app_state.colorizer,
+        app_state.colorizer.clone(),
         id,
         app_state.level.world_map.getBlockMetadata(digging.pos),
         digging.pos,
         digging.progress,
-    )?;
+    );
 
     gl::Enable(gl::BLEND);
     gl::BlendFunc(gl::DST_COLOR, gl::SRC_COLOR);
@@ -13907,15 +13511,15 @@ fn draw_fish_lines(app_state: &mut AppState, origin: Vec3, partial: f32) -> Resu
     }
 
     gl::LineWidth(2.0);
-    app_state.shader.setInt(render::Uniform::u_textured, 0);
-    app_state.shader.setInt(render::Uniform::u_alpha_test, 0);
+    app_state.shader.setInt(render::Uniform::UTextured, 0);
+    app_state.shader.setInt(render::Uniform::UAlphaTest, 0);
 
     let mut gpu = render::GpuMesh::uploadLines(&mesh);
     gpu.draw();
     gpu.deinit();
 
-    app_state.shader.setInt(render::Uniform::u_alpha_test, 1);
-    app_state.shader.setInt(render::Uniform::u_textured, 1);
+    app_state.shader.setInt(render::Uniform::UAlphaTest, 1);
+    app_state.shader.setInt(render::Uniform::UTextured, 1);
     gl::LineWidth(1.0);
     Ok(())
 }
@@ -13928,27 +13532,26 @@ fn draw_selection_outline(app_state: &mut AppState, origin: Vec3) -> Result<()> 
 
     let mut mesh: render::MeshBuilder = render::MeshBuilder::at(origin);
     let id = app_state.level.world_map.getBlock(hit.pos);
-    render::selection::appendOutline(
+    render::selection::append_outline(
         &mut mesh,
-        app_state.frame,
         id,
         app_state.level.world_map.getBlockMetadata(hit.pos),
         hit.pos,
-    )?;
+    );
 
     gl::Enable(gl::BLEND);
     gl::BlendFunc(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA);
     gl::DepthMask(gl::FALSE);
     gl::LineWidth(2.0);
-    app_state.shader.setInt(render::Uniform::u_textured, 0);
-    app_state.shader.setInt(render::Uniform::u_alpha_test, 0);
+    app_state.shader.setInt(render::Uniform::UTextured, 0);
+    app_state.shader.setInt(render::Uniform::UAlphaTest, 0);
 
     let mut gpu = render::GpuMesh::uploadLines(&mesh);
     gpu.draw();
     gpu.deinit();
 
-    app_state.shader.setInt(render::Uniform::u_alpha_test, 1);
-    app_state.shader.setInt(render::Uniform::u_textured, 1);
+    app_state.shader.setInt(render::Uniform::UAlphaTest, 1);
+    app_state.shader.setInt(render::Uniform::UTextured, 1);
     gl::LineWidth(1.0);
     gl::DepthMask(gl::TRUE);
     gl::Disable(gl::BLEND);
@@ -14074,14 +13677,14 @@ pub fn iterate(app_state: &mut AppState) -> Result<sdl3::AppResult> {
     if app_state.settings.anaglyph && app_state.screen == Screen::playing {
         for eye in 0..2 {
             app_state.anaglyph_pass = Some(eye as u8);
-            render::anaglyph::beginPass(app_state.anaglyph_pass);
+            gl::with(|gl| render::anaglyph::begin_pass(gl, app_state.anaglyph_pass));
             gl::Clear(gl::COLOR_BUFFER_BIT | gl::DEPTH_BUFFER_BIT);
             render_world(app_state, horizon)?;
         }
         app_state.anaglyph_pass = None;
-        render::anaglyph::endPasses();
+        gl::with(render::anaglyph::end_passes);
     } else {
-        render::anaglyph::beginPass(None);
+        gl::with(|gl| render::anaglyph::begin_pass(gl, None));
         gl::Clear(gl::COLOR_BUFFER_BIT | gl::DEPTH_BUFFER_BIT);
         if app_state.screen == Screen::playing {
             render_world(app_state, horizon)?;
@@ -14092,9 +13695,9 @@ pub fn iterate(app_state: &mut AppState) -> Result<sdl3::AppResult> {
     let backdrop: render::screen::options::Backdrop = if app_state.options_parent
         == OptionsParent::pause
     {
-        render::gui::Backdrop::veil
+        render::gui::Backdrop::Veil
     } else {
-        render::gui::Backdrop::dirt
+        render::gui::Backdrop::Dirt
     };
 
     if app_state.screen == Screen::playing {
@@ -14227,7 +13830,7 @@ pub fn iterate(app_state: &mut AppState) -> Result<sdl3::AppResult> {
             app_state.pack_scroll,
         );
         let selected =
-            render::texture_pack::indexOf(&app_state.packs, app_state.settings.skin.text());
+            render::texture_pack::index_of(&app_state.packs, app_state.settings.skin.text());
         render::screen::texture_packs::draw(
             ui,
             &app_state.packs,
@@ -14314,7 +13917,7 @@ pub fn iterate(app_state: &mut AppState) -> Result<sdl3::AppResult> {
     } else if app_state.inventory_open {
         render::screen::inventory::draw(
             ui,
-            render::mob_model::biped,
+            render::mob_model::BIPED,
             &app_state.player.inventory,
             app_state.crafting_grid,
             app_state.held_stack,
@@ -14360,7 +13963,7 @@ fn type_text(app_state: &mut AppState, text: &[u8]) {
     if let Some(open) = app_state.sign_edit {
         if let Some(state) = edited_sign(app_state) {
             for &c in text {
-                if !render::chat::isAllowed(c) {
+                if !render::chat::is_allowed(c) {
                     continue;
                 }
                 state.append(open.line, c);
@@ -14457,10 +14060,10 @@ fn touch_slot(app_state: &mut AppState, id: u64) -> Option<&mut Touch> {
 fn apply_move(app_state: &mut AppState, move_: Option<[f32; 2]>) {
     app_state.touch_move = move_;
     let value = move_.unwrap_or([0.0, 0.0]);
-    app_state.keys.forward = value[1] <= -render::touch::dead_zone;
-    app_state.keys.back = value[1] >= render::touch::dead_zone;
-    app_state.keys.left = value[0] <= -render::touch::dead_zone;
-    app_state.keys.right = value[0] >= render::touch::dead_zone;
+    app_state.keys.forward = value[1] <= -render::touch::DEAD_ZONE;
+    app_state.keys.back = value[1] >= render::touch::DEAD_ZONE;
+    app_state.keys.left = value[0] <= -render::touch::DEAD_ZONE;
+    app_state.keys.right = value[0] >= render::touch::DEAD_ZONE;
 }
 
 fn touch_move_at(
@@ -14469,10 +14072,10 @@ fn touch_move_at(
     gy: f32,
     res: render::gui::Scaled,
 ) -> [f32; 2] {
-    render::touch::moveAt(
+    render::touch::move_at(
         gx,
         gy,
-        app_state.settings.touch_scheme,
+        render::touch::scheme(app_state.settings.touch_scheme),
         app_state.touch_origin,
         res,
     )
@@ -14518,41 +14121,41 @@ fn touch_down(app_state: &mut AppState, finger: sdl3::events::TouchFinger) -> Re
     let gx = finger.x * res.width;
     let gy = finger.y * res.height;
 
-    if let Some(control) = render::touch::controlAt(
+    if let Some(control) = render::touch::control_at(
         gx,
         gy,
-        app_state.settings.touch_scheme,
-        app_state.settings.touch_buttons,
+        render::touch::scheme(app_state.settings.touch_scheme),
+        render::touch::buttons(app_state.settings.touch_buttons),
         res,
     ) {
         match control {
-            render::touch::Control::r#move => {
+            render::touch::Control::Move => {
                 app_state.touch_origin = Some([gx, gy]);
                 let move_ = touch_move_at(app_state, gx, gy, res);
                 apply_move(app_state, Some(move_));
             }
-            render::touch::Control::jump => app_state.keys.jump = true,
-            render::touch::Control::sneak => app_state.keys.sneak = true,
-            render::touch::Control::attack => {
+            render::touch::Control::Jump => app_state.keys.jump = true,
+            render::touch::Control::Sneak => app_state.keys.sneak = true,
+            render::touch::Control::Attack => {
                 app_state.mouse_left_down = true;
                 app_state.last_held_swing_tick = app_state.level.tick_count;
                 click_left(app_state)?;
             }
-            render::touch::Control::interact => touch_interact(app_state)?,
-            render::touch::Control::drop => drop_selected_item(app_state)?,
-            render::touch::Control::perspective => {
+            render::touch::Control::Interact => touch_interact(app_state)?,
+            render::touch::Control::Drop => drop_selected_item(app_state)?,
+            render::touch::Control::Perspective => {
                 app_state.third_person = !app_state.third_person
             }
-            render::touch::Control::debug => app_state.show_debug = !app_state.show_debug,
-            render::touch::Control::inventory => {
+            render::touch::Control::Debug => app_state.show_debug = !app_state.show_debug,
+            render::touch::Control::Inventory => {
                 release_touches(app_state);
                 return toggle_inventory(app_state);
             }
-            render::touch::Control::menu => {
+            render::touch::Control::Menu => {
                 release_touches(app_state);
                 return toggle_pause(app_state);
             }
-            render::touch::Control::chat => {
+            render::touch::Control::Chat => {
                 release_touches(app_state);
                 return open_chat(app_state);
             }
@@ -14563,7 +14166,7 @@ fn touch_down(app_state: &mut AppState, finger: sdl3::events::TouchFinger) -> Re
         };
         *slot = Touch {
             id: finger.finger_id as u64,
-            role: if control == render::touch::Control::r#move {
+            role: if control == render::touch::Control::Move {
                 TouchRole::r#move
             } else {
                 TouchRole::button
@@ -14667,9 +14270,9 @@ fn touch_up(app_state: &mut AppState, finger: sdl3::events::TouchFinger) -> Resu
             apply_move(app_state, None);
         }
         TouchRole::button => match control {
-            render::touch::Control::jump => app_state.keys.jump = false,
-            render::touch::Control::sneak => app_state.keys.sneak = false,
-            render::touch::Control::attack => {
+            render::touch::Control::Jump => app_state.keys.jump = false,
+            render::touch::Control::Sneak => app_state.keys.sneak = false,
+            render::touch::Control::Attack => {
                 app_state.mouse_left_down = touch_attacking(app_state);
                 if !app_state.mouse_left_down {
                     app_state.missed_click_cooldown = 0;
@@ -14692,13 +14295,13 @@ fn touch_up(app_state: &mut AppState, finger: sdl3::events::TouchFinger) -> Resu
 }
 
 fn touch_held(app_state: &AppState) -> render::touch::Held {
-    let mut held: render::touch::Held = render::touch::Held::empty();
+    let mut held: render::touch::Held = render::touch::Held::EMPTY;
     for touch in &app_state.touches {
         if touch.role == TouchRole::button {
             held.insert(touch.control);
         }
         if touch.role == TouchRole::world && touch.digging {
-            held.insert(render::touch::Control::attack);
+            held.insert(render::touch::Control::Attack);
         }
     }
     held
@@ -14709,7 +14312,7 @@ fn touch_attacking(app_state: &AppState) -> bool {
         if touch.role == TouchRole::world && touch.digging {
             return true;
         }
-        if touch.role == TouchRole::button && touch.control == render::touch::Control::attack {
+        if touch.role == TouchRole::button && touch.control == render::touch::Control::Attack {
             return true;
         }
     }
@@ -15769,7 +15372,7 @@ pub fn quit(app_state: Option<&mut AppState>, _result: sdl3::AppResult) {
             let _ = device;
         }
         state.sky.deinit();
-        state.colorizer.deinit(state.gpa);
+        let _ = std::mem::replace(&mut state.colorizer, render::UNTINTED).deinit();
         state.shader.deinit();
         state.textures.deinit();
         if let Some(icon) = state.github_icon {
