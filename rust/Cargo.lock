@@ -1427,6 +1427,7 @@ dependencies = [
  "rosebed-commands",
  "rosebed-core",
  "rosebed-entity",
+ "rosebed-entity-fx",
  "rosebed-game-physics",
  "rosebed-inventory",
  "rosebed-item",
