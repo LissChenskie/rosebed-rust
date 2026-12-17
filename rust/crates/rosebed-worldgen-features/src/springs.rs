@@ -95,7 +95,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs fluid.zig spreading: the World shim only places blocks, so the spring does not flow"]
     fn a_water_spring_has_already_run_its_course_when_generation_returns() {
         let mut w = stone_world_with_opening(9, 8);
         for y in 30..35 {
@@ -110,7 +109,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs fluid.zig spreading: the World shim only places blocks, so the spring does not flow"]
     fn a_lava_spring_has_already_run_its_course_when_generation_returns() {
         let mut w = stone_world_with_opening(9, 8);
         for y in 30..35 {

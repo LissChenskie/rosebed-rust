@@ -398,7 +398,7 @@ mod tests {
 
     #[test]
     fn carving_a_chunk_doesnt_crash_and_can_remove_some_solid_blocks() {
-        let mut chunk = Chunk::new(0, 0);
+        let mut chunk = Chunk::init(0, 0);
         for x in 0..16u32 {
             for z in 0..16u32 {
                 for y in 0..80u32 {
@@ -436,7 +436,7 @@ mod tests {
 
     #[test]
     fn hell_caves_eat_netherrack_and_never_leave_a_lava_floor_behind() {
-        let mut chunk = Chunk::new(0, 0);
+        let mut chunk = Chunk::init(0, 0);
         for x in 0..16u32 {
             for z in 0..16u32 {
                 for y in 1..120u32 {
@@ -464,8 +464,8 @@ mod tests {
 
     #[test]
     fn the_overworld_carver_leaves_netherrack_alone_and_the_hell_carver_leaves_stone_alone() {
-        let mut netherrack_chunk = Chunk::new(0, 0);
-        let mut stone_chunk = Chunk::new(0, 0);
+        let mut netherrack_chunk = Chunk::init(0, 0);
+        let mut stone_chunk = Chunk::init(0, 0);
         for x in 0..16u32 {
             for z in 0..16u32 {
                 for y in 1..120u32 {
@@ -490,8 +490,8 @@ mod tests {
 
     #[test]
     fn the_same_seed_and_chunk_position_carve_identical_caves() {
-        let mut chunk_a = Chunk::new(2, -1);
-        let mut chunk_b = Chunk::new(2, -1);
+        let mut chunk_a = Chunk::init(2, -1);
+        let mut chunk_b = Chunk::init(2, -1);
         for x in 0..16u32 {
             for z in 0..16u32 {
                 for y in 0..100u32 {

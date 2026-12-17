@@ -1,11 +1,13 @@
 //! Port of `src/world/gen/dungeons.zig`.
 
-use rosebed_block::block::{Block, Id, Stack};
-use rosebed_block::item::Item;
+use rosebed_block::block::Block;
 use rosebed_core::world::block_pos::BlockPos;
 use rosebed_core::world::java_random::JavaRandom;
+use rosebed_entity_nbt::entity_nbt;
+use rosebed_item::item::Item;
+use rosebed_tiles::shims::block::{Id, Stack};
 
-use crate::shim::{SLOT_COUNT, World, ZOMBIE_ID};
+use crate::shim::{SLOT_COUNT, World};
 
 const ROOM_HEIGHT: i32 = 3;
 
@@ -115,29 +117,13 @@ pub fn generate(world_map: &mut World, rand: &mut JavaRandom, pos: BlockPos) -> 
     true
 }
 
-fn roll_spawner_mob(rand: &mut JavaRandom) -> &'static str {
+fn roll_spawner_mob(rand: &mut JavaRandom) -> &'static [u8] {
     match rand.next_int_bound(4) {
-        0 => crate::shim::SKELETON_ID,
-        1 | 2 => ZOMBIE_ID,
-        _ => crate::shim::SPIDER_ID,
+        0 => entity_nbt::skeleton_id,
+        1 | 2 => entity_nbt::zombie_id,
+        _ => entity_nbt::spider_id,
     }
 }
-
-// PORT-STUB: the loot items `dungeons.zig` names, rebuilt from the numeric ids
-// in `src/world/item.zig`. The rosebed-block item module only carries the ids
-// `block.zig` needs, so the rest are defined here.
-const SADDLE: Item = Item::from_numeric(329);
-const INGOT_IRON: Item = Item::from_numeric(265);
-const BREAD: Item = Item::from_numeric(297);
-const WHEAT: Item = Item::from_numeric(296);
-const GUNPOWDER: Item = Item::from_numeric(289);
-const STRING: Item = Item::from_numeric(287);
-const BUCKET: Item = Item::from_numeric(325);
-const APPLE_GOLD: Item = Item::from_numeric(322);
-const REDSTONE: Item = Item::from_numeric(331);
-const RECORD_13: Item = Item::from_numeric(2256);
-const RECORD_CAT: Item = Item::from_numeric(2257);
-const DYE: Item = Item::from_numeric(351);
 
 fn some(rand: &mut JavaRandom, id: Id) -> Stack {
     Stack::new(id, (rand.next_int_bound(4) + 1) as u8)
@@ -149,23 +135,23 @@ fn one(id: Id) -> Stack {
 
 fn roll_loot_item(rand: &mut JavaRandom) -> Option<Stack> {
     match rand.next_int_bound(11) {
-        0 => Some(one(Id::Item(SADDLE))),
-        1 => Some(some(rand, Id::Item(INGOT_IRON))),
-        2 => Some(one(Id::Item(BREAD))),
-        3 => Some(some(rand, Id::Item(WHEAT))),
-        4 => Some(some(rand, Id::Item(GUNPOWDER))),
-        5 => Some(some(rand, Id::Item(STRING))),
-        6 => Some(one(Id::Item(BUCKET))),
+        0 => Some(one(Id::Item(Item::saddle))),
+        1 => Some(some(rand, Id::Item(Item::ingot_iron))),
+        2 => Some(one(Id::Item(Item::bread))),
+        3 => Some(some(rand, Id::Item(Item::wheat))),
+        4 => Some(some(rand, Id::Item(Item::gunpowder))),
+        5 => Some(some(rand, Id::Item(Item::string))),
+        6 => Some(one(Id::Item(Item::bucket))),
         7 => {
             if rand.next_int_bound(100) == 0 {
-                Some(one(Id::Item(APPLE_GOLD)))
+                Some(one(Id::Item(Item::apple_gold)))
             } else {
                 None
             }
         }
         8 => {
             if rand.next_int_bound(2) == 0 {
-                Some(some(rand, Id::Item(REDSTONE)))
+                Some(some(rand, Id::Item(Item::redstone)))
             } else {
                 None
             }
@@ -173,16 +159,16 @@ fn roll_loot_item(rand: &mut JavaRandom) -> Option<Stack> {
         9 => {
             if rand.next_int_bound(10) == 0 {
                 Some(one(Id::Item(if rand.next_int_bound(2) == 0 {
-                    RECORD_13
+                    Item::record_13
                 } else {
-                    RECORD_CAT
+                    Item::record_cat
                 })))
             } else {
                 None
             }
         }
         10 => Some(Stack {
-            id: Id::Item(DYE),
+            id: Id::Item(Item::dye),
             count: 1,
             meta: COCOA_BEANS_META,
         }),
@@ -257,18 +243,19 @@ mod tests {
                 panic!("loot rolled a block stack");
             };
             match item {
-                SADDLE => seen_saddle = true,
-                APPLE_GOLD => seen_apple = true,
-                RECORD_13 | RECORD_CAT => seen_record = true,
-                DYE => {
+                Item::saddle => seen_saddle = true,
+                Item::apple_gold => seen_apple = true,
+                Item::record_13 | Item::record_cat => seen_record = true,
+                Item::dye => {
                     assert_eq!(COCOA_BEANS_META, stack.meta);
                     seen_cocoa = true;
                 }
-                INGOT_IRON | WHEAT | GUNPOWDER | STRING | REDSTONE => {
+                Item::ingot_iron | Item::wheat | Item::gunpowder | Item::string
+                | Item::redstone => {
                     assert!(stack.count >= 1 && stack.count <= 4);
                     seen_stack = true;
                 }
-                BREAD | BUCKET => assert_eq!(1u8, stack.count),
+                Item::bread | Item::bucket => assert_eq!(1u8, stack.count),
                 _ => panic!("unexpected loot item"),
             }
         }

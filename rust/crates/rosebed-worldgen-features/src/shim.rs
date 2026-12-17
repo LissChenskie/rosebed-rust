@@ -1,57 +1,28 @@
-//! Minimal local shims for the `Chunk`, `World`, `light`, `chest`,
-//! `mob_spawner` and item APIs the ported modules use.
+//! Minimal local shims for the `World`, `light`, `mob_spawner` and item APIs
+//! the ported modules use.
 //!
-//! The full ports live elsewhere (or are being ported in parallel), so this
-//! module extracts only the pieces `caves.zig`, `lakes.zig`, `springs.zig` and
-//! `dungeons.zig` touch from their Zig dependencies.
+//! `Chunk`, `Chest` and the fluid simulation come from their real workspace
+//! ports (`rosebed-chunk`, `rosebed-tiles`, `rosebed-fluid`). The `World`,
+//! `light` and `MobSpawner` shims cannot: this crate sits below
+//! `rosebed-terrain` in the dependency graph, so depending on
+//! `rosebed-world`/`rosebed-light`/`rosebed-mobs` would be a cycle. Each
+//! remaining shim documents that reason.
 
 use std::collections::HashMap;
 
-use rosebed_block::block::{Block, Stack};
+use rosebed_block::block::Block;
 use rosebed_core::world::block_pos::BlockPos;
+use rosebed_core::world::java_random::JavaRandom;
 
-pub const WIDTH: usize = 16;
-pub const HEIGHT: usize = 128;
-pub const VOLUME: usize = WIDTH * HEIGHT * WIDTH;
+pub use rosebed_chunk::chunk::{Chunk, HEIGHT, VOLUME, WIDTH};
+pub use rosebed_tiles::chest::Chest;
 
-// PORT-STUB: minimal `Chunk`, extracted from `src/world/Chunk.zig`. Only the
-// block storage and accessors the ported modules use are included; metadata,
-// lighting, the height map and climate are left out.
-#[derive(Clone)]
-pub struct Chunk {
-    pub x: i32,
-    pub z: i32,
-    pub blocks: [Block; VOLUME],
-    pub modified: bool,
-}
+pub const SLOT_COUNT: usize = rosebed_tiles::chest::slot_count;
 
-impl Chunk {
-    pub fn new(x: i32, z: i32) -> Chunk {
-        Chunk {
-            x,
-            z,
-            blocks: [Block::air; VOLUME],
-            modified: false,
-        }
-    }
-
-    fn block_index(x: u32, y: u32, z: u32) -> usize {
-        ((x << 11) | (z << 7) | y) as usize
-    }
-
-    pub fn get_block(&self, x: u32, y: u32, z: u32) -> Block {
-        self.blocks[Self::block_index(x, y, z)]
-    }
-
-    pub fn set_block(&mut self, x: u32, y: u32, z: u32, id: Block) {
-        self.blocks[Self::block_index(x, y, z)] = id;
-        self.modified = true;
-    }
-}
-
-// PORT-STUB: minimal `World.ScheduledTick`, extracted from `src/world/World.zig`.
-// The ported code only observes the queue's length, so the payload is a
-// faithful but unprocessed record.
+// PORT-STUB kept: `rosebed-world` now ports `World.ScheduledTick`, but this
+// crate cannot depend on it: rosebed-world -> rosebed-light ->
+// rosebed-terrain -> rosebed-worldgen-features is a dependency cycle. The
+// payload mirrors the real record so callers can observe the queue.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ScheduledTick {
     pub pos: BlockPos,
@@ -59,10 +30,11 @@ pub struct ScheduledTick {
     pub time: i64,
 }
 
-// PORT-STUB: minimal `World`, extracted from `src/world/World.zig`. Chunks,
-// chests and mob spawners are plain maps; the scheduled-tick queue exists so
-// callers can observe it, but no tick processing is modelled.
-#[derive(Default)]
+// PORT-STUB kept: `rosebed-world` now ports `World`, but the same cycle
+// (through rosebed-light and rosebed-terrain) makes it unreachable from here.
+// This keeps only what the ported modules touch: real `rosebed-chunk` columns,
+// real `rosebed-tiles` chests, the fluid hooks `rosebed-fluid` needs, and the
+// scheduled-tick queue.
 pub struct World {
     chunks: HashMap<(i32, i32), Chunk>,
     chests: HashMap<BlockPos, Chest>,
@@ -70,6 +42,25 @@ pub struct World {
     pub scheduled: Vec<ScheduledTick>,
     pub scheduled_updates_are_immediate: bool,
     pub time: i64,
+    pub rand: JavaRandom,
+    pub changed: Vec<BlockPos>,
+    pub has_sky: bool,
+}
+
+impl Default for World {
+    fn default() -> World {
+        World {
+            chunks: HashMap::new(),
+            chests: HashMap::new(),
+            mob_spawners: HashMap::new(),
+            scheduled: Vec::new(),
+            scheduled_updates_are_immediate: false,
+            time: 0,
+            rand: JavaRandom::new(0),
+            changed: Vec::new(),
+            has_sky: true,
+        }
+    }
 }
 
 fn floor_div(value: i32, divisor: i32) -> i32 {
@@ -92,11 +83,15 @@ impl World {
     pub fn create_chunk(&mut self, chunk_x: i32, chunk_z: i32) -> &mut Chunk {
         self.chunks
             .entry((chunk_x, chunk_z))
-            .or_insert_with(|| Chunk::new(chunk_x, chunk_z))
+            .or_insert_with(|| Chunk::init(chunk_x, chunk_z))
     }
 
     pub fn get_chunk(&self, chunk_x: i32, chunk_z: i32) -> Option<&Chunk> {
         self.chunks.get(&(chunk_x, chunk_z))
+    }
+
+    pub fn get_chunk_mut(&mut self, chunk_x: i32, chunk_z: i32) -> Option<&mut Chunk> {
+        self.chunks.get_mut(&(chunk_x, chunk_z))
     }
 
     pub fn get_block(&self, pos: BlockPos) -> Block {
@@ -107,6 +102,20 @@ impl World {
             return Block::air;
         };
         chunk.get_block(
+            floor_mod(pos.x, WIDTH as i32) as u32,
+            pos.y as u32,
+            floor_mod(pos.z, WIDTH as i32) as u32,
+        )
+    }
+
+    pub fn get_block_metadata(&self, pos: BlockPos) -> u8 {
+        if pos.y < 0 || pos.y >= HEIGHT as i32 {
+            return 0;
+        }
+        let Some(chunk) = self.get_chunk(floor_div(pos.x, WIDTH as i32), floor_div(pos.z, WIDTH as i32)) else {
+            return 0;
+        };
+        chunk.get_block_metadata(
             floor_mod(pos.x, WIDTH as i32) as u32,
             pos.y as u32,
             floor_mod(pos.z, WIDTH as i32) as u32,
@@ -131,12 +140,204 @@ impl World {
         );
     }
 
-    // PORT-STUB: `World.setBlockWithNotify` runs the block-added hooks (fluid,
-    // redstone, falling blocks, ...) and neighbour notifications. None of
-    // those systems are ported here, so this only places the block; tests
-    // that need real fluid spreading are ignored with that reason.
+    pub fn set_block_metadata(&mut self, pos: BlockPos, value: u8) {
+        if pos.y < 0 || pos.y >= HEIGHT as i32 {
+            return;
+        }
+        let Some(chunk) = self
+            .chunks
+            .get_mut(&(floor_div(pos.x, WIDTH as i32), floor_div(pos.z, WIDTH as i32)))
+        else {
+            return;
+        };
+        chunk.set_block_metadata(
+            floor_mod(pos.x, WIDTH as i32) as u32,
+            pos.y as u32,
+            floor_mod(pos.z, WIDTH as i32) as u32,
+            value,
+        );
+    }
+
+    pub fn chunks_exist(
+        &self,
+        min_x: i32,
+        min_y: i32,
+        min_z: i32,
+        max_x: i32,
+        max_y: i32,
+        max_z: i32,
+    ) -> bool {
+        if max_y < 0 || min_y >= HEIGHT as i32 {
+            return false;
+        }
+        let width = WIDTH as i32;
+        let mut chunk_x = floor_div(min_x, width);
+        while chunk_x <= floor_div(max_x, width) {
+            let mut chunk_z = floor_div(min_z, width);
+            while chunk_z <= floor_div(max_z, width) {
+                if self.get_chunk(chunk_x, chunk_z).is_none() {
+                    return false;
+                }
+                chunk_z += 1;
+            }
+            chunk_x += 1;
+        }
+        true
+    }
+
+    /// From `World.setBlockWithNotify`.
     pub fn set_block_with_notify(&mut self, pos: BlockPos, id: Block) {
+        self.set_block_and_metadata_with_notify(pos, id, 0);
+    }
+
+    /// From `World.setBlockAndMetadataWithNotify`, carrying the block-added and
+    /// neighbour hooks that have a port here. The redstone, leaf-decay and
+    /// block-update hooks live in `rosebed-world` and are not reproduced; the
+    /// fluid hook is the real `rosebed-fluid` simulation, which is why the
+    /// spring tests run.
+    pub fn set_block_and_metadata_with_notify(&mut self, pos: BlockPos, id: Block, meta: u8) {
+        if pos.y < 0 || pos.y >= HEIGHT as i32 {
+            return;
+        }
+        if self
+            .get_chunk(floor_div(pos.x, WIDTH as i32), floor_div(pos.z, WIDTH as i32))
+            .is_none()
+        {
+            return;
+        }
         self.set_block(pos, id);
+        self.set_block_metadata(pos, meta);
+        self.on_block_added(pos, id);
+        self.notify_block_change(pos);
+    }
+
+    /// From `World.onBlockAdded`, reduced to the fluid hook.
+    fn on_block_added(&mut self, pos: BlockPos, id: Block) {
+        if id.is_liquid() {
+            rosebed_fluid::fluid::on_block_added(self, pos);
+        }
+    }
+
+    /// From `World.setBlockMetadataWithNotify`.
+    pub fn set_block_metadata_with_notify(&mut self, pos: BlockPos, meta: u8) {
+        if pos.y < 0 || pos.y >= HEIGHT as i32 {
+            return;
+        }
+        if self
+            .get_chunk(floor_div(pos.x, WIDTH as i32), floor_div(pos.z, WIDTH as i32))
+            .is_none()
+        {
+            return;
+        }
+        self.set_block_metadata(pos, meta);
+        self.notify_block_change(pos);
+    }
+
+    /// From `World.notifyBlockChange`.
+    pub fn notify_block_change(&mut self, pos: BlockPos) {
+        self.mark_changed(pos);
+        let id = self.get_block(pos);
+        self.notify_blocks_of_neighbor_change(pos, id);
+    }
+
+    /// From `World.notifyBlocksOfNeighborChange`, reduced to the fluid hook.
+    pub fn notify_blocks_of_neighbor_change(&mut self, pos: BlockPos, _source: Block) {
+        for offset in [
+            [-1, 0, 0],
+            [1, 0, 0],
+            [0, -1, 0],
+            [0, 1, 0],
+            [0, 0, -1],
+            [0, 0, 1],
+        ] {
+            let neighbour = pos.offset(offset[0], offset[1], offset[2]);
+            if self.get_block(neighbour).is_liquid() {
+                rosebed_fluid::fluid::on_neighbor_change(self, neighbour);
+            }
+        }
+    }
+
+    /// From `World.markChanged`; the renderer hook is not part of this shim.
+    pub fn mark_changed(&mut self, pos: BlockPos) {
+        self.changed.push(pos);
+    }
+
+    /// From `World.scheduleBlockUpdate`, reduced to the fluid branch: with
+    /// immediate updates on (as during spring generation) the tick runs now,
+    /// otherwise it is queued for [`World::tick_updates`].
+    pub fn schedule_block_update(&mut self, pos: BlockPos, id: Block, delay: u32) {
+        let radius = 8;
+        if !self.chunks_exist(
+            pos.x - radius,
+            pos.y - radius,
+            pos.z - radius,
+            pos.x + radius,
+            pos.y + radius,
+            pos.z + radius,
+        ) {
+            return;
+        }
+
+        if self.scheduled_updates_are_immediate {
+            if self.get_block(pos) != id {
+                return;
+            }
+            if id.is_liquid() {
+                rosebed_fluid::fluid::tick(self, pos);
+            }
+            return;
+        }
+
+        let entry = ScheduledTick {
+            pos,
+            id,
+            time: self.time + delay as i64,
+        };
+        if self
+            .scheduled
+            .iter()
+            .any(|queued| queued.pos == entry.pos && queued.id == entry.id)
+        {
+            return;
+        }
+        self.scheduled.push(entry);
+    }
+
+    /// From `World.tickUpdates`, reduced to the fluid entries this shim queues.
+    pub fn tick_updates(&mut self) {
+        self.scheduled.sort_unstable_by(|a, b| a.time.cmp(&b.time));
+
+        let mut count: usize = 0;
+        while count < self.scheduled.len() {
+            if self.scheduled[count].time > self.time {
+                break;
+            }
+            count += 1;
+        }
+        if count == 0 {
+            return;
+        }
+
+        let due: Vec<ScheduledTick> = self.scheduled.drain(..count).collect();
+        for entry in due {
+            let pos = entry.pos;
+            if !self.chunks_exist(
+                pos.x - 8,
+                pos.y - 8,
+                pos.z - 8,
+                pos.x + 8,
+                pos.y + 8,
+                pos.z + 8,
+            ) {
+                continue;
+            }
+            if self.get_block(pos) != entry.id {
+                continue;
+            }
+            if entry.id.is_liquid() {
+                rosebed_fluid::fluid::tick(self, pos);
+            }
+        }
     }
 
     pub fn add_chest(&mut self, pos: BlockPos) -> &mut Chest {
@@ -152,8 +353,68 @@ impl World {
     }
 }
 
-// PORT-STUB: `light.opacity` and `light.columnSkyLight`, extracted from
-// `src/world/light.zig`.
+impl rosebed_fluid::fluid::BlockView for World {
+    fn get_block(&self, pos: BlockPos) -> Block {
+        World::get_block(self, pos)
+    }
+
+    fn get_block_metadata(&self, pos: BlockPos) -> u8 {
+        World::get_block_metadata(self, pos)
+    }
+}
+
+impl rosebed_fluid::fluid::FluidWorld for World {
+    fn set_block(&mut self, pos: BlockPos, id: Block) {
+        World::set_block(self, pos, id);
+    }
+
+    fn set_block_metadata(&mut self, pos: BlockPos, value: u8) {
+        World::set_block_metadata(self, pos, value);
+    }
+
+    fn set_block_with_notify(&mut self, pos: BlockPos, id: Block) {
+        World::set_block_with_notify(self, pos, id);
+    }
+
+    fn set_block_and_metadata_with_notify(&mut self, pos: BlockPos, id: Block, meta: u8) {
+        World::set_block_and_metadata_with_notify(self, pos, id, meta);
+    }
+
+    fn set_block_metadata_with_notify(&mut self, pos: BlockPos, meta: u8) {
+        World::set_block_metadata_with_notify(self, pos, meta);
+    }
+
+    fn mark_changed(&mut self, pos: BlockPos) {
+        World::mark_changed(self, pos);
+    }
+
+    fn notify_blocks_of_neighbor_change(&mut self, pos: BlockPos, source: Block) {
+        World::notify_blocks_of_neighbor_change(self, pos, source);
+    }
+
+    fn schedule_block_update(&mut self, pos: BlockPos, id: Block, delay: u32) {
+        World::schedule_block_update(self, pos, id, delay);
+    }
+
+    /// The item-drop half of `flow_into` has no entity layer in this shim.
+    fn drop_block(&mut self, _pos: BlockPos, _stack: rosebed_block::block::Stack) {}
+
+    fn rand(&mut self) -> &mut JavaRandom {
+        &mut self.rand
+    }
+
+    fn has_sky(&self) -> bool {
+        self.has_sky
+    }
+
+    /// The sound sink lives in `rosebed-world`; there is none here.
+    fn play_fizz_at(&mut self, _pos: BlockPos) {}
+}
+
+// PORT-STUB kept: `rosebed-light` now ports `opacity` and `column_sky_light`,
+// but this crate cannot depend on it: rosebed-light -> rosebed-terrain ->
+// rosebed-worldgen-features is a dependency cycle. The two functions below
+// mirror the real implementations.
 pub mod light {
     use super::*;
 
@@ -187,28 +448,13 @@ pub mod light {
     }
 }
 
-// PORT-STUB: minimal `chest.Chest`, extracted from `src/world/chest.zig`.
-pub const SLOT_COUNT: usize = 27;
-
-#[derive(Clone, Default)]
-pub struct Chest {
-    pub items: [Option<Stack>; SLOT_COUNT],
-}
-
-impl Chest {
-    pub fn slot(&mut self, index: usize) -> &mut Option<Stack> {
-        &mut self.items[index]
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.items.iter().all(|maybe_stack| maybe_stack.is_none())
-    }
-}
-
-// PORT-STUB: minimal `mob_spawner.MobSpawner`, extracted from
-// `src/world/mob_spawner.zig`. Only the mob name is modelled.
+// PORT-STUB kept: `rosebed-world` ports `mob_spawner.MobSpawner` (and
+// `rosebed-mobs` re-exports it), but the same cycle through rosebed-light and
+// rosebed-terrain makes it unreachable here. This models only the mob name,
+// the field dungeon generation touches, using the real `rosebed-entity-nbt`
+// monster ids.
 pub const MAX_MOB_NAME: usize = 32;
-pub const DEFAULT_MOB: &str = "Pig";
+pub const DEFAULT_MOB: &[u8] = b"Pig";
 
 #[derive(Clone)]
 pub struct MobSpawner {
@@ -228,20 +474,13 @@ impl Default for MobSpawner {
 }
 
 impl MobSpawner {
-    pub fn mob_name(&self) -> &str {
-        std::str::from_utf8(&self.mob[..self.mob_length as usize]).unwrap_or("")
+    pub fn mob_name(&self) -> &[u8] {
+        &self.mob[..self.mob_length as usize]
     }
 
-    pub fn set_mob_name(&mut self, name: &str) {
-        let bytes = name.as_bytes();
-        let kept = bytes.len().min(MAX_MOB_NAME);
-        self.mob[..kept].copy_from_slice(&bytes[..kept]);
+    pub fn set_mob_name(&mut self, name: &[u8]) {
+        let kept = name.len().min(MAX_MOB_NAME);
+        self.mob[..kept].copy_from_slice(&name[..kept]);
         self.mob_length = kept as u8;
     }
 }
-
-// PORT-STUB: monster ids from `src/world/entity_nbt.zig`, used by the dungeon
-// spawner.
-pub const SKELETON_ID: &str = "Skeleton";
-pub const ZOMBIE_ID: &str = "Zombie";
-pub const SPIDER_ID: &str = "Spider";

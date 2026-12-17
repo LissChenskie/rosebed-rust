@@ -599,6 +599,7 @@ dependencies = [
  "rosebed-block",
  "rosebed-chunk",
  "rosebed-core",
+ "rosebed-fluid",
 ]
 
 [[package]]
@@ -815,14 +816,11 @@ dependencies = [
 name = "rosebed-entities-misc"
 version = "0.1.0"
 dependencies = [
+ "rosebed-assets",
  "rosebed-bed-tnt",
  "rosebed-block",
- "rosebed-chunk",
  "rosebed-core",
- "rosebed-entity",
  "rosebed-entity-nbt",
- "rosebed-game-physics",
- "rosebed-world",
 ]
 
 [[package]]
@@ -930,7 +928,12 @@ name = "rosebed-gameplay"
 version = "0.1.0"
 dependencies = [
  "rosebed-assets",
+ "rosebed-block",
+ "rosebed-chunk",
  "rosebed-core",
+ "rosebed-inventory",
+ "rosebed-item",
+ "rosebed-stats",
 ]
 
 [[package]]
@@ -1149,6 +1152,7 @@ dependencies = [
  "rosebed-chunk",
  "rosebed-core",
  "rosebed-entity",
+ "rosebed-entity-fx",
  "rosebed-entity-nbt",
  "rosebed-game-physics",
  "rosebed-item",
@@ -1157,6 +1161,7 @@ dependencies = [
  "rosebed-monster",
  "rosebed-pathfinder",
  "rosebed-player",
+ "rosebed-projectiles",
  "rosebed-world",
 ]
 
@@ -1586,6 +1591,7 @@ dependencies = [
  "rosebed-light",
  "rosebed-map",
  "rosebed-save",
+ "rosebed-tiles",
  "rosebed-worldgen",
 ]
 
