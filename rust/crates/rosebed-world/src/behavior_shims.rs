@@ -1,19 +1,19 @@
-//! PORT-STUB: stands in for the block-behavior modules `World.zig` calls into:
+//! Stands in for the block-behavior modules `World.zig` calls into:
 //! `block_update.zig`, `redstone.zig`, `fluid.zig`, `leaf_decay.zig`,
 //! `portal.zig`, `rail.zig` and `tnt.zig`.
 //!
-//! The real ports (`rosebed-block-update`, `rosebed-redstone`,
-//! `rosebed-block-behavior`, `rosebed-nether`, `rosebed-mobs`) each drive their
-//! own concrete `World` shim, not a shared trait this `World` could implement,
-//! so wiring them in would mean copying the whole world state in and out of
-//! each crate per call. `fluid` additionally cannot be used at all: the real
-//! `rosebed-fluid` crate depends on `rosebed-world`, so linking it back here
-//! would be a dependency cycle. `block_update.onNeighborChange` is kept
-//! faithful for the part World tests rely on (the registered
-//! `on_neighbor_change` hook, the early return when the hook replaces its own
-//! block, and the unsupported-block pop). Every other module here is a no-op:
-//! their logic lives in separate, much larger files that are being ported
-//! elsewhere.
+//! `fluid` is the real port: `rosebed-fluid` no longer depends on this crate,
+//! so its simulation is driven here through the `FluidWorld` trait this
+//! crate's `World` implements. The remaining real ports
+//! (`rosebed-block-update`, `rosebed-redstone`, `rosebed-block-behavior`,
+//! `rosebed-nether`, `rosebed-mobs`) each drive their own concrete `World`
+//! shim, not a shared trait this `World` could implement, so wiring them in
+//! would mean copying the whole world state in and out of each crate per call.
+//! `block_update.onNeighborChange` is kept faithful for the part World tests
+//! rely on (the registered `on_neighbor_change` hook, the early return when
+//! the hook replaces its own block, and the unsupported-block pop). Every
+//! other module here is a no-op: their logic lives in separate, much larger
+//! files that are being ported elsewhere.
 
 use rosebed_block::block::Block;
 use crate::world::World;
@@ -37,12 +37,87 @@ pub mod redstone {
 
 pub mod fluid {
     use super::*;
+    use rosebed_core::world::java_random::JavaRandom;
+    use rosebed_fluid::fluid as sim;
 
-    pub fn on_block_added(_world: &mut World, _pos: BlockPos) {}
+    impl sim::BlockView for World {
+        fn get_block(&self, pos: BlockPos) -> Block {
+            World::get_block(self, pos)
+        }
 
-    pub fn on_neighbor_change(_world: &mut World, _pos: BlockPos) {}
+        fn get_block_metadata(&self, pos: BlockPos) -> u8 {
+            World::get_block_metadata(self, pos)
+        }
+    }
 
-    pub fn tick(_world: &mut World, _pos: BlockPos) {}
+    impl sim::FluidWorld for World {
+        fn set_block(&mut self, pos: BlockPos, id: Block) {
+            World::set_block(self, pos, id);
+        }
+
+        fn set_block_metadata(&mut self, pos: BlockPos, value: u8) {
+            World::set_block_metadata(self, pos, value);
+        }
+
+        fn set_block_with_notify(&mut self, pos: BlockPos, id: Block) {
+            World::set_block_with_notify(self, pos, id);
+        }
+
+        fn set_block_and_metadata_with_notify(&mut self, pos: BlockPos, id: Block, meta: u8) {
+            World::set_block_and_metadata_with_notify(self, pos, id, meta);
+        }
+
+        fn set_block_metadata_with_notify(&mut self, pos: BlockPos, meta: u8) {
+            World::set_block_metadata_with_notify(self, pos, meta);
+        }
+
+        fn mark_changed(&mut self, pos: BlockPos) {
+            World::mark_changed(self, pos);
+        }
+
+        fn notify_blocks_of_neighbor_change(&mut self, pos: BlockPos, source: Block) {
+            World::notify_blocks_of_neighbor_change(self, pos, source);
+        }
+
+        fn schedule_block_update(&mut self, pos: BlockPos, id: Block, delay: u32) {
+            World::schedule_block_update(self, pos, id, delay);
+        }
+
+        fn drop_block(&mut self, pos: BlockPos, stack: rosebed_block::block::Stack) {
+            self.dropped.push(crate::world::DroppedBlock {
+                pos,
+                stack: crate::stack_shim::Stack {
+                    id: crate::stack_shim::Id::from_numeric(stack.id.numeric()),
+                    count: stack.count,
+                    meta: stack.meta,
+                },
+            });
+        }
+
+        fn rand(&mut self) -> &mut JavaRandom {
+            &mut self.rand
+        }
+
+        fn has_sky(&self) -> bool {
+            self.has_sky
+        }
+
+        fn play_fizz_at(&mut self, pos: BlockPos) {
+            World::play_fizz_at(self, pos);
+        }
+    }
+
+    pub fn on_block_added(world: &mut World, pos: BlockPos) {
+        sim::on_block_added(world, pos);
+    }
+
+    pub fn on_neighbor_change(world: &mut World, pos: BlockPos) {
+        sim::on_neighbor_change(world, pos);
+    }
+
+    pub fn tick(world: &mut World, pos: BlockPos) {
+        sim::tick(world, pos);
+    }
 }
 
 pub mod leaf_decay {

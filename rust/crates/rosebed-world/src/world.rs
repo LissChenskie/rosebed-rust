@@ -2681,6 +2681,30 @@ mod tests {
     }
 
     #[test]
+    fn a_water_source_spreads_through_the_real_fluid_simulation() {
+        let mut w = loaded_world();
+        for x in 0..16 {
+            for z in 0..16 {
+                w.set_block(pos(x, 4, z), Block::stone);
+            }
+        }
+
+        w.set_block_and_metadata_with_notify(pos(8, 5, 8), Block::flowing_water, 0);
+        for _ in 0..100 {
+            w.time += 1;
+            w.tick_updates();
+        }
+
+        assert_eq!(Block::stationary_water, w.get_block(pos(8, 5, 8)));
+        assert_eq!(0, w.get_block_metadata(pos(8, 5, 8)));
+        for offset in [[-1, 0], [1, 0], [0, -1], [0, 1]] {
+            let neighbour = pos(8 + offset[0], 5, 8 + offset[1]);
+            assert!(w.get_block(neighbour).is_liquid());
+            assert_eq!(1, w.get_block_metadata(neighbour));
+        }
+    }
+
+    #[test]
     fn day_and_night_follow_how_much_skylight_is_taken_away() {
         let mut w = World::new();
 

@@ -9,4 +9,3 @@ license = "GPL-3.0-only"
 rosebed-block = { path = "../rosebed-block" }
 rosebed-chunk = { path = "../rosebed-chunk" }
 rosebed-core = { path = "../rosebed-core" }
-rosebed-world = { path = "../rosebed-world" }

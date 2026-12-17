@@ -336,8 +336,11 @@ dependencies = [
 name = "rosebed-chunk-mesher"
 version = "0.1.0"
 dependencies = [
+ "rosebed-atlas",
  "rosebed-core",
  "rosebed-render-core",
+ "rosebed-render-gl",
+ "rosebed-weather-render",
 ]
 
 [[package]]
@@ -527,7 +530,6 @@ dependencies = [
  "rosebed-block",
  "rosebed-chunk",
  "rosebed-core",
- "rosebed-world",
 ]
 
 [[package]]
@@ -928,8 +930,18 @@ dependencies = [
 name = "rosebed-screens-misc"
 version = "0.1.0"
 dependencies = [
+ "rosebed-atlas",
  "rosebed-core",
+ "rosebed-font",
+ "rosebed-gl",
+ "rosebed-gui",
+ "rosebed-inventory",
  "rosebed-render-core",
+ "rosebed-screens-world",
+ "rosebed-sdl3",
+ "rosebed-settings",
+ "rosebed-stats",
+ "rosebed-textures",
 ]
 
 [[package]]
@@ -944,7 +956,12 @@ dependencies = [
 name = "rosebed-screens-world"
 version = "0.1.0"
 dependencies = [
+ "rosebed-atlas",
  "rosebed-core",
+ "rosebed-font",
+ "rosebed-render-core",
+ "rosebed-save",
+ "rosebed-sdl3",
 ]
 
 [[package]]
@@ -1046,7 +1063,9 @@ name = "rosebed-tiles"
 version = "0.1.0"
 dependencies = [
  "rosebed-assets",
+ "rosebed-block",
  "rosebed-core",
+ "rosebed-item",
 ]
 
 [[package]]
@@ -1112,6 +1131,7 @@ dependencies = [
  "rosebed-block",
  "rosebed-chunk",
  "rosebed-core",
+ "rosebed-fluid",
  "rosebed-item",
  "rosebed-light",
  "rosebed-map",

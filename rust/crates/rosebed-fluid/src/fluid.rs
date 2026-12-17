@@ -2,12 +2,11 @@
 
 use std::f64::consts::PI;
 
-use rosebed_block::block::{Block, Material};
+use rosebed_block::block::{Block, Material, Stack};
 use rosebed_chunk::chunk::Chunk;
 use rosebed_core::math::Vec3;
 use rosebed_core::world::block_pos::BlockPos;
-
-use crate::world_shim::World;
+use rosebed_core::world::java_random::JavaRandom;
 
 /// From `max_decay`.
 const MAX_DECAY: i32 = 8;
@@ -22,14 +21,26 @@ pub trait BlockView {
     fn get_block_metadata(&self, pos: BlockPos) -> u8;
 }
 
-impl BlockView for World {
-    fn get_block(&self, pos: BlockPos) -> Block {
-        World::get_block(self, pos)
-    }
-
-    fn get_block_metadata(&self, pos: BlockPos) -> u8 {
-        World::get_block_metadata(self, pos)
-    }
+/// The world operations the fluid simulation needs.
+///
+/// `fluid.zig` receives the whole `World` and mutates it directly. In the Rust
+/// port this trait is exactly the slice of that surface the simulation uses,
+/// so `rosebed-world` can implement it on its `World` without `rosebed-fluid`
+/// having to depend on `rosebed-world` (which would be a cycle, since
+/// `rosebed-world` calls the simulation).
+pub trait FluidWorld: BlockView {
+    fn set_block(&mut self, pos: BlockPos, id: Block);
+    fn set_block_metadata(&mut self, pos: BlockPos, value: u8);
+    fn set_block_with_notify(&mut self, pos: BlockPos, id: Block);
+    fn set_block_and_metadata_with_notify(&mut self, pos: BlockPos, id: Block, meta: u8);
+    fn set_block_metadata_with_notify(&mut self, pos: BlockPos, meta: u8);
+    fn mark_changed(&mut self, pos: BlockPos);
+    fn notify_blocks_of_neighbor_change(&mut self, pos: BlockPos, source: Block);
+    fn schedule_block_update(&mut self, pos: BlockPos, id: Block, delay: u32);
+    fn drop_block(&mut self, pos: BlockPos, stack: Stack);
+    fn rand(&mut self) -> &mut JavaRandom;
+    fn has_sky(&self) -> bool;
+    fn play_fizz_at(&mut self, pos: BlockPos);
 }
 
 /// A single chunk acts as a block view for the `ChunkView` uses of the
@@ -176,12 +187,12 @@ impl Fluid {
     }
 
     /// From `Fluid.isSource`.
-    fn is_source(self, world_map: &World, pos: BlockPos) -> bool {
+    fn is_source<V: BlockView + ?Sized>(self, world_map: &V, pos: BlockPos) -> bool {
         self.holds(world_map.get_block(pos)) && world_map.get_block_metadata(pos) == 0
     }
 
     /// From `Fluid.canDisplace`.
-    fn can_displace(self, world_map: &World, pos: BlockPos) -> bool {
+    fn can_displace<V: BlockView + ?Sized>(self, world_map: &V, pos: BlockPos) -> bool {
         let target = world_map.get_block(pos).material();
         if target == self.material() {
             return false;
@@ -206,7 +217,7 @@ impl Fluid {
 }
 
 /// From `blocksFlow`.
-fn blocks_flow(world_map: &World, pos: BlockPos) -> bool {
+fn blocks_flow<V: BlockView + ?Sized>(world_map: &V, pos: BlockPos) -> bool {
     let id = world_map.get_block(pos);
     if id == Block::reed {
         return true;
@@ -222,7 +233,7 @@ struct Smallest {
 
 impl Smallest {
     /// From `Smallest.merge`.
-    fn merge(self, fluid: Fluid, world_map: &World, pos: BlockPos) -> Smallest {
+    fn merge<V: BlockView + ?Sized>(self, fluid: Fluid, world_map: &V, pos: BlockPos) -> Smallest {
         let mut decay = fluid.flow_decay(world_map, pos);
         if decay < 0 {
             return self;
@@ -248,9 +259,9 @@ impl Smallest {
 }
 
 /// From `calculateFlowCost`.
-fn calculate_flow_cost(
+fn calculate_flow_cost<V: BlockView + ?Sized>(
     fluid: Fluid,
-    world_map: &World,
+    world_map: &V,
     pos: BlockPos,
     distance: u32,
     came_from: usize,
@@ -289,7 +300,11 @@ fn calculate_flow_cost(
 }
 
 /// From `optimalFlowDirections`.
-fn optimal_flow_directions(fluid: Fluid, world_map: &World, pos: BlockPos) -> [bool; 4] {
+fn optimal_flow_directions<V: BlockView + ?Sized>(
+    fluid: Fluid,
+    world_map: &V,
+    pos: BlockPos,
+) -> [bool; 4] {
     let mut costs: [u32; 4] = [0; 4];
 
     for (index, direction) in FLOW_ORDER.iter().enumerate() {
@@ -327,7 +342,7 @@ fn optimal_flow_directions(fluid: Fluid, world_map: &World, pos: BlockPos) -> [b
 }
 
 /// From `flowInto`.
-fn flow_into(fluid: Fluid, world_map: &mut World, pos: BlockPos, decay: u8) {
+fn flow_into<W: FluidWorld + ?Sized>(fluid: Fluid, world_map: &mut W, pos: BlockPos, decay: u8) {
     if !fluid.can_displace(world_map, pos) {
         return;
     }
@@ -335,7 +350,7 @@ fn flow_into(fluid: Fluid, world_map: &mut World, pos: BlockPos, decay: u8) {
     let washed_away = world_map.get_block(pos);
     if washed_away != Block::air && fluid == Fluid::Water {
         let meta = world_map.get_block_metadata(pos);
-        if let Some(stack) = washed_away.drop(meta, &mut world_map.rand) {
+        if let Some(stack) = washed_away.drop(meta, world_map.rand()) {
             world_map.drop_block(pos, stack);
         }
     }
@@ -344,7 +359,7 @@ fn flow_into(fluid: Fluid, world_map: &mut World, pos: BlockPos, decay: u8) {
 }
 
 /// From `settle`.
-fn settle(fluid: Fluid, world_map: &mut World, pos: BlockPos) {
+fn settle<W: FluidWorld + ?Sized>(fluid: Fluid, world_map: &mut W, pos: BlockPos) {
     let meta = world_map.get_block_metadata(pos);
     world_map.set_block(pos, fluid.stationary());
     world_map.set_block_metadata(pos, meta);
@@ -352,7 +367,7 @@ fn settle(fluid: Fluid, world_map: &mut World, pos: BlockPos) {
 }
 
 /// From `checkForHarden`.
-fn check_for_harden(fluid: Fluid, world_map: &mut World, pos: BlockPos) {
+fn check_for_harden<W: FluidWorld + ?Sized>(fluid: Fluid, world_map: &mut W, pos: BlockPos) {
     if fluid != Fluid::Lava {
         return;
     }
@@ -390,12 +405,12 @@ fn check_for_harden(fluid: Fluid, world_map: &mut World, pos: BlockPos) {
 }
 
 /// From `triggerLavaMixEffects`.
-fn trigger_lava_mix_effects(world_map: &mut World, pos: BlockPos) {
+fn trigger_lava_mix_effects<W: FluidWorld + ?Sized>(world_map: &mut W, pos: BlockPos) {
     world_map.play_fizz_at(pos);
 }
 
 /// From `onBlockAdded`.
-pub fn on_block_added(world_map: &mut World, pos: BlockPos) {
+pub fn on_block_added<W: FluidWorld + ?Sized>(world_map: &mut W, pos: BlockPos) {
     let Some(fluid) = Fluid::at(&*world_map, pos) else {
         return;
     };
@@ -408,7 +423,7 @@ pub fn on_block_added(world_map: &mut World, pos: BlockPos) {
 }
 
 /// From `onNeighborChange`.
-pub fn on_neighbor_change(world_map: &mut World, pos: BlockPos) {
+pub fn on_neighbor_change<W: FluidWorld + ?Sized>(world_map: &mut W, pos: BlockPos) {
     let Some(fluid) = Fluid::at(&*world_map, pos) else {
         return;
     };
@@ -426,11 +441,11 @@ pub fn on_neighbor_change(world_map: &mut World, pos: BlockPos) {
 }
 
 /// From `tick`.
-pub fn tick(world_map: &mut World, pos: BlockPos) {
+pub fn tick<W: FluidWorld + ?Sized>(world_map: &mut W, pos: BlockPos) {
     let Some(fluid) = Fluid::at(&*world_map, pos) else {
         return;
     };
-    let spread_per_block = fluid.spread_per_block(world_map.has_sky);
+    let spread_per_block = fluid.spread_per_block(world_map.has_sky());
 
     let mut decay = fluid.flow_decay(&*world_map, pos);
     let mut settles = true;
@@ -472,7 +487,7 @@ pub fn tick(world_map: &mut World, pos: BlockPos) {
             && decay < MAX_DECAY
             && settled < MAX_DECAY
             && settled > decay
-            && world_map.rand.next_int_bound(4) != 0
+            && world_map.rand().next_int_bound(4) != 0
         {
             settled = decay;
             settles = false;
@@ -623,6 +638,7 @@ fn meta4(value: i32) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_world::World;
     use rosebed_block::block::Id;
     use rosebed_chunk::chunk::WIDTH;
 
@@ -636,12 +652,7 @@ mod tests {
                     for z in 0..WIDTH as u32 {
                         let mut y: u32 = 0;
                         while y < floor_top_y {
-                            chunk.set_block(
-                                x,
-                                y,
-                                z,
-                                crate::world_shim::to_world_block(Block::stone),
-                            );
+                            chunk.set_block(x, y, z, Block::stone);
                             y += 1;
                         }
                     }
