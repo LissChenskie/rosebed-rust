@@ -9,6 +9,7 @@ rosebed-atlas = { path = "../rosebed-atlas" }
 rosebed-core = { path = "../rosebed-core" }
 rosebed-block = { path = "../rosebed-block" }
 rosebed-chunk = { path = "../rosebed-chunk" }
+rosebed-chunk-renderer = { path = "../rosebed-chunk-renderer" }
 rosebed-entities = { path = "../rosebed-entities" }
 rosebed-entity = { path = "../rosebed-entity" }
 rosebed-gl = { path = "../rosebed-gl" }
@@ -23,11 +24,17 @@ rosebed-net = { path = "../rosebed-net" }
 rosebed-player = { path = "../rosebed-player" }
 rosebed-render-core = { path = "../rosebed-render-core" }
 rosebed-render-gl = { path = "../rosebed-render-gl" }
+rosebed-screens-container = { path = "../rosebed-screens-container" }
+rosebed-screens-menu = { path = "../rosebed-screens-menu" }
+rosebed-screens-misc = { path = "../rosebed-screens-misc" }
+rosebed-screens-simple = { path = "../rosebed-screens-simple" }
+rosebed-screens-world = { path = "../rosebed-screens-world" }
 rosebed-sky = { path = "../rosebed-sky" }
 rosebed-mob-model = { path = "../rosebed-mob-model" }
 rosebed-chunk-mesher = { path = "../rosebed-chunk-mesher" }
 rosebed-map-render = { path = "../rosebed-map-render" }
 rosebed-textures = { path = "../rosebed-textures" }
+rosebed-tiles = { path = "../rosebed-tiles" }
 rosebed-gui = { path = "../rosebed-gui" }
 rosebed-held-item = { path = "../rosebed-held-item" }
 rosebed-touch = { path = "../rosebed-touch" }

@@ -426,6 +426,7 @@ dependencies = [
  "rosebed-sky",
  "rosebed-terrain",
  "rosebed-textures",
+ "rosebed-tiles",
  "rosebed-touch",
  "rosebed-weather-render",
  "rosebed-world",

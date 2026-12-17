@@ -68,7 +68,7 @@ pub mod shim {
     // Extension traits that keep the Zig-era call shapes over real crate
     // types; hoisted so `use shim::*` brings them into the app's scope.
     pub use render::map_render::SurfaceExt;
-    pub use render::{AtlasExt, FontExt, MeshBuilderExt, TexturesExt, TextureFxExt};
+    pub use render::{AtlasExt, ChunkRendererExt, FontExt, GpuMeshExt, MeshBuilderExt, SkyRendererExt, TexturesExt, TextureFxExt};
 
     /// Error set used in place of the Zig error sets the original propagates.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3603,12 +3603,15 @@ pub mod shim {
         }
 
         impl RenderDistance {
+            /// The ordinal of `rosebed-settings`' `RenderDistance`
+            /// (`Far = 0, Normal = 1, Short = 2, Tiny = 3`): the real render
+            /// code (chunk radius, sky visibility, fog) reads it this way.
             pub fn backingInt(self) -> i32 {
                 match self {
-                    RenderDistance::tiny => 0,
-                    RenderDistance::short => 1,
-                    RenderDistance::normal => 2,
-                    RenderDistance::far => 3,
+                    RenderDistance::tiny => 3,
+                    RenderDistance::short => 2,
+                    RenderDistance::normal => 1,
+                    RenderDistance::far => 0,
                 }
             }
 
@@ -4240,9 +4243,13 @@ pub mod shim {
     /// packs / touch / hud / chat / gui / signs). The core handle chain is
     /// real too: `Atlas` (`rosebed-atlas`), `Textures` (`rosebed-textures`),
     /// `Font` (`rosebed-font`) and `Ui` (`rosebed-gui`), with their GL calls
-    /// routed through the `gl::with` bridge. What remains adapted here is the
-    /// shader handle, the chunk renderer, the sky renderer and the screens,
-    /// each marked `PORT-STUB` with its reason.
+    /// routed through the `gl::with` bridge. `GpuMesh` and `ChunkRenderer`
+    /// (`rosebed-chunk-renderer`), `SkyRenderer` (`rosebed-sky`) and the
+    /// screens whose drawing only needs the real `Ui` (`rosebed-screens-*`)
+    /// are real as well. What remains adapted here is the shader handle, and
+    /// the screens still typed to the app's own `Settings`/`Stats`/
+    /// `Inventory`/sign models or to `rosebed-screens-misc`'s local `Ui`
+    /// shim, each marked `PORT-STUB` with its reason.
     pub mod render {
         use super::*;
 
@@ -4328,20 +4335,38 @@ pub mod shim {
             }
         }
 
-        pub struct GpuMesh;
+        // The GPU mesh is the real port; its GL calls go through the app's
+        // `gl::with` bridge.
+        pub use rosebed_chunk_renderer::gpu_mesh::GpuMesh;
 
-        impl GpuMesh {
-            pub fn upload(_mesh: &MeshBuilder) -> GpuMesh {
-                GpuMesh
+        /// Zig-era helpers over the real `GpuMesh`. In a headless build no GL
+        /// backend is loaded, so uploads fall back to the default handle and
+        /// draws/deletes are no-ops.
+        pub trait GpuMeshExt {
+            fn upload_gl(mesh: &MeshBuilder) -> GpuMesh;
+            fn upload_lines_gl(mesh: &MeshBuilder) -> GpuMesh;
+            fn draw_gl(&self);
+            fn deinit_gl(self);
+        }
+
+        impl GpuMeshExt for GpuMesh {
+            fn upload_gl(mesh: &MeshBuilder) -> GpuMesh {
+                gl::with(|gl| rosebed_chunk_renderer::gpu_mesh::GpuMesh::upload(gl, mesh))
+                    .unwrap_or_default()
             }
 
-            pub fn uploadLines(_mesh: &MeshBuilder) -> GpuMesh {
-                GpuMesh
+            fn upload_lines_gl(mesh: &MeshBuilder) -> GpuMesh {
+                gl::with(|gl| rosebed_chunk_renderer::gpu_mesh::GpuMesh::upload_lines(gl, mesh))
+                    .unwrap_or_default()
             }
 
-            pub fn draw(&self) {}
+            fn draw_gl(&self) {
+                gl::with(|gl| rosebed_chunk_renderer::gpu_mesh::GpuMesh::draw(self, gl));
+            }
 
-            pub fn deinit(self) {}
+            fn deinit_gl(self) {
+                gl::with(|gl| rosebed_chunk_renderer::gpu_mesh::GpuMesh::deinit(&self, gl));
+            }
         }
 
         /// An empty font handle (no glyph texture uploaded yet).
@@ -4661,53 +4686,41 @@ pub mod shim {
             pub use rosebed_weather_render::anaglyph::*;
         }
 
-        pub struct SkyDrawOptions {
-            pub shader: Shader,
-            pub textures: Textures,
-            pub gpa: Gpa,
-            pub projection: Mat4,
-            pub view_rotation: Mat4,
-            pub celestial_angle: f64,
-            pub sky_color: sky::Color,
-            pub fog_color: sky::Color,
-            pub far_plane_distance: f32,
-            pub fog_density: Option<f32>,
-            pub pass: anaglyph::Pass,
+        pub use rosebed_sky::sky_renderer::{
+            draw_clouds, visible_at, void_plane_color, Clouds, Frame, SkyRenderer,
+        };
+
+        /// An empty sky handle: every mesh at its default GL name, used before
+        /// a GL context exists (headless builds never draw it).
+        pub fn empty_sky_renderer() -> SkyRenderer {
+            SkyRenderer {
+                dome: GpuMesh::default(),
+                void_plane: GpuMesh::default(),
+                stars: GpuMesh::default(),
+                sun: GpuMesh::default(),
+                moon: GpuMesh::default(),
+            }
         }
 
-        pub struct CloudDrawOptions {
-            pub shader: Shader,
-            pub textures: Textures,
-            pub gpa: Gpa,
-            pub view_proj: Mat4,
-            pub eye: Vec3,
-            pub scroll: f64,
-            pub color: sky::Color,
+        /// Zig-era helpers over the real `SkyRenderer`; GL goes through the
+        /// app's `gl::with` bridge.
+        pub trait SkyRendererExt {
+            fn init_gl(gpa: Gpa) -> Result<SkyRenderer>;
+            fn deinit_gl(self);
+            fn visibleAt(render_distance: i32) -> bool;
         }
 
-        pub struct SkyRenderer;
-
-        impl SkyRenderer {
-            pub fn init(_gpa: Gpa) -> Result<SkyRenderer> {
-                Ok(SkyRenderer)
+        impl SkyRendererExt for SkyRenderer {
+            fn init_gl(_gpa: Gpa) -> Result<SkyRenderer> {
+                Ok(gl::with(SkyRenderer::init).unwrap_or_else(empty_sky_renderer))
             }
 
-            pub fn deinit(&self) {}
-
-            pub fn draw(&self, _options: SkyDrawOptions) -> Result<()> {
-                Ok(())
+            fn deinit_gl(self) {
+                gl::with(|gl| self.deinit(gl));
             }
 
-            pub fn drawClouds(
-                _options: CloudDrawOptions,
-                _fancy: bool,
-                _pass: anaglyph::Pass,
-            ) -> Result<()> {
-                Ok(())
-            }
-
-            pub fn visibleAt(_render_distance: i32) -> bool {
-                true
+            fn visibleAt(render_distance: i32) -> bool {
+                visible_at(render_distance.clamp(0, 31) as u8)
             }
         }
 
@@ -4739,69 +4752,144 @@ pub mod shim {
             pub z: f32,
         }
 
-        #[derive(Default)]
-        pub struct ChunkRenderer;
+        // The chunk renderer is the real port; every GL entry point goes
+        // through the app's `gl::with` bridge.
+        pub use rosebed_chunk_renderer::chunk_renderer::{radius_for, ChunkRenderer, Eye};
 
-        impl ChunkRenderer {
-            pub fn loadedCount(&self) -> usize {
-                0
+        /// Zig-era helpers over the real `ChunkRenderer`. The methods that
+        /// share a name with an inherent method carry a `_gl` suffix, because
+        /// Rust always resolves inherent methods first.
+        pub trait ChunkRendererExt {
+            fn loadedCount(&self) -> usize;
+            fn hasMesh(&self, chunk_x: i32, chunk_z: i32) -> bool;
+            fn markDirty(&mut self, gpa: Gpa, chunk_x: i32, chunk_z: i32) -> Result<()>;
+            fn markAllDirty(&mut self, gpa: Gpa) -> Result<()>;
+            fn markBlockDirty(&mut self, gpa: Gpa, x: i32, z: i32) -> Result<()>;
+            fn flush_gl(
+                &mut self,
+                gpa: Gpa,
+                world: &mut World,
+                colorizer: &Colorizer,
+                options: FlushOptions,
+                x: f64,
+                z: f64,
+                deadline_ns: u64,
+            ) -> Result<u32>;
+            fn drawSolid(
+                &mut self,
+                frame: Gpa,
+                shader: Shader,
+                frustum: Frustum,
+                origin: Origin,
+                advanced_opengl: bool,
+                cloud_offset: u64,
+            ) -> Result<u32>;
+            fn drawTranslucent(
+                &mut self,
+                frame: Gpa,
+                shader: Shader,
+                frustum: Frustum,
+                origin: Origin,
+            ) -> Result<()>;
+            fn deinit_gl(&mut self, gpa: Gpa);
+            fn radiusFor(render_distance: i32) -> i32;
+        }
+
+        impl ChunkRendererExt for ChunkRenderer {
+            fn loadedCount(&self) -> usize {
+                self.loaded_count()
             }
 
-            pub fn hasMesh(&self, _chunk_x: i32, _chunk_z: i32) -> bool {
-                false
+            fn hasMesh(&self, chunk_x: i32, chunk_z: i32) -> bool {
+                self.has_mesh(chunk_x, chunk_z)
             }
 
-            pub fn markDirty(&mut self, _gpa: Gpa, _chunk_x: i32, _chunk_z: i32) -> Result<()> {
+            fn markDirty(&mut self, _gpa: Gpa, chunk_x: i32, chunk_z: i32) -> Result<()> {
+                self.mark_dirty(chunk_x, chunk_z);
                 Ok(())
             }
 
-            pub fn markAllDirty(&mut self, _gpa: Gpa) -> Result<()> {
+            fn markAllDirty(&mut self, _gpa: Gpa) -> Result<()> {
+                self.mark_all_dirty();
                 Ok(())
             }
 
-            pub fn markBlockDirty(&mut self, _gpa: Gpa, _x: i32, _z: i32) -> Result<()> {
+            fn markBlockDirty(&mut self, _gpa: Gpa, x: i32, z: i32) -> Result<()> {
+                self.mark_block_dirty(x, z);
                 Ok(())
             }
 
-            pub fn flush(
+            fn flush_gl(
                 &mut self,
                 _gpa: Gpa,
-                _world: &mut World,
-                _colorizer: &Colorizer,
-                _options: FlushOptions,
-                _x: f64,
-                _z: f64,
-                _deadline_ns: u64,
+                world: &mut World,
+                colorizer: &Colorizer,
+                options: FlushOptions,
+                x: f64,
+                z: f64,
+                deadline_ns: u64,
             ) -> Result<u32> {
-                Ok(0)
+                let options = rosebed_chunk_mesher::chunk_mesher::Options {
+                    smooth: options.smooth,
+                    fancy: options.fancy,
+                    anaglyph: options.anaglyph,
+                    ..Default::default()
+                };
+                match gl::with(|gl| self.flush(gl, world, colorizer, options, x, z, deadline_ns)) {
+                    Some(Ok(rebuilt)) => Ok(rebuilt),
+                    Some(Err(_)) => Err(Error::Other),
+                    None => Ok(0),
+                }
             }
 
-            pub fn drawSolid(
+            fn drawSolid(
                 &mut self,
                 _frame: Gpa,
-                _shader: Shader,
-                _frustum: Frustum,
-                _origin: Origin,
-                _advanced_opengl: bool,
-                _cloud_offset: u64,
+                shader: Shader,
+                frustum: Frustum,
+                origin: Origin,
+                advanced_opengl: bool,
+                cloud_offset: u64,
             ) -> Result<u32> {
-                Ok(0)
+                let Some(shader) = shader.real() else {
+                    return Ok(0);
+                };
+                let eye = Eye {
+                    x: origin.x as f64,
+                    y: origin.y as f64,
+                    z: origin.z as f64,
+                };
+                Ok(gl::with(|gl| {
+                    self.draw_solid(gl, &shader, &frustum, eye, advanced_opengl, cloud_offset)
+                })
+                .unwrap_or(0))
             }
 
-            pub fn drawTranslucent(
+            fn drawTranslucent(
                 &mut self,
                 _frame: Gpa,
-                _shader: Shader,
-                _frustum: Frustum,
-                _origin: Origin,
+                shader: Shader,
+                frustum: Frustum,
+                origin: Origin,
             ) -> Result<()> {
+                let Some(shader) = shader.real() else {
+                    return Ok(());
+                };
+                let eye = Eye {
+                    x: origin.x as f64,
+                    y: origin.y as f64,
+                    z: origin.z as f64,
+                };
+                gl::with(|gl| self.draw_translucent(gl, &shader, &frustum, eye));
                 Ok(())
             }
 
-            pub fn deinit(&mut self, _gpa: Gpa) {}
+            fn deinit_gl(&mut self, _gpa: Gpa) {
+                gl::with(|gl| self.deinit(gl));
+            }
 
-            pub fn radiusFor(render_distance: i32) -> i32 {
-                render_distance * 2 + 2
+            fn radiusFor(render_distance: i32) -> i32 {
+                radius_for(render_distance.clamp(0, 31) as u8)
             }
         }
 
@@ -5566,11 +5654,12 @@ pub mod shim {
         pub mod menu {
             use super::*;
 
-            pub use rosebed_gui::menu::{action_at, Action};
+            pub use rosebed_gui::menu::{action_at, saving_color, Action};
 
-            // PORT-STUB: the real `rosebed-gui::menu` draw needs a live `Gl`
-            // handle for its mesh upload; this app entry point is inert.
-            pub fn draw(_ui: Ui, _saving: bool, _ticks: u32, _partial: f32) -> Result<()> {
+            /// Thin call-shape adapter over the real menu draw: the app's
+            /// free-function site has no `Gl`, so it goes through `gl::with`.
+            pub fn draw(ui: Ui, saving: bool, ticks: u32, partial: f32) -> Result<()> {
+                gl::with(|gl| rosebed_gui::menu::draw(gl, ui, saving, ticks, partial));
                 Ok(())
             }
         }
@@ -5623,204 +5712,24 @@ pub mod shim {
             }
         }
 
-        pub mod text_field {
-            use super::*;
-
-            pub const max_length: usize = 64;
-
-            #[derive(Clone, Copy, PartialEq, Eq, Default)]
-            pub enum Charset {
-                #[default]
-                text,
-                address,
-            }
-
-            #[derive(Clone)]
-            pub struct TextField {
-                pub focused: bool,
-                pub charset: Charset,
-                pub text: String,
-            }
-
-            impl Default for TextField {
-                fn default() -> TextField {
-                    TextField {
-                        focused: false,
-                        charset: Charset::text,
-                        text: String::new(),
-                    }
-                }
-            }
-
-            impl TextField {
-                pub fn setText(&mut self, value: &str) {
-                    self.text.clear();
-                    self.text.push_str(value);
-                }
-
-                pub fn text(&self) -> &str {
-                    &self.text
-                }
-
-                pub fn insert(&mut self, value: &[u8]) {
-                    for &c in value {
-                        if self.text.len() < max_length {
-                            self.text.push(c as char);
-                        }
-                    }
-                }
-
-                pub fn backspace(&mut self) {
-                    self.text.pop();
-                }
-
-                pub fn tick(&mut self) {}
-            }
-        }
-
         pub mod screen {
             use super::*;
 
             pub mod container {
-                use super::*;
-
-                pub const height: f32 = 166.0;
-                pub const slot_pitch: f32 = 18.0;
-                pub const player_slot_count: usize = 36;
-                pub const box_width: f32 = 176.0;
-
-                #[derive(Clone, Copy, PartialEq, Eq, Default)]
-                pub enum SlotKind {
-                    #[default]
-                    inventory,
-                    craft_input,
-                    craft_result,
-                    armor,
-                    furnace_input,
-                    furnace_fuel,
-                    furnace_output,
-                    chest,
-                    dispenser,
-                    minecart,
-                }
-
-                #[derive(Clone, Copy, Default)]
-                pub struct Slot {
-                    pub x: f32,
-                    pub y: f32,
-                    pub kind: SlotKind,
-                    pub index: usize,
-                }
-
-                impl Slot {
-                    pub fn new(x: f32, y: f32) -> Slot {
-                        Slot {
-                            x,
-                            y,
-                            kind: SlotKind::inventory,
-                            index: 0,
-                        }
-                    }
-
-                    pub fn kind(mut self, kind: SlotKind, index: usize) -> Slot {
-                        self.kind = kind;
-                        self.index = index;
-                        self
-                    }
-                }
-
-                fn boxLeft(res: gui::Scaled) -> f32 {
-                    (res.width - box_width).floor() / 2.0
-                }
-
-                fn boxTop(res: gui::Scaled, box_height: f32) -> f32 {
-                    (res.height - box_height).floor() / 2.0
-                }
-
-                pub fn slotAt(
-                    slots: &[Slot],
-                    mouse_x: f32,
-                    mouse_y: f32,
-                    res: gui::Scaled,
-                    box_height: f32,
-                ) -> Option<usize> {
-                    let gx = mouse_x / res.factor;
-                    let gy = mouse_y / res.factor;
-                    let left = boxLeft(res);
-                    let top = boxTop(res, box_height);
-                    for (index, slot) in slots.iter().enumerate() {
-                        let x = left + slot.x;
-                        let y = top + slot.y;
-                        if gx >= x && gx < x + 16.0 && gy >= y && gy < y + 16.0 {
-                            return Some(index);
-                        }
-                    }
-                    None
-                }
-
-                pub fn isOutside(
-                    mouse_x: f32,
-                    mouse_y: f32,
-                    res: gui::Scaled,
-                    box_height: f32,
-                ) -> bool {
-                    let gx = mouse_x / res.factor;
-                    let gy = mouse_y / res.factor;
-                    let left = boxLeft(res);
-                    let top = boxTop(res, box_height);
-                    gx < left || gx >= left + box_width || gy < top || gy >= top + box_height
-                }
-
-                pub fn playerSlots(start: usize, top: f32) -> Vec<Slot> {
-                    let mut slots = Vec::with_capacity(player_slot_count);
-                    for row in 0..3 {
-                        for column in 0..9 {
-                            slots.push(Slot::new(
-                                8.0 + column as f32 * slot_pitch,
-                                top + row as f32 * slot_pitch,
-                            ));
-                        }
-                    }
-                    for column in 0..9 {
-                        slots.push(Slot::new(8.0 + column as f32 * slot_pitch, top + 58.0));
-                    }
-                    slots
-                }
+                pub use rosebed_screens_container::container::*;
             }
 
             pub mod options {
                 use super::*;
 
                 pub use super::super::gui::Backdrop;
+                // The real hit-testing and slider math only need the gui
+                // resolution, which the app already has.
+                pub use rosebed_screens_menu::options::{hit_at, slider_value_at, Hit, Slider};
 
-                #[derive(Clone, Copy, PartialEq, Eq)]
-                pub enum Slider {
-                    music,
-                    sound,
-                    sensitivity,
-                }
-
-                #[derive(Clone, Copy, PartialEq, Eq)]
-                pub enum Hit {
-                    slider(Slider),
-                    toggle_invert,
-                    toggle_auto_jump,
-                    cycle_touch_scheme,
-                    cycle_touch_buttons,
-                    cycle_difficulty,
-                    video,
-                    controls,
-                    done,
-                }
-
-                pub fn hitAt(_mouse_x: f32, _mouse_y: f32, _res: gui::Scaled) -> Option<Hit> {
-                    None
-                }
-
-                pub fn sliderValueAt(_slider: Slider, mouse_x: f32, res: gui::Scaled) -> f32 {
-                    (mouse_x / res.factor / res.width).clamp(0.0, 1.0)
-                }
-
+                // PORT-STUB: the real `draw` takes `rosebed-settings`'
+                // `Settings`; the app still carries its own `game::Settings`
+                // model, so only the interaction layer is real here.
                 pub fn draw(
                     _ui: Ui,
                     _settings: &game::Settings,
@@ -5834,30 +5743,15 @@ pub mod shim {
                 use super::*;
 
                 pub use super::options::Backdrop;
+                pub use rosebed_screens_menu::video_settings::{hit_at, order, Hit};
 
-                #[derive(Clone, Copy, PartialEq, Eq)]
-                pub enum Hit {
-                    graphics,
-                    render_distance,
-                    ambient_occlusion,
-                    framerate_limit,
-                    anaglyph,
-                    view_bobbing,
-                    gui_scale,
-                    advanced_opengl,
-                    texture_filtering,
-                    fullscreen,
-                    done,
-                }
-
-                pub fn hitAt(_mouse_x: f32, _mouse_y: f32, _res: gui::Scaled) -> Option<Hit> {
-                    None
-                }
-
+                // PORT-STUB: the real `cycle` takes `rosebed-settings`'
+                // `Settings`; this keeps the app's settings model. The `Hit`
+                // set and the hit-testing above are the real ones.
                 pub fn cycle(settings: &mut game::Settings, hit: Hit) {
                     match hit {
-                        Hit::graphics => settings.fancy_graphics = !settings.fancy_graphics,
-                        Hit::render_distance => {
+                        Hit::Graphics => settings.fancy_graphics = !settings.fancy_graphics,
+                        Hit::RenderDistance => {
                             settings.render_distance = match settings.render_distance {
                                 game::RenderDistance::tiny => game::RenderDistance::short,
                                 game::RenderDistance::short => game::RenderDistance::normal,
@@ -5865,19 +5759,19 @@ pub mod shim {
                                 game::RenderDistance::far => game::RenderDistance::tiny,
                             }
                         }
-                        Hit::ambient_occlusion => {
+                        Hit::AmbientOcclusion => {
                             settings.ambient_occlusion = !settings.ambient_occlusion
                         }
-                        Hit::framerate_limit => {
+                        Hit::FramerateLimit => {
                             settings.framerate_limit = match settings.framerate_limit {
                                 game::FramerateLimit::max => game::FramerateLimit::balanced,
                                 game::FramerateLimit::balanced => game::FramerateLimit::power_saver,
                                 game::FramerateLimit::power_saver => game::FramerateLimit::max,
                             }
                         }
-                        Hit::anaglyph => settings.anaglyph = !settings.anaglyph,
-                        Hit::view_bobbing => settings.view_bobbing = !settings.view_bobbing,
-                        Hit::gui_scale => {
+                        Hit::Anaglyph => settings.anaglyph = !settings.anaglyph,
+                        Hit::ViewBobbing => settings.view_bobbing = !settings.view_bobbing,
+                        Hit::GuiScale => {
                             settings.gui_scale = match settings.gui_scale {
                                 game::GuiScale::auto => game::GuiScale::small,
                                 game::GuiScale::small => game::GuiScale::normal,
@@ -5885,10 +5779,10 @@ pub mod shim {
                                 game::GuiScale::large => game::GuiScale::auto,
                             }
                         }
-                        Hit::advanced_opengl => {
+                        Hit::AdvancedOpengl => {
                             settings.advanced_opengl = !settings.advanced_opengl
                         }
-                        Hit::texture_filtering => {
+                        Hit::TextureFiltering => {
                             settings.texture_filtering = match settings.texture_filtering {
                                 game::TextureFiltering::off => game::TextureFiltering::mipmaps,
                                 game::TextureFiltering::mipmaps => {
@@ -5902,11 +5796,13 @@ pub mod shim {
                                 }
                             }
                         }
-                        Hit::fullscreen => settings.fullscreen = !settings.fullscreen,
-                        Hit::done => {}
+                        Hit::Fullscreen => settings.fullscreen = !settings.fullscreen,
+                        Hit::Done => {}
                     }
                 }
 
+                // PORT-STUB: the real `draw` takes `rosebed-settings`'
+                // `Settings`; the app still carries its own model.
                 pub fn draw(
                     _ui: Ui,
                     _settings: &game::Settings,
@@ -5932,14 +5828,7 @@ pub mod shim {
                 }
 
                 pub fn keyName(key: u32) -> &'static str {
-                    match sdl3::keycode::Keycode::from_sdl(key) {
-                        Some(code) => sdl3::keycode::Keycode::NAMED
-                            .iter()
-                            .find(|(named, _)| *named == code)
-                            .map(|(_, name)| *name)
-                            .unwrap_or("Unknown"),
-                        None => "Unknown",
-                    }
+                    rosebed_screens_misc::controls::key_name(key)
                 }
 
                 pub fn draw(
@@ -5952,274 +5841,14 @@ pub mod shim {
                 }
             }
 
-            pub mod create_world {
-                use super::*;
+            pub use rosebed_screens_world::create_world;
 
-                pub const field_width: f32 = 200.0;
-                pub const name_y: f32 = 60.0;
-                pub const seed_y: f32 = 116.0;
-
-                #[derive(Clone, Copy, PartialEq, Eq, Default)]
-                pub enum Mode {
-                    #[default]
-                    create,
-                    rename,
-                }
-
-                #[derive(Clone, Copy, PartialEq, Eq)]
-                pub enum Hit {
-                    name_field,
-                    seed_field,
-                    confirm,
-                    cancel,
-                }
-
-                pub struct State {
-                    pub mode: Mode,
-                    pub name: text_field::TextField,
-                    pub seed: text_field::TextField,
-                    folder: [u8; 64],
-                    folder_len: usize,
-                }
-
-                impl Default for State {
-                    fn default() -> State {
-                        State {
-                            mode: Mode::create,
-                            name: text_field::TextField {
-                                focused: true,
-                                ..Default::default()
-                            },
-                            seed: text_field::TextField::default(),
-                            folder: [0; 64],
-                            folder_len: 0,
-                        }
-                    }
-                }
-
-                impl State {
-                    pub fn folderName(&self) -> &[u8] {
-                        &self.folder[..self.folder_len]
-                    }
-
-                    pub fn setFolderName(&mut self, value: &[u8]) {
-                        self.folder_len = value.len().min(self.folder.len());
-                        self.folder[..self.folder_len].copy_from_slice(&value[..self.folder_len]);
-                    }
-
-                    pub fn tick(&mut self) {
-                        self.name.tick();
-                        self.seed.tick();
-                    }
-
-                    pub fn focus(&mut self, hit: Hit) {
-                        self.name.focused = hit == Hit::name_field;
-                        self.seed.focused = hit == Hit::seed_field && self.mode == Mode::create;
-                    }
-
-                    pub fn typeText(&mut self, value: &[u8]) {
-                        if self.name.focused {
-                            self.name.insert(value);
-                        }
-                        if self.seed.focused {
-                            self.seed.insert(value);
-                        }
-                    }
-
-                    pub fn backspace(&mut self) {
-                        if self.name.focused {
-                            self.name.backspace();
-                        }
-                        if self.seed.focused {
-                            self.seed.backspace();
-                        }
-                    }
-                }
-
-                pub fn init(mode: Mode) -> State {
-                    State {
-                        mode,
-                        ..Default::default()
-                    }
-                }
-
-                pub fn hitAt(
-                    _mouse_x: f32,
-                    _mouse_y: f32,
-                    _res: gui::Scaled,
-                    _state: &State,
-                ) -> Option<Hit> {
-                    None
-                }
-
-                pub fn draw(_ui: Ui, _state: &State) -> Result<()> {
-                    Ok(())
-                }
-
-                pub fn seedFromText(text: &str, random_seed: i64) -> i64 {
-                    let trimmed = text.trim();
-                    if let Ok(value) = trimmed.parse::<i64>() {
-                        return value;
-                    }
-                    if let Ok(value) = trimmed.parse::<u64>() {
-                        return value as i64;
-                    }
-                    random_seed
-                }
-            }
-
-            pub mod multiplayer {
-                use super::*;
-
-                pub const field_width: f32 = 200.0;
-                pub const default_port: u16 = 25565;
-
-                #[derive(Clone, Copy, PartialEq, Eq)]
-                pub enum Hit {
-                    address_field,
-                    connect,
-                    cancel,
-                }
-
-                pub struct State {
-                    pub address: text_field::TextField,
-                }
-
-                impl Default for State {
-                    fn default() -> State {
-                        State {
-                            address: text_field::TextField {
-                                focused: true,
-                                charset: text_field::Charset::address,
-                                ..Default::default()
-                            },
-                        }
-                    }
-                }
-
-                impl State {
-                    pub fn tick(&mut self) {
-                        self.address.tick();
-                    }
-
-                    pub fn typeText(&mut self, value: &[u8]) {
-                        self.address.insert(value);
-                    }
-
-                    pub fn backspace(&mut self) {
-                        self.address.backspace();
-                    }
-
-                    pub fn canConnect(&self) -> bool {
-                        !self.address.text().is_empty()
-                    }
-                }
-
-                pub fn init(last_server: &[u8]) -> State {
-                    let mut state = State::default();
-                    let mut typed = [0u8; text_field::max_length];
-                    let length = last_server.len().min(typed.len());
-                    for (c, out) in last_server[..length].iter().zip(typed[..length].iter_mut()) {
-                        *out = if *c == b'_' { b':' } else { *c };
-                    }
-                    let text = String::from_utf8_lossy(&typed[..length]).into_owned();
-                    state.address.setText(&text);
-                    state
-                }
-
-                pub struct Address {
-                    pub host: String,
-                    pub port: u16,
-                }
-
-                pub fn parseAddress(text: &[u8]) -> Address {
-                    let text = String::from_utf8_lossy(text);
-                    let trimmed = text.trim_matches(' ');
-
-                    if trimmed.starts_with('[') {
-                        if let Some(close) = trimmed.find(']') {
-                            if close > 0 {
-                                let host = &trimmed[1..close];
-                                let rest = trimmed[close + 1..].trim_matches(' ');
-                                if rest.starts_with(':') {
-                                    return Address {
-                                        host: host.to_owned(),
-                                        port: parsePort(&rest[1..]),
-                                    };
-                                }
-                                return Address {
-                                    host: host.to_owned(),
-                                    port: default_port,
-                                };
-                            }
-                        }
-                    }
-
-                    let mut parts = trimmed.split(':');
-                    let host = parts.next().unwrap_or(trimmed);
-                    let port_text = match parts.next() {
-                        Some(value) => value,
-                        None => {
-                            return Address {
-                                host: trimmed.to_owned(),
-                                port: default_port,
-                            }
-                        }
-                    };
-                    if parts.next().is_some() {
-                        return Address {
-                            host: trimmed.to_owned(),
-                            port: default_port,
-                        };
-                    }
-                    Address {
-                        host: host.to_owned(),
-                        port: parsePort(port_text),
-                    }
-                }
-
-                fn parsePort(text: &str) -> u16 {
-                    text.trim_matches(' ').parse().unwrap_or(default_port)
-                }
-
-                pub fn storedName<'a>(text: &[u8], out: &'a mut [u8]) -> &'a [u8] {
-                    let mut begin = 0;
-                    let mut end = text.len();
-                    while begin < end && text[begin] == b' ' {
-                        begin += 1;
-                    }
-                    while end > begin && text[end - 1] == b' ' {
-                        end -= 1;
-                    }
-                    let trimmed = &text[begin..end];
-                    let length = trimmed.len().min(out.len());
-                    for (c, stored) in trimmed[..length].iter().zip(out[..length].iter_mut()) {
-                        *stored = if *c == b':' { b'_' } else { *c };
-                    }
-                    &out[..length]
-                }
-
-                pub fn hitAt(
-                    _mouse_x: f32,
-                    _mouse_y: f32,
-                    _res: gui::Scaled,
-                    _state: &State,
-                ) -> Option<Hit> {
-                    None
-                }
-
-                pub fn draw(_ui: Ui, _state: &mut State) -> Result<()> {
-                    Ok(())
-                }
-            }
+            pub use rosebed_screens_world::multiplayer;
 
             pub mod achievements {
                 use super::*;
 
-                #[derive(Clone, Copy, PartialEq, Eq)]
-                pub enum Hit {
-                    done,
-                }
+                pub use rosebed_screens_menu::achievements::hit_at;
 
                 #[derive(Default, Clone)]
                 pub struct State {
@@ -6236,10 +5865,9 @@ pub mod shim {
                     }
                 }
 
-                pub fn hitAt(_mouse_x: f32, _mouse_y: f32, _res: gui::Scaled) -> Option<Hit> {
-                    None
-                }
-
+                // PORT-STUB: the real `draw` needs `rosebed-stats`' `Stats`
+                // and the real achievements `State`; the app keeps its own
+                // stats model and a minimal view state.
                 pub fn draw(
                     _ui: Ui,
                     _state: &State,
@@ -6374,71 +6002,16 @@ pub mod shim {
                 }
             }
 
-            pub mod edit_sign {
-                use super::*;
-
-                pub const blink_ticks: i32 = 6;
-
-                #[derive(Clone, Copy, PartialEq, Eq)]
-                pub enum Hit {
-                    done,
-                }
-
-                #[derive(Clone, Copy)]
-                pub struct State {
-                    pub pos: BlockPos,
-                    pub line: usize,
-                    pub counter: i32,
-                }
-
-                impl Default for State {
-                    fn default() -> State {
-                        State { pos: BlockPos::new(0, 0, 0), line: 0, counter: 0 }
-                    }
-                }
-
-                impl State {
-                    pub fn tick(&mut self) {
-                        self.counter = self.counter.wrapping_add(1);
-                    }
-
-                    pub fn previousLine(&mut self) {
-                        self.line = (self.line + world::sign::line_count - 1) % world::sign::line_count;
-                    }
-
-                    pub fn nextLine(&mut self) {
-                        self.line = (self.line + 1) % world::sign::line_count;
-                    }
-                }
-
-                pub fn hitAt(_mouse_x: f32, _mouse_y: f32, _res: gui::Scaled) -> Option<Hit> {
-                    None
-                }
-
-                pub fn draw(
-                    _ui: Ui,
-                    _open: State,
-                    _id: Block,
-                    _meta: u8,
-                    _sign: world::sign::Sign,
-                ) -> Result<()> {
-                    Ok(())
-                }
-            }
+            pub use rosebed_screens_simple::edit_sign;
 
             pub mod furnace {
                 use super::*;
 
-                pub fn slots() -> Vec<container::Slot> {
-                    let mut slots = vec![
-                        container::Slot::new(56.0, 17.0).kind(container::SlotKind::furnace_input, 0),
-                        container::Slot::new(56.0, 53.0).kind(container::SlotKind::furnace_fuel, 1),
-                        container::Slot::new(116.0, 35.0).kind(container::SlotKind::furnace_output, 2),
-                    ];
-                    slots.extend(container::playerSlots(3, 84.0));
-                    slots
-                }
+                pub use rosebed_screens_container::furnace::slots;
 
+                // PORT-STUB: `draw` still takes the app's `game::Inventory`,
+                // `world::furnace::Furnace` and stack types; the real draw is
+                // typed to `rosebed-inventory`/`rosebed-tiles`.
                 pub fn draw(
                     _ui: Ui,
                     _inventory: &game::Inventory,
@@ -6452,37 +6025,14 @@ pub mod shim {
             pub mod chest {
                 use super::*;
 
-                pub const max_rows: u8 = 6;
-                pub const max_slot_count: usize = max_rows as usize * 9 + container::player_slot_count;
+                pub use rosebed_screens_container::chest::{
+                    height, slot_count, slots, MAX_ROWS as max_rows,
+                    MAX_SLOT_COUNT as max_slot_count,
+                };
 
-                pub fn slots<'a>(
-                    rows: u8,
-                    buffer: &'a mut [container::Slot; max_slot_count],
-                    _kind: Block,
-                ) -> &'a [container::Slot] {
-                    let mut count = 0;
-                    for row in 0..rows {
-                        for column in 0..9 {
-                            buffer[count] = container::Slot::new(
-                                8.0 + column as f32 * container::slot_pitch,
-                                18.0 + row as f32 * container::slot_pitch,
-                            )
-                            .kind(container::SlotKind::chest, count);
-                            count += 1;
-                        }
-                    }
-                    let player_top = 18.0 + rows as f32 * container::slot_pitch + 14.0;
-                    for slot in container::playerSlots(count, player_top) {
-                        buffer[count] = slot;
-                        count += 1;
-                    }
-                    &buffer[..count]
-                }
-
-                pub fn height(rows: u8) -> f32 {
-                    114.0 + rows as f32 * container::slot_pitch
-                }
-
+                // PORT-STUB: `draw`/`drawCargo` still take the app's
+                // `game::Inventory`, `world::chest::Chest` and stack types;
+                // the real draws are typed to `rosebed-inventory`/`rosebed-tiles`.
                 pub fn draw(
                     _ui: Ui,
                     _inventory: &game::Inventory,
@@ -6507,23 +6057,10 @@ pub mod shim {
             pub mod dispenser {
                 use super::*;
 
-                pub fn slots() -> Vec<container::Slot> {
-                    let mut slots = Vec::new();
-                    for row in 0..3 {
-                        for column in 0..3 {
-                            slots.push(
-                                container::Slot::new(
-                                    62.0 + column as f32 * container::slot_pitch,
-                                    17.0 + row as f32 * container::slot_pitch,
-                                )
-                                .kind(container::SlotKind::dispenser, slots.len()),
-                            );
-                        }
-                    }
-                    slots.extend(container::playerSlots(9, 84.0));
-                    slots
-                }
+                pub use rosebed_screens_container::dispenser::slots;
 
+                // PORT-STUB: `draw` still takes the app's `game::Inventory`,
+                // `world::dispenser::Dispenser` and stack types.
                 pub fn draw(
                     _ui: Ui,
                     _inventory: &game::Inventory,
@@ -6537,26 +6074,10 @@ pub mod shim {
             pub mod crafting {
                 use super::*;
 
-                pub fn slots() -> Vec<container::Slot> {
-                    let mut slots = vec![
-                        container::Slot::new(124.0, 35.0)
-                            .kind(container::SlotKind::craft_result, 0),
-                    ];
-                    for row in 0..3 {
-                        for column in 0..3 {
-                            slots.push(
-                                container::Slot::new(
-                                    30.0 + column as f32 * container::slot_pitch,
-                                    17.0 + row as f32 * container::slot_pitch,
-                                )
-                                .kind(container::SlotKind::craft_input, slots.len()),
-                            );
-                        }
-                    }
-                    slots.extend(container::playerSlots(10, 84.0));
-                    slots
-                }
+                pub use rosebed_screens_container::crafting::slots;
 
+                // PORT-STUB: `draw` still takes the app's `game::Inventory`
+                // and stack types.
                 pub fn draw(
                     _ui: Ui,
                     _inventory: &game::Inventory,
@@ -6570,32 +6091,10 @@ pub mod shim {
             pub mod inventory {
                 use super::*;
 
-                pub fn slots() -> Vec<container::Slot> {
-                    let mut slots = vec![
-                        container::Slot::new(144.0, 36.0)
-                            .kind(container::SlotKind::craft_result, 0),
-                    ];
-                    for row in 0..2 {
-                        for column in 0..2 {
-                            slots.push(
-                                container::Slot::new(
-                                    88.0 + column as f32 * container::slot_pitch,
-                                    26.0 + row as f32 * container::slot_pitch,
-                                )
-                                .kind(container::SlotKind::craft_input, slots.len()),
-                            );
-                        }
-                    }
-                    for piece in 0..4 {
-                        slots.push(
-                            container::Slot::new(8.0, 8.0 + piece as f32 * container::slot_pitch)
-                                .kind(container::SlotKind::armor, piece),
-                        );
-                    }
-                    slots.extend(container::playerSlots(9, 84.0));
-                    slots
-                }
+                pub use rosebed_screens_container::inventory::slots;
 
+                // PORT-STUB: `draw` still takes the app's `game::Inventory`,
+                // `mob_model::Model` and stack types.
                 pub fn draw(
                     _ui: Ui,
                     _biped: mob_model::Model,
@@ -6607,68 +6106,9 @@ pub mod shim {
                 }
             }
 
-            pub mod confirm {
-                use super::*;
-
-                #[derive(Clone, Copy, PartialEq, Eq)]
-                pub enum Hit {
-                    confirm,
-                    cancel,
-                }
-
-                pub fn hitAt(
-                    _mouse_x: f32,
-                    _mouse_y: f32,
-                    _res: gui::Scaled,
-                    _confirm_label: &str,
-                ) -> Option<Hit> {
-                    None
-                }
-
-                pub fn draw(
-                    _ui: Ui,
-                    _title: &str,
-                    _message: &str,
-                    _confirm_label: &str,
-                ) -> Result<()> {
-                    Ok(())
-                }
-            }
-
-            pub mod loading {
-                use super::*;
-
-                pub fn draw(
-                    _ui: Ui,
-                    _title: &str,
-                    _subtitle: &str,
-                    _progress: i32,
-                ) -> Result<()> {
-                    Ok(())
-                }
-            }
-
-            pub mod death {
-                use super::*;
-
-                #[derive(Clone, Copy, PartialEq, Eq)]
-                pub enum Action {
-                    respawn,
-                    title_menu,
-                }
-
-                pub fn actionAt(
-                    _mouse_x: f32,
-                    _mouse_y: f32,
-                    _res: gui::Scaled,
-                ) -> Option<Action> {
-                    None
-                }
-
-                pub fn draw(_ui: Ui) -> Result<()> {
-                    Ok(())
-                }
-            }
+            // The simple screens are the real ports: they draw with the
+            // app's real `Ui` and the GL calls go through `gl::with`.
+            pub use rosebed_screens_simple::{confirm, death, loading, mojang};
 
             pub mod title {
                 use super::*;
@@ -6701,73 +6141,7 @@ pub mod shim {
                 }
             }
 
-            pub mod select_world {
-                use super::*;
-
-                #[derive(Clone, Copy)]
-                pub enum Hit {
-                    entry(usize),
-                    select,
-                    rename,
-                    delete,
-                    create,
-                    cancel,
-                }
-
-                pub const entry_height: f32 = 36.0;
-                pub const double_click_ms: u64 = 250;
-
-                pub fn isDoubleClick(
-                    selected: Option<usize>,
-                    index: usize,
-                    now_ms: u64,
-                    last_click_ms: u64,
-                ) -> bool {
-                    selected == Some(index) && now_ms.wrapping_sub(last_click_ms) < double_click_ms
-                }
-
-                pub fn scrollbarAt(
-                    _mouse_x: f32,
-                    _mouse_y: f32,
-                    _res: gui::Scaled,
-                    _count: usize,
-                ) -> bool {
-                    false
-                }
-
-                pub fn clampScroll(_res: gui::Scaled, _count: usize, scroll: f32) -> f32 {
-                    scroll.max(0.0)
-                }
-
-                pub fn dragScroll(
-                    _res: gui::Scaled,
-                    _count: usize,
-                    scroll: f32,
-                    dy: f32,
-                ) -> f32 {
-                    (scroll - dy).max(0.0)
-                }
-
-                pub fn hitAt(
-                    _mouse_x: f32,
-                    _mouse_y: f32,
-                    _res: gui::Scaled,
-                    _count: usize,
-                    _scroll: f32,
-                    _has_selection: bool,
-                ) -> Option<Hit> {
-                    None
-                }
-
-                pub fn draw(
-                    _ui: Ui,
-                    _summaries: &[world::save::Summary],
-                    _selected: Option<usize>,
-                    _scroll: f32,
-                ) -> Result<()> {
-                    Ok(())
-                }
-            }
+            pub use rosebed_screens_world::select_world;
 
             pub mod texture_packs {
                 use super::*;
@@ -6824,15 +6198,6 @@ pub mod shim {
                 }
             }
 
-            pub mod mojang {
-                use super::*;
-
-                pub const hold_ms: u64 = 1000;
-
-                pub fn draw(_ui: Ui) -> Result<()> {
-                    Ok(())
-                }
-            }
         }
     }
 }
@@ -7446,7 +6811,7 @@ pub fn init(_init_data: sdl3::Init) -> Result<(AppState, sdl3::AppResult)> {
         ),
         sound: None,
         colorizer: render::UNTINTED,
-        sky: render::SkyRenderer,
+        sky: render::empty_sky_renderer(),
         font: render::empty_font(),
         shader: render::Shader::default(),
         level: game::Level::init(rosebed_level::level::world::Generator::init(
@@ -7455,7 +6820,7 @@ pub fn init(_init_data: sdl3::Init) -> Result<(AppState, sdl3::AppResult)> {
         )),
         generator: world::Generator::default(),
         entities: game::Entities::default(),
-        chunks: render::ChunkRenderer,
+        chunks: render::ChunkRenderer::default(),
         timer: Timer::new(ticks_per_second, sdl3::timer::get_nanoseconds_since_init()),
         frame_started_ns: 0,
         chunk_stream_deadline_ns: 0,
@@ -7532,7 +6897,7 @@ pub fn init(_init_data: sdl3::Init) -> Result<(AppState, sdl3::AppResult)> {
         selected_world: None,
         last_list_click_ms: 0,
         list_scroll: 0.0,
-        create_state: render::screen::create_world::State::default(),
+        create_state: render::screen::create_world::init(render::screen::create_world::Mode::Create),
         multiplayer_state: render::screen::multiplayer::State::default(),
         loading: Loading::default(),
         dimension: world::Dimension::Overworld,
@@ -7612,12 +6977,12 @@ pub fn init(_init_data: sdl3::Init) -> Result<(AppState, sdl3::AppResult)> {
 
     app_state.shader = render::terrain_shader::init()?;
 
-    render::screen::mojang::draw(ui_context(&app_state, gui_size(&app_state)))?;
+    gl::with(|gl| render::screen::mojang::draw(gl, ui_context(&app_state, gui_size(&app_state))));
     sdl3::video::gl::swap_window(&mut app_state.window)?;
     app_state.mojang_until_ms =
         sdl3::timer::get_milliseconds_since_init() + render::screen::mojang::hold_ms;
 
-    app_state.sky = render::SkyRenderer::init(gpa)?;
+    app_state.sky = render::SkyRenderer::init_gl(gpa)?;
 
     app_state.sound =
         audio::Manager::init(gpa, sdl3::timer::get_nanoseconds_since_init()).ok();
@@ -8361,34 +7726,38 @@ fn open_container_click_at(app_state: &mut AppState, click_type: game::Click) ->
 fn aimed_open_slot(app_state: &mut AppState) -> i16 {
     if app_state.furnace_open.is_some() {
         let layout = render::screen::furnace::slots();
-        return aimed_window_slot(app_state, &layout, render::screen::container::height);
+        return aimed_window_slot(app_state, &layout, render::screen::container::HEIGHT);
     } else if let Some(open) = opened_chest(app_state) {
         let rows = open.rows();
         let mut buffer =
             [render::screen::container::Slot::default(); render::screen::chest::max_slot_count];
-        let layout = render::screen::chest::slots(rows, &mut buffer, Block::CHEST);
+        let layout = render::screen::chest::slots(
+            rows,
+            &mut buffer,
+            render::screen::container::SlotKind::Chest,
+        );
         let aimed = aimed_window_slot(app_state, layout, render::screen::chest::height(rows));
         return aimed;
     } else if opened_dispenser(app_state).is_some() {
         let layout = render::screen::dispenser::slots();
-        return aimed_window_slot(app_state, &layout, render::screen::container::height);
+        return aimed_window_slot(app_state, &layout, render::screen::container::HEIGHT);
     } else if opened_minecart(app_state).is_some() {
         let mut buffer =
             [render::screen::container::Slot::default(); render::screen::chest::max_slot_count];
         let layout = render::screen::chest::slots(
             game::Minecart::chest_rows,
             &mut buffer,
-            Block::AIR,
+            render::screen::container::SlotKind::Minecart,
         );
         let aimed =
             aimed_window_slot(app_state, layout, render::screen::chest::height(game::Minecart::chest_rows));
         return aimed;
     } else if app_state.workbench_open {
         let layout = render::screen::crafting::slots();
-        return aimed_window_slot(app_state, &layout, render::screen::container::height);
+        return aimed_window_slot(app_state, &layout, render::screen::container::HEIGHT);
     } else {
         let layout = render::screen::inventory::slots();
-        return aimed_window_slot(app_state, &layout, render::screen::container::height);
+        return aimed_window_slot(app_state, &layout, render::screen::container::HEIGHT);
     }
 }
 
@@ -8399,11 +7768,11 @@ fn aimed_window_slot(
 ) -> i16 {
     let gui = gui_size(app_state);
     if let Some(index) =
-        render::screen::container::slotAt(slots, app_state.mouse_x, app_state.mouse_y, gui, box_height)
+        render::screen::container::slot_at(slots, app_state.mouse_x, app_state.mouse_y, gui, box_height)
     {
         return index as i16;
     }
-    if render::screen::container::isOutside(
+    if render::screen::container::is_outside(
         app_state.mouse_x,
         app_state.mouse_y,
         gui,
@@ -8778,14 +8147,14 @@ fn respawn_player(app_state: &mut AppState) -> Result<()> {
 
 fn death_screen_click(app_state: &mut AppState) -> Result<()> {
     let gui = gui_size(app_state);
-    let action = match render::screen::death::actionAt(app_state.mouse_x, app_state.mouse_y, gui) {
+    let action = match render::screen::death::action_at(app_state.mouse_x, app_state.mouse_y, gui) {
         Some(action) => action,
         None => return Ok(()),
     };
     click_sound(app_state);
     match action {
-        render::screen::death::Action::respawn => respawn_player(app_state),
-        render::screen::death::Action::title_menu => quit_to_title(app_state),
+        render::screen::death::Action::Respawn => respawn_player(app_state),
+        render::screen::death::Action::TitleMenu => quit_to_title(app_state),
     }
 }
 
@@ -9216,18 +8585,18 @@ fn close_multiplayer(app_state: &mut AppState) -> Result<()> {
 }
 
 fn connect_to_server(app_state: &mut AppState) -> Result<()> {
-    if !app_state.multiplayer_state.canConnect() {
+    if !app_state.multiplayer_state.can_connect() {
         return Ok(());
     }
 
     let mut stored = [0u8; 128];
     let typed = app_state.multiplayer_state.address.text().to_owned();
     let stored_name =
-        render::screen::multiplayer::storedName(typed.as_bytes(), &mut stored).to_vec();
+        render::screen::multiplayer::stored_name(&typed, &mut stored).to_vec();
     app_state.settings.last_server.set(&stored_name);
     save_options(app_state);
 
-    let address = render::screen::multiplayer::parseAddress(typed.as_bytes());
+    let address = render::screen::multiplayer::parse_address(&typed);
 
     close_world(app_state);
     // PORT-STUB: the real world's `access`/`sound_sink`/`note_sink`/`aux_sfx_sink`
@@ -9241,13 +8610,13 @@ fn connect_to_server(app_state: &mut AppState) -> Result<()> {
     app_state.link = match Link::connect(
         app_state.gpa,
         app_state.io,
-        &address.host,
+        std::str::from_utf8(address.host).unwrap_or(""),
         address.port,
         game::stats_file::default_username,
     ) {
         Ok(link) => Some(link),
         Err(err) => {
-            reply(app_state, format!("Could not reach {}: {err:?}", typed));
+            reply(app_state, format!("Could not reach {}: {err:?}", String::from_utf8_lossy(&typed)));
             close_world(app_state);
             return Ok(());
         }
@@ -9263,7 +8632,7 @@ fn connect_to_server(app_state: &mut AppState) -> Result<()> {
 
 fn multiplayer_click(app_state: &mut AppState) -> Result<()> {
     let gui = gui_size(app_state);
-    let hit = match render::screen::multiplayer::hitAt(
+    let hit = match render::screen::multiplayer::hit_at(
         app_state.mouse_x,
         app_state.mouse_y,
         gui,
@@ -9274,16 +8643,16 @@ fn multiplayer_click(app_state: &mut AppState) -> Result<()> {
     };
 
     match hit {
-        render::screen::multiplayer::Hit::address_field => {}
+        render::screen::multiplayer::Hit::AddressField => {}
         _ => click_sound(app_state),
     }
 
     match hit {
-        render::screen::multiplayer::Hit::address_field => {
+        render::screen::multiplayer::Hit::AddressField => {
             app_state.multiplayer_state.address.focused = true
         }
-        render::screen::multiplayer::Hit::connect => connect_to_server(app_state)?,
-        render::screen::multiplayer::Hit::cancel => close_multiplayer(app_state)?,
+        render::screen::multiplayer::Hit::Connect => connect_to_server(app_state)?,
+        render::screen::multiplayer::Hit::Cancel => close_multiplayer(app_state)?,
     }
     Ok(())
 }
@@ -9456,8 +8825,8 @@ fn open_texture_pack_folder(app_state: &mut AppState) {
 
 fn open_create_world(app_state: &mut AppState) -> Result<()> {
     app_state.create_state =
-        render::screen::create_world::init(render::screen::create_world::Mode::create);
-    app_state.create_state.name.setText("New World");
+        render::screen::create_world::init(render::screen::create_world::Mode::Create);
+    app_state.create_state.name.set_text(b"New World");
     update_create_folder(app_state);
     app_state.screen = Screen::create_world;
     sdl3::keyboard::start_text_input(&mut app_state.window)?;
@@ -9466,9 +8835,9 @@ fn open_create_world(app_state: &mut AppState) -> Result<()> {
 
 fn update_create_folder(app_state: &mut AppState) {
     let mut buffer = [0u8; world::save::max_name_len];
-    let name = app_state.create_state.name.text().as_bytes().to_vec();
+    let name = app_state.create_state.name.text().to_vec();
     let sanitized = world::save::sanitizeFolderName(&mut buffer, &name).to_vec();
-    app_state.create_state.setFolderName(&sanitized);
+    app_state.create_state.set_folder_name(&sanitized);
 }
 
 fn player_state(
@@ -9597,8 +8966,8 @@ fn close_world(app_state: &mut AppState) {
     }
     app_state.save_handle = None;
     app_state.entities = game::Entities::default();
-    app_state.chunks.deinit(app_state.gpa);
-    app_state.chunks = render::ChunkRenderer;
+    app_state.chunks.deinit_gl(app_state.gpa);
+    app_state.chunks = render::ChunkRenderer::default();
 }
 
 fn start_world(
@@ -9871,8 +9240,8 @@ fn switch_dimension(
     save_world(app_state)?;
 
     app_state.entities = game::Entities::default();
-    app_state.chunks.deinit(app_state.gpa);
-    app_state.chunks = render::ChunkRenderer;
+    app_state.chunks.deinit_gl(app_state.gpa);
+    app_state.chunks = render::ChunkRenderer::default();
 
     let seed = app_state.generator.worldSeed();
     app_state.generator = world::Generator::init(app_state.gpa, target, seed)?;
@@ -9958,7 +9327,7 @@ fn close_options(app_state: &mut AppState) -> Result<()> {
 
 fn select_world_click(app_state: &mut AppState) -> Result<()> {
     let gui = gui_size(app_state);
-    if render::screen::select_world::scrollbarAt(
+    if render::screen::select_world::scrollbar_at(
         app_state.mouse_x,
         app_state.mouse_y,
         gui,
@@ -9968,7 +9337,7 @@ fn select_world_click(app_state: &mut AppState) -> Result<()> {
         return Ok(());
     }
 
-    let hit = match render::screen::select_world::hitAt(
+    let hit = match render::screen::select_world::hit_at(
         app_state.mouse_x,
         app_state.mouse_y,
         gui,
@@ -9981,14 +9350,14 @@ fn select_world_click(app_state: &mut AppState) -> Result<()> {
     };
 
     match hit {
-        render::screen::select_world::Hit::entry(_) => {}
+        render::screen::select_world::Hit::Entry(_) => {}
         _ => click_sound(app_state),
     }
 
     match hit {
-        render::screen::select_world::Hit::entry(index) => {
+        render::screen::select_world::Hit::Entry(index) => {
             let now = sdl3::timer::get_milliseconds_since_init();
-            let double = render::screen::select_world::isDoubleClick(
+            let double = render::screen::select_world::is_double_click(
                 app_state.selected_world,
                 index,
                 now,
@@ -10000,11 +9369,11 @@ fn select_world_click(app_state: &mut AppState) -> Result<()> {
                 play_selected_world(app_state)?;
             }
         }
-        render::screen::select_world::Hit::select => play_selected_world(app_state)?,
-        render::screen::select_world::Hit::rename => open_rename_world(app_state)?,
-        render::screen::select_world::Hit::delete => app_state.screen = Screen::confirm_delete,
-        render::screen::select_world::Hit::create => open_create_world(app_state)?,
-        render::screen::select_world::Hit::cancel => {
+        render::screen::select_world::Hit::Select => play_selected_world(app_state)?,
+        render::screen::select_world::Hit::Rename => open_rename_world(app_state)?,
+        render::screen::select_world::Hit::Delete => app_state.screen = Screen::confirm_delete,
+        render::screen::select_world::Hit::Create => open_create_world(app_state)?,
+        render::screen::select_world::Hit::Cancel => {
             app_state.screen = Screen::title;
             update_mouse_mode(app_state)?;
         }
@@ -10028,12 +9397,12 @@ fn open_rename_world(app_state: &mut AppState) -> Result<()> {
         None => return Ok(()),
     };
     app_state.create_state =
-        render::screen::create_world::init(render::screen::create_world::Mode::rename);
+        render::screen::create_world::init(render::screen::create_world::Mode::Rename);
     let name = app_state.summaries[index].name.clone();
     app_state
         .create_state
         .name
-        .setText(&String::from_utf8_lossy(&name));
+        .set_text(&name);
     app_state.screen = Screen::create_world;
     sdl3::keyboard::start_text_input(&mut app_state.window)?;
     Ok(())
@@ -10041,7 +9410,7 @@ fn open_rename_world(app_state: &mut AppState) -> Result<()> {
 
 fn create_world_click(app_state: &mut AppState) -> Result<()> {
     let gui = gui_size(app_state);
-    let hit = match render::screen::create_world::hitAt(
+    let hit = match render::screen::create_world::hit_at(
         app_state.mouse_x,
         app_state.mouse_y,
         gui,
@@ -10051,16 +9420,16 @@ fn create_world_click(app_state: &mut AppState) -> Result<()> {
         None => return Ok(()),
     };
     match hit {
-        render::screen::create_world::Hit::name_field
-        | render::screen::create_world::Hit::seed_field => {}
+        render::screen::create_world::Hit::NameField
+        | render::screen::create_world::Hit::SeedField => {}
         _ => click_sound(app_state),
     }
 
     match hit {
-        render::screen::create_world::Hit::name_field
-        | render::screen::create_world::Hit::seed_field => app_state.create_state.focus(hit),
-        render::screen::create_world::Hit::confirm => confirm_create_world(app_state)?,
-        render::screen::create_world::Hit::cancel => {
+        render::screen::create_world::Hit::NameField
+        | render::screen::create_world::Hit::SeedField => app_state.create_state.focus(hit),
+        render::screen::create_world::Hit::Confirm => confirm_create_world(app_state)?,
+        render::screen::create_world::Hit::Cancel => {
             sdl3::keyboard::stop_text_input(&mut app_state.window)?;
             open_select_world(app_state)?;
         }
@@ -10076,20 +9445,20 @@ fn confirm_create_world(app_state: &mut AppState) -> Result<()> {
     sdl3::keyboard::stop_text_input(&mut app_state.window)?;
 
     match app_state.create_state.mode {
-        render::screen::create_world::Mode::create => {
+        render::screen::create_world::Mode::Create => {
             let folder = world::save::unusedFolderName(
                 &app_state.saves_dir,
-                name.as_bytes(),
+                &name,
             )?;
 
             let random_seed = app_state.level.world_map.rand.next_long();
-            let seed = render::screen::create_world::seedFromText(
+            let seed = render::screen::create_world::seed_from_text(
                 app_state.create_state.seed.text(),
                 random_seed,
             );
-            start_world(app_state, &folder, name.as_bytes(), Some(seed))
+            start_world(app_state, &folder, &name, Some(seed))
         }
-        render::screen::create_world::Mode::rename => {
+        render::screen::create_world::Mode::Rename => {
             let index = match app_state.selected_world {
                 Some(index) => index,
                 None => return Ok(()),
@@ -10099,7 +9468,7 @@ fn confirm_create_world(app_state: &mut AppState) -> Result<()> {
 
             let mut info = handle.read_level()?;
 
-            info.name = name.into_bytes();
+            info.name = name;
             handle.write_level(&info)?;
             handle.close();
 
@@ -10110,25 +9479,25 @@ fn confirm_create_world(app_state: &mut AppState) -> Result<()> {
 
 fn confirm_delete_click(app_state: &mut AppState) -> Result<()> {
     let gui = gui_size(app_state);
-    let hit = match render::screen::confirm::hitAt(
+    let hit = match render::screen::confirm::hit_at(
         app_state.mouse_x,
         app_state.mouse_y,
         gui,
-        "Delete",
+        b"Delete",
     ) {
         Some(hit) => hit,
         None => return Ok(()),
     };
     click_sound(app_state);
     match hit {
-        render::screen::confirm::Hit::confirm => {
+        render::screen::confirm::Hit::Confirm => {
             if let Some(index) = app_state.selected_world {
                 let folder = app_state.summaries[index].folder.clone();
                 world::save::deleteWorld(&app_state.saves_dir, &folder)?;
             }
             open_select_world(app_state)?;
         }
-        render::screen::confirm::Hit::cancel => app_state.screen = Screen::select_world,
+        render::screen::confirm::Hit::Cancel => app_state.screen = Screen::select_world,
     }
     Ok(())
 }
@@ -10139,9 +9508,9 @@ fn set_slider(
     value: f32,
 ) {
     match which {
-        render::screen::options::Slider::music => app_state.settings.music_volume = value,
-        render::screen::options::Slider::sound => app_state.settings.sound_volume = value,
-        render::screen::options::Slider::sensitivity => app_state.settings.sensitivity = value,
+        render::screen::options::Slider::Music => app_state.settings.music_volume = value,
+        render::screen::options::Slider::Sound => app_state.settings.sound_volume = value,
+        render::screen::options::Slider::Sensitivity => app_state.settings.sensitivity = value,
     }
     if let Some(sound) = &mut app_state.sound {
         let _ = sound.setVolumes(
@@ -10160,7 +9529,7 @@ fn drag_scrollbar(app_state: &mut AppState, dy_pixels: f32) {
         let tab = app_state.stats_view.tab;
         app_state.stats_view.scroll.set(tab, value);
     } else if app_state.screen == Screen::select_world {
-        app_state.list_scroll = render::screen::select_world::dragScroll(
+        app_state.list_scroll = render::screen::select_world::drag_scroll(
             gui,
             app_state.summaries.len(),
             app_state.list_scroll,
@@ -10213,7 +9582,7 @@ fn close_achievements(app_state: &mut AppState) {
 
 fn achievements_click(app_state: &mut AppState) -> Result<()> {
     let gui = gui_size(app_state);
-    if render::screen::achievements::hitAt(app_state.mouse_x, app_state.mouse_y, gui).is_none() {
+    if render::screen::achievements::hit_at(app_state.mouse_x, app_state.mouse_y, gui).is_none() {
         return Ok(());
     }
     click_sound(app_state);
@@ -10265,51 +9634,51 @@ fn stats_click(app_state: &mut AppState) -> Result<()> {
 
 fn options_click(app_state: &mut AppState) -> Result<()> {
     let gui = gui_size(app_state);
-    let hit = match render::screen::options::hitAt(app_state.mouse_x, app_state.mouse_y, gui) {
+    let hit = match render::screen::options::hit_at(app_state.mouse_x, app_state.mouse_y, gui) {
         Some(hit) => hit,
         None => return Ok(()),
     };
     click_sound(app_state);
     match hit {
-        render::screen::options::Hit::slider(slider) => {
+        render::screen::options::Hit::Slider(slider) => {
             app_state.dragging_slider = Some(slider);
-            let value = render::screen::options::sliderValueAt(
+            let value = render::screen::options::slider_value_at(
                 slider,
                 app_state.mouse_x,
                 gui,
             );
             set_slider(app_state, slider, value);
         }
-        render::screen::options::Hit::toggle_invert => {
+        render::screen::options::Hit::ToggleInvert => {
             app_state.settings.invert_mouse = !app_state.settings.invert_mouse;
             save_options(app_state);
         }
-        render::screen::options::Hit::toggle_auto_jump => {
+        render::screen::options::Hit::ToggleAutoJump => {
             app_state.settings.auto_jump = !app_state.settings.auto_jump;
             save_options(app_state);
         }
-        render::screen::options::Hit::cycle_touch_scheme => {
+        render::screen::options::Hit::CycleTouchScheme => {
             app_state.settings.touch_scheme = app_state.settings.touch_scheme.next();
             save_options(app_state);
         }
-        render::screen::options::Hit::cycle_touch_buttons => {
+        render::screen::options::Hit::CycleTouchButtons => {
             app_state.settings.touch_buttons = app_state.settings.touch_buttons.next();
             save_options(app_state);
         }
-        render::screen::options::Hit::cycle_difficulty => {
+        render::screen::options::Hit::CycleDifficulty => {
             app_state.settings.difficulty = app_state.settings.difficulty.next();
             save_options(app_state);
         }
-        render::screen::options::Hit::video => app_state.video_open = true,
-        render::screen::options::Hit::controls => app_state.controls_open = true,
-        render::screen::options::Hit::done => close_options(app_state)?,
+        render::screen::options::Hit::Video => app_state.video_open = true,
+        render::screen::options::Hit::Controls => app_state.controls_open = true,
+        render::screen::options::Hit::Done => close_options(app_state)?,
     }
     Ok(())
 }
 
 fn video_click(app_state: &mut AppState) -> Result<()> {
     let gui = gui_size(app_state);
-    let hit = match render::screen::video_settings::hitAt(
+    let hit = match render::screen::video_settings::hit_at(
         app_state.mouse_x,
         app_state.mouse_y,
         gui,
@@ -10318,20 +9687,20 @@ fn video_click(app_state: &mut AppState) -> Result<()> {
         None => return Ok(()),
     };
     click_sound(app_state);
-    if hit == render::screen::video_settings::Hit::done {
+    if hit == render::screen::video_settings::Hit::Done {
         app_state.video_open = false;
     } else {
         render::screen::video_settings::cycle(&mut app_state.settings, hit);
         match hit {
-            render::screen::video_settings::Hit::ambient_occlusion
-            | render::screen::video_settings::Hit::graphics => {
+            render::screen::video_settings::Hit::AmbientOcclusion
+            | render::screen::video_settings::Hit::Graphics => {
                 app_state.chunks.markAllDirty(app_state.gpa)?
             }
-            render::screen::video_settings::Hit::anaglyph => refresh_textures(app_state)?,
-            render::screen::video_settings::Hit::texture_filtering => {
+            render::screen::video_settings::Hit::Anaglyph => refresh_textures(app_state)?,
+            render::screen::video_settings::Hit::TextureFiltering => {
                 apply_texture_filtering(app_state)
             }
-            render::screen::video_settings::Hit::fullscreen => apply_fullscreen(app_state),
+            render::screen::video_settings::Hit::Fullscreen => apply_fullscreen(app_state),
             _ => {}
         }
         save_options(app_state);
@@ -10783,8 +10152,8 @@ fn use_block_remote(app_state: &mut AppState) -> Result<bool> {
 
 fn enter_server_dimension(app_state: &mut AppState, target: world::Dimension) -> Result<()> {
     app_state.entities = game::Entities::default();
-    app_state.chunks.deinit(app_state.gpa);
-    app_state.chunks = render::ChunkRenderer;
+    app_state.chunks.deinit_gl(app_state.gpa);
+    app_state.chunks = render::ChunkRenderer::default();
 
     let seed = app_state.generator.worldSeed();
     app_state.generator = world::Generator::init(app_state.gpa, target, seed)?;
@@ -11949,9 +11318,9 @@ fn draw_entity_mesh(mesh: &render::MeshBuilder) {
     if mesh.vertices.is_empty() {
         return;
     }
-    let mut gpu = render::GpuMesh::upload(mesh);
-    gpu.draw();
-    gpu.deinit();
+    let mut gpu = render::GpuMesh::upload_gl(mesh);
+    gpu.draw_gl();
+    gpu.deinit_gl();
 }
 
 const underwater_fog_color: render::sky::Color = [0.02, 0.02, 0.2];
@@ -12136,7 +11505,7 @@ fn render_world(app_state: &mut AppState, horizon: render::sky::Color) -> Result
             .settings
             .framerate_limit
             .rebuildDeadlineNs(app_state.frame_started_ns);
-        app_state.chunk_updates_this_second += app_state.chunks.flush(
+        app_state.chunk_updates_this_second += app_state.chunks.flush_gl(
             app_state.gpa,
             &mut app_state.level.world_map,
             &app_state.colorizer,
@@ -12937,9 +12306,9 @@ fn draw_fire_overlay(app_state: &mut AppState, proj: Mat4) -> Result<()> {
             .shader
             .setMat4(render::Uniform::UViewProj, proj.mul(view).m);
 
-        let mut gpu = render::GpuMesh::upload(&mesh);
-        gpu.draw();
-        gpu.deinit();
+        let mut gpu = render::GpuMesh::upload_gl(&mesh);
+        gpu.draw_gl();
+        gpu.deinit_gl();
     }
 
     app_state.shader.setInt(render::Uniform::UAlphaTest, 1);
@@ -13088,9 +12457,9 @@ fn draw_map_pass(mesh: &mut render::MeshBuilder, texture: &impl render::Bindable
         return;
     }
     texture.bind_for_draw();
-    let mut gpu = render::GpuMesh::upload(mesh);
-    gpu.draw();
-    gpu.deinit();
+    let mut gpu = render::GpuMesh::upload_gl(mesh);
+    gpu.draw_gl();
+    gpu.deinit_gl();
 }
 
 fn hand_brightness(app_state: &AppState) -> f32 {
@@ -13319,9 +12688,9 @@ fn draw_held_item(app_state: &mut AppState, proj: Mat4, partial: f32) -> Result<
         None => app_state.textures.char.bind_gl(),
     }
 
-    let mut gpu = render::GpuMesh::upload(&mesh);
-    gpu.draw();
-    gpu.deinit();
+    let mut gpu = render::GpuMesh::upload_gl(&mesh);
+    gpu.draw_gl();
+    gpu.deinit_gl();
     app_state.textures.terrain.bind_gl();
     Ok(())
 }
@@ -13385,9 +12754,9 @@ fn draw_lightning(app_state: &mut AppState, view_proj: Mat4, origin: Vec3) -> Re
     gl::Disable(gl::CULL_FACE);
     gl::DepthMask(gl::FALSE);
 
-    let mut gpu = render::GpuMesh::upload(&mesh);
-    gpu.draw();
-    gpu.deinit();
+    let mut gpu = render::GpuMesh::upload_gl(&mesh);
+    gpu.draw_gl();
+    gpu.deinit_gl();
 
     gl::DepthMask(gl::TRUE);
     gl::Disable(gl::BLEND);
@@ -13471,9 +12840,9 @@ fn draw_weather_layer(
     }
 
     atlas.bind_gl();
-    let mut gpu = render::GpuMesh::upload(&mesh);
-    gpu.draw();
-    gpu.deinit();
+    let mut gpu = render::GpuMesh::upload_gl(&mesh);
+    gpu.draw_gl();
+    gpu.deinit_gl();
     Ok(())
 }
 
@@ -13510,19 +12879,25 @@ fn draw_clouds(app_state: &mut AppState, proj: Mat4, partial: f32) -> Result<()>
     );
 
     let ticks: f64 = app_state.cloud_offset as f64;
-    render::SkyRenderer::drawClouds(
-        render::CloudDrawOptions {
-            shader: app_state.shader,
-            textures: app_state.textures,
-            gpa: app_state.frame,
+    if let Some(shader) = app_state.shader.real() {
+        let frame = render::Clouds {
+            shader,
+            textures: &app_state.textures,
             view_proj: proj.mul(rotation),
             eye,
             scroll: (ticks + partial as f64) * render::sky::CLOUD_SCROLL_PER_TICK,
             color: render::sky::cloud_color(angle as f32),
-        },
-        app_state.settings.fancy_graphics,
-        app_state.anaglyph_pass,
-    )
+        };
+        gl::with(|gl| {
+            render::draw_clouds(
+                gl,
+                &frame,
+                app_state.settings.fancy_graphics,
+                app_state.anaglyph_pass,
+            )
+        });
+    }
+    Ok(())
 }
 
 fn portal_warp(app_state: &AppState, partial: f32) -> Mat4 {
@@ -13583,19 +12958,22 @@ fn draw_sky(
 
     let sky_color =
         weathered_sky(app_state, render::sky::sky_color(temperature, angle as f32), partial);
-    app_state.sky.draw(render::SkyDrawOptions {
-        shader: app_state.shader,
-        textures: app_state.textures,
-        gpa: app_state.frame,
-        projection: proj,
-        view_rotation: rotation,
-        celestial_angle: angle,
-        sky_color,
-        fog_color: horizon,
-        far_plane_distance: render::sky::far_plane_distance(render_distance as u8),
-        fog_density: camera_fog_density(app_state),
-        pass: app_state.anaglyph_pass,
-    })
+    if let Some(shader) = app_state.shader.real() {
+        let frame = render::Frame {
+            shader,
+            textures: &app_state.textures,
+            projection: proj,
+            view_rotation: rotation,
+            celestial_angle: angle as f32,
+            sky_color,
+            fog_color: horizon,
+            far_plane_distance: render::sky::far_plane_distance(render_distance as u8),
+            fog_density: camera_fog_density(app_state),
+            pass: app_state.anaglyph_pass,
+        };
+        gl::with(|gl| app_state.sky.draw(gl, &frame));
+    }
+    Ok(())
 }
 
 fn draw_breaking_crack(app_state: &mut AppState, origin: Vec3) -> Result<()> {
@@ -13628,9 +13006,9 @@ fn draw_breaking_crack(app_state: &mut AppState, origin: Vec3) -> Result<()> {
     gl::PolygonOffset(-3.0, -3.0);
     gl::Enable(gl::POLYGON_OFFSET_FILL);
 
-    let mut gpu = render::GpuMesh::upload(&mesh);
-    gpu.draw();
-    gpu.deinit();
+    let mut gpu = render::GpuMesh::upload_gl(&mesh);
+    gpu.draw_gl();
+    gpu.deinit_gl();
 
     gl::Disable(gl::POLYGON_OFFSET_FILL);
     gl::PolygonOffset(0.0, 0.0);
@@ -13670,9 +13048,9 @@ fn draw_fish_lines(app_state: &mut AppState, origin: Vec3, partial: f32) -> Resu
     app_state.shader.setInt(render::Uniform::UTextured, 0);
     app_state.shader.setInt(render::Uniform::UAlphaTest, 0);
 
-    let mut gpu = render::GpuMesh::uploadLines(&mesh);
-    gpu.draw();
-    gpu.deinit();
+    let mut gpu = render::GpuMesh::upload_lines_gl(&mesh);
+    gpu.draw_gl();
+    gpu.deinit_gl();
 
     app_state.shader.setInt(render::Uniform::UAlphaTest, 1);
     app_state.shader.setInt(render::Uniform::UTextured, 1);
@@ -13702,9 +13080,9 @@ fn draw_selection_outline(app_state: &mut AppState, origin: Vec3) -> Result<()> 
     app_state.shader.setInt(render::Uniform::UTextured, 0);
     app_state.shader.setInt(render::Uniform::UAlphaTest, 0);
 
-    let mut gpu = render::GpuMesh::uploadLines(&mesh);
-    gpu.draw();
-    gpu.deinit();
+    let mut gpu = render::GpuMesh::upload_lines_gl(&mesh);
+    gpu.draw_gl();
+    gpu.deinit_gl();
 
     app_state.shader.setInt(render::Uniform::UAlphaTest, 1);
     app_state.shader.setInt(render::Uniform::UTextured, 1);
@@ -13745,7 +13123,7 @@ pub fn iterate(app_state: &mut AppState) -> Result<sdl3::AppResult> {
     app_state.chunk_streamed_this_frame = false;
 
     if sdl3::timer::get_milliseconds_since_init() < app_state.mojang_until_ms {
-        render::screen::mojang::draw(ui_context(app_state, gui))?;
+        gl::with(|gl| render::screen::mojang::draw(gl, ui_context(app_state, gui)));
         sdl3::video::gl::swap_window(&mut app_state.window)?;
         return Ok(sdl3::AppResult::Run);
     }
@@ -13964,21 +13342,28 @@ pub fn iterate(app_state: &mut AppState) -> Result<sdl3::AppResult> {
             app_state.github_icon,
         )?;
     } else if app_state.screen == Screen::select_world {
-        app_state.list_scroll = render::screen::select_world::clampScroll(
+        app_state.list_scroll = render::screen::select_world::clamp_scroll(
             gui,
             app_state.summaries.len(),
             app_state.list_scroll,
         );
-        render::screen::select_world::draw(
-            ui,
-            &app_state.summaries,
-            app_state.selected_world,
-            app_state.list_scroll,
-        )?;
+        gl::with(|gl| {
+            render::screen::select_world::draw(
+                gl,
+                ui,
+                &app_state.summaries,
+                app_state.selected_world,
+                app_state.list_scroll,
+            )
+        });
     } else if app_state.screen == Screen::create_world {
-        render::screen::create_world::draw(ui, &app_state.create_state)?;
+        gl::with(|gl| {
+            render::screen::create_world::draw(gl, ui, &app_state.create_state)
+        });
     } else if app_state.screen == Screen::multiplayer {
-        render::screen::multiplayer::draw(ui, &mut app_state.multiplayer_state)?;
+        gl::with(|gl| {
+            render::screen::multiplayer::draw(gl, ui, &app_state.multiplayer_state)
+        });
     } else if app_state.screen == Screen::texture_packs {
         app_state.pack_scroll = render::screen::texture_packs::clampScroll(
             gui,
@@ -14000,12 +13385,15 @@ pub fn iterate(app_state: &mut AppState) -> Result<sdl3::AppResult> {
             None => String::new(),
         };
         let line = format!("'{name}' will be lost forever! (A long time!)");
-        render::screen::confirm::draw(
-            ui,
-            "Are you sure you want to delete this world?",
-            &line,
-            "Delete",
-        )?;
+        gl::with(|gl| {
+            render::screen::confirm::draw(
+                gl,
+                ui,
+                b"Are you sure you want to delete this world?",
+                line.as_bytes(),
+                b"Delete",
+            )
+        });
     } else if app_state.screen == Screen::loading {
         let total = app_state.loading.total;
         let progress: i32 = if total == 0 {
@@ -14013,9 +13401,17 @@ pub fn iterate(app_state: &mut AppState) -> Result<sdl3::AppResult> {
         } else {
             (app_state.loading.done * 100 / total) as i32
         };
-        render::screen::loading::draw(ui, app_state.loading.title, "Building terrain", progress)?;
+        gl::with(|gl| {
+            render::screen::loading::draw(
+                gl,
+                ui,
+                app_state.loading.title.as_bytes(),
+                b"Building terrain",
+                Some(progress),
+            )
+        });
     } else if app_state.dead {
-        render::screen::death::draw(ui)?;
+        gl::with(|gl| render::screen::death::draw(gl, ui));
     } else if app_state.paused {
         render::menu::draw(
             ui,
@@ -14069,7 +13465,11 @@ pub fn iterate(app_state: &mut AppState) -> Result<sdl3::AppResult> {
             .signAt(open.pos)
             .cloned()
             .unwrap_or_default();
-        render::screen::edit_sign::draw(ui, open, id, meta, state)?;
+        let sign = rosebed_tiles::sign::Sign {
+            lines: state.lines,
+            lengths: state.lengths,
+        };
+        gl::with(|gl| render::screen::edit_sign::draw(gl, ui, open, id, meta, sign));
     } else if app_state.inventory_open {
         render::screen::inventory::draw(
             ui,
@@ -14126,10 +13526,10 @@ fn type_text(app_state: &mut AppState, text: &[u8]) {
             }
         }
     } else if app_state.screen == Screen::create_world {
-        app_state.create_state.typeText(text);
+        app_state.create_state.type_text(text);
         update_create_folder(app_state);
     } else if app_state.screen == Screen::multiplayer {
-        app_state.multiplayer_state.typeText(text);
+        app_state.multiplayer_state.type_text(text);
     } else if app_state.chat.open {
         app_state.chat.typeText(text);
     }
@@ -15215,9 +14615,9 @@ fn dispatch(
                 } else if k.key == sdl3::keycode::Keycode::tab {
                     app_state.create_state.focus(
                         if app_state.create_state.name.focused {
-                            render::screen::create_world::Hit::seed_field
+                            render::screen::create_world::Hit::SeedField
                         } else {
-                            render::screen::create_world::Hit::name_field
+                            render::screen::create_world::Hit::NameField
                         },
                     );
                 } else if k.key == sdl3::keycode::Keycode::return_key
@@ -15248,14 +14648,14 @@ fn dispatch(
             } else if app_state.sign_edit.is_some() {
                 if k.key == sdl3::keycode::Keycode::up {
                     if let Some(open) = &mut app_state.sign_edit {
-                        open.previousLine();
+                        open.previous_line();
                     }
                 } else if k.key == sdl3::keycode::Keycode::down
                     || k.key == sdl3::keycode::Keycode::return_key
                     || k.key == sdl3::keycode::Keycode::kp_enter
                 {
                     if let Some(open) = &mut app_state.sign_edit {
-                        open.nextLine();
+                        open.next_line();
                     }
                 } else if k.key == sdl3::keycode::Keycode::backspace {
                     let line = app_state.sign_edit.map(|open| open.line).unwrap_or(0);
@@ -15319,7 +14719,7 @@ fn dispatch(
                 drag_scrollbar(app_state, m.y_rel);
             } else if let Some(slider) = app_state.dragging_slider {
                 let gui = gui_size(app_state);
-                let value = render::screen::options::sliderValueAt(slider, m.x, gui);
+                let value = render::screen::options::slider_value_at(slider, m.x, gui);
                 set_slider(app_state, slider, value);
             } else if world_focused(app_state) {
                 if app_state.freecam.active {
@@ -15363,9 +14763,9 @@ fn dispatch(
                 );
                 app_state.stats_view.scroll.set(tab, clamped);
             } else if app_state.screen == Screen::select_world {
-                let step = w.scroll_y * render::screen::select_world::entry_height;
+                let step = w.scroll_y * render::screen::select_world::ENTRY_HEIGHT;
                 let gui = gui_size(app_state);
-                app_state.list_scroll = render::screen::select_world::clampScroll(
+                app_state.list_scroll = render::screen::select_world::clamp_scroll(
                     gui,
                     app_state.summaries.len(),
                     app_state.list_scroll - step,
@@ -15439,14 +14839,14 @@ fn dispatch(
                 } else if app_state.chat.open {
                 } else if app_state.sign_edit.is_some() {
                     let gui = gui_size(app_state);
-                    if let Some(hit) = render::screen::edit_sign::hitAt(
+                    if let Some(hit) = render::screen::edit_sign::hit_at(
                         app_state.mouse_x,
                         app_state.mouse_y,
                         gui,
                     ) {
                         click_sound(app_state);
                         match hit {
-                            render::screen::edit_sign::Hit::done => close_sign_editor(app_state)?,
+                            render::screen::edit_sign::Hit::Done => close_sign_editor(app_state)?,
                         }
                     }
                 } else if container_open(app_state) {
@@ -15519,7 +14919,7 @@ pub fn quit(app_state: Option<&mut AppState>, _result: sdl3::AppResult) {
         free_texture_packs(state);
         state.packs_dir.close(state.io);
         state.base_dir.close(state.io);
-        state.chunks.deinit(state.gpa);
+        state.chunks.deinit_gl(state.gpa);
         state.level.deinit();
         if let Some(sound) = &mut state.sound {
             sound.deinit(state.gpa);
@@ -15527,7 +14927,7 @@ pub fn quit(app_state: Option<&mut AppState>, _result: sdl3::AppResult) {
         for device in &state.pad.opened[..state.pad.count] {
             let _ = device;
         }
-        state.sky.deinit();
+        std::mem::replace(&mut state.sky, render::empty_sky_renderer()).deinit_gl();
         let _ = std::mem::replace(&mut state.colorizer, render::UNTINTED).deinit();
         state.shader.deinit();
         state.textures.deinit_gl();
