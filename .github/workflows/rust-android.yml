@@ -31,6 +31,13 @@ jobs:
         uses: mlugg/setup-zig@v2
         with:
           version: 0.17.0
+      - name: seed freetype package
+        run: |
+          pkg=zig-pkg/N-V-__8AAJo-LAHFNfa0p0oMQqmwlBEAZMOeo03azXgrKLTT
+          mkdir -p "$pkg"
+          curl -fsSL https://downloads.sourceforge.net/project/freetype/freetype2/2.14.3/freetype-2.14.3.tar.xz -o freetype.tar.xz
+          tar -xJf freetype.tar.xz --strip-components=1 -C "$pkg"
+          rm freetype.tar.xz
       - name: fetch SDL3 for android
         run: zig build fetch-android-sdl
       - name: prepare android environment
