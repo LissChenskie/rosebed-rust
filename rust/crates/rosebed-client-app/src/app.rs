@@ -6989,7 +6989,13 @@ pub fn init(_init_data: sdl3::Init) -> Result<(AppState, sdl3::AppResult)> {
         app_state.touch_atlas = Some(render::load_atlas(touch_png, app_state.settings.anaglyph)?);
     }
 
-    app_state.colorizer = rosebed_render_gl::colorizer::load().map_err(|_| Error::Other)?;
+    app_state.colorizer = match rosebed_render_gl::colorizer::load() {
+        Ok(colorizer) => colorizer,
+        Err(error) => {
+            log_line(&format!("rosebed: colorizer load failed: {error:?}"));
+            return Err(Error::Other);
+        }
+    };
 
     app_state.font = render::load_font(
         assets::font::default_png::bytes,
