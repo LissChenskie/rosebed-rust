@@ -128,9 +128,13 @@ pub mod world {
 
     /// `block.zig`'s `Id` union of a block or an item id.
     ///
-    /// PORT-STUB: kept because `rosebed-block`'s `Id` is bound to its local
-    /// `item` stub while the real item registry lives in `rosebed-item`; this
-    /// union joins the two real ports.
+    /// PORT-STUB (kept): `rosebed-block`'s `Id` is still bound to its local
+    /// `item` stub (`rosebed_block::item::Item`), while the real item registry
+    /// lives in `rosebed-item`. `rosebed-inventory` now mirrors this union over
+    /// both real registries, but adopting it would drop the `Hash` this crate's
+    /// key map needs and change the `world::Block`/`world::Item` payloads whose
+    /// `from_backing_int`/`backing_int` spellings other workspace crates call;
+    /// this union stays as that compatibility surface.
     #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
     pub enum Id {
         Block(Block),
