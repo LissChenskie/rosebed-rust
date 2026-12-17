@@ -7,268 +7,26 @@
 //! Port conventions shared with the rest of `rust/`:
 //! - `gpa: std.mem.Allocator` parameters are not carried over; Rust mesh
 //!   memory is a `Vec` and `deinit` is `Drop`.
-//! - The generated `gl` OpenGL bindings are not ported, so `draw` takes a
-//!   `&mut dyn gl::Gl` (see the shim below), the same convention as
-//!   `rosebed-gui`.
-//! - Dependencies that are ported elsewhere but are not dependencies of this
-//!   standalone crate are represented by the smallest local shim, each marked
-//!   `PORT-STUB:`.
+//! - The generated `gl` OpenGL bindings are the workspace [`rosebed_gl::Gl`]
+//!   trait, and the render types (`Atlas`, `MeshBuilder`, `Shader`, `Ui`,
+//!   `Scaled`) are the real ports from `rosebed-atlas`, `rosebed-render-core`,
+//!   `rosebed-render-gl` and `rosebed-gui`.
 
 // ---------------------------------------------------------------------------
-// Local shims for dependencies that are not available here.
+// Workspace dependencies.
 // ---------------------------------------------------------------------------
 
-// PORT-STUB: `game.Settings` from `src/game/Settings.zig` is ported in
-// `rosebed-settings`, which this crate does not depend on. Only the two touch
-// enums `touch.zig` aliases are extracted.
-pub mod game {
-    pub mod settings {
-        /// `TouchScheme`.
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub enum TouchScheme {
-            Joystick,
-            Dpad,
-            Floating,
-        }
+pub use rosebed_settings::settings::{TouchButtons as Buttons, TouchScheme as Scheme};
 
-        /// `TouchButtons`.
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub enum TouchButtons {
-            Full,
-            Minimal,
-        }
-    }
-}
-
-pub use game::settings::{TouchButtons as Buttons, TouchScheme as Scheme};
-
-// PORT-STUB: the generated `gl` OpenGL bindings are not ported. Only the entry
-// points `gui.beginOverlay` and `gui.drawTexturedMesh` reach are declared here.
-pub mod gl {
-    /// `gl.@"enum"`: GLenum.
-    pub type Enum = u32;
-
-    pub const DEPTH_TEST: Enum = 0x0B71;
-    pub const BLEND: Enum = 0x0BE2;
-    pub const SRC_ALPHA: Enum = 0x0302;
-    pub const ONE_MINUS_SRC_ALPHA: Enum = 0x0303;
-    pub const TEXTURE0: Enum = 0x84C0;
-
-    pub trait Gl {
-        fn disable(&mut self, cap: Enum);
-        fn enable(&mut self, cap: Enum);
-        fn blend_func(&mut self, sfactor: Enum, dfactor: Enum);
-        fn active_texture(&mut self, texture: Enum);
-        fn use_program(&mut self, program: u32);
-    }
-}
-
-// PORT-STUB: `Atlas` from `src/render/Atlas.zig` is ported in `rosebed-atlas`,
-// which this crate does not depend on. Only the UV layout and the texture bind
-// `gui.drawTexturedMesh` uses are modelled.
-pub mod atlas {
-    use super::gl;
-
-    /// `Atlas.Uv`.
-    #[derive(Clone, Copy, Debug, PartialEq)]
-    pub struct Uv {
-        pub u0: f32,
-        pub v0: f32,
-        pub u1: f32,
-        pub v1: f32,
-    }
-
-    /// The texture half of `Atlas`: binding it for a draw.
-    pub trait Atlas {
-        fn bind(&self, gl: &mut dyn gl::Gl);
-    }
-}
-
-// PORT-STUB: `MeshBuilder` from `src/render/MeshBuilder.zig` is ported in
-// `rosebed-render-core`, which this crate does not depend on. Only the vertex
-// layout, `quadShaded`/`quad` and `deinit` are needed.
-pub mod mesh_builder {
-    /// `MeshBuilder.Vertex`, in the original field order.
-    #[repr(C)]
-    #[derive(Clone, Copy, Debug, PartialEq)]
-    pub struct Vertex {
-        pub x: f32,
-        pub y: f32,
-        pub z: f32,
-        pub u: f32,
-        pub v: f32,
-        pub color: [u8; 4],
-    }
-
-    #[derive(Clone, Debug, Default, PartialEq)]
-    pub struct MeshBuilder {
-        pub vertices: Vec<Vertex>,
-        pub indices: Vec<u32>,
-    }
-
-    impl MeshBuilder {
-        pub fn new() -> MeshBuilder {
-            MeshBuilder::default()
-        }
-
-        /// `MeshBuilder.quadShaded`.
-        pub fn quad_shaded(
-            &mut self,
-            positions: [[f32; 3]; 4],
-            uvs: [[f32; 2]; 4],
-            colors: [[u8; 4]; 4],
-        ) {
-            let base = u32::try_from(self.vertices.len()).expect("vertex count exceeds u32");
-            for index in 0..4 {
-                self.vertices.push(Vertex {
-                    x: positions[index][0],
-                    y: positions[index][1],
-                    z: positions[index][2],
-                    u: uvs[index][0],
-                    v: uvs[index][1],
-                    color: colors[index],
-                });
-            }
-            self.indices
-                .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
-        }
-
-        /// `MeshBuilder.quad`.
-        pub fn quad(&mut self, positions: [[f32; 3]; 4], uvs: [[f32; 2]; 4], color: [u8; 4]) {
-            self.quad_shaded(positions, uvs, [color; 4]);
-        }
-
-        /// `MeshBuilder.deinit`: the buffers are owned and freed on drop.
-        pub fn deinit(&mut self) {
-            self.vertices.clear();
-            self.indices.clear();
-        }
-    }
-}
-
-// PORT-STUB: `hud.hotbar_height` from `src/render/hud.zig`.
-pub mod hud {
-    pub const HOTBAR_HEIGHT: f32 = 22.0;
-}
-
-// PORT-STUB: `Shader` from `src/render/Shader.zig` is ported in
-// `rosebed-render-gl`, which this crate does not depend on. Only the program
-// handle `touch.zig` passes through is modelled.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Shader {
-    pub program: u32,
-}
-
-// PORT-STUB: `gui` from `src/render/gui.zig` is ported in `rosebed-gui`, which
-// this crate does not depend on. Only the pieces `touch.zig` uses are
-// extracted: `Scaled`, `Ui`, `pixelUv`, `appendRectColor`, `beginOverlay` and
-// `drawTexturedMesh`.
-pub mod gui {
-    use super::atlas::{Atlas, Uv};
-    use super::gl;
-    use super::mesh_builder::MeshBuilder;
-    use super::Shader;
-
-    /// `gui.Scaled`.
-    #[derive(Clone, Copy, Debug, PartialEq)]
-    pub struct Scaled {
-        pub factor: f32,
-        pub ortho_width: f32,
-        pub ortho_height: f32,
-        pub width: f32,
-        pub height: f32,
-    }
-
-    /// `gui.Ui`, reduced to the fields `touch.zig` reads (`gpa` is dropped, as
-    /// are `textures`, `font` and the mouse position).
-    #[derive(Clone, Copy, Debug, PartialEq)]
-    pub struct Ui {
-        pub shader: Shader,
-        pub res: Scaled,
-    }
-
-    /// `gui.pixelUv`.
-    pub const fn pixel_uv(x: f32, y: f32, w: f32, h: f32, tex_w: f32, tex_h: f32) -> Uv {
-        Uv {
-            u0: x / tex_w,
-            v0: y / tex_h,
-            u1: (x + w) / tex_w,
-            v1: (y + h) / tex_h,
-        }
-    }
-
-    /// `gui.toNdc`.
-    pub fn to_ndc(x: f32, y: f32, res: Scaled) -> [f32; 2] {
-        [
-            (x / res.ortho_width) * 2.0 - 1.0,
-            1.0 - (y / res.ortho_height) * 2.0,
-        ]
-    }
-
-    /// `gui.appendRectColor`.
-    pub fn append_rect_color(
-        mesh: &mut MeshBuilder,
-        x: f32,
-        y: f32,
-        w: f32,
-        h: f32,
-        uv: Uv,
-        color: [u8; 4],
-        res: Scaled,
-    ) {
-        let tl = to_ndc(x, y, res);
-        let tr = to_ndc(x + w, y, res);
-        let br = to_ndc(x + w, y + h, res);
-        let bl = to_ndc(x, y + h, res);
-        mesh.quad(
-            [
-                [tl[0], tl[1], 0.0],
-                [tr[0], tr[1], 0.0],
-                [br[0], br[1], 0.0],
-                [bl[0], bl[1], 0.0],
-            ],
-            [
-                [uv.u0, uv.v0],
-                [uv.u1, uv.v0],
-                [uv.u1, uv.v1],
-                [uv.u0, uv.v1],
-            ],
-            color,
-        );
-    }
-
-    /// `gui.beginOverlay`.
-    pub fn begin_overlay(gl: &mut dyn gl::Gl) {
-        gl.disable(gl::DEPTH_TEST);
-        gl.enable(gl::BLEND);
-        gl.blend_func(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA);
-    }
-
-    /// `gui.drawTexturedMesh`. The uniform setup and the `GpuMesh` upload are
-    /// not modelled; the shader program and the atlas bind are.
-    pub fn draw_textured_mesh(
-        gl: &mut dyn gl::Gl,
-        mesh: &MeshBuilder,
-        shader: &Shader,
-        texture: &dyn Atlas,
-    ) {
-        if mesh.vertices.is_empty() {
-            return;
-        }
-        gl.use_program(shader.program);
-        gl.active_texture(gl::TEXTURE0);
-        texture.bind(gl);
-    }
-}
+use rosebed_atlas::atlas::{Atlas, Uv};
+use rosebed_chat_hud::hud;
+use rosebed_gl::Gl;
+use rosebed_gui::gui::{self, Scaled, Ui};
+use rosebed_render_core::mesh_builder::MeshBuilder;
 
 // ---------------------------------------------------------------------------
 // The port proper.
 // ---------------------------------------------------------------------------
-
-use atlas::{Atlas, Uv};
-use gl::Gl;
-use gui::{Scaled, Ui};
-use mesh_builder::MeshBuilder;
 
 const TEXTURE_SIZE: f32 = 256.0;
 
@@ -285,16 +43,28 @@ const MARGIN_PX: f32 = 11.0;
 
 const BUTTON_SCREEN_FRACTION: f32 = 0.126;
 
+/// `gui.pixelUv`, kept local as a `const fn`: the real
+/// [`rosebed_gui::gui::pixel_uv`] is the same arithmetic but is not `const`, and
+/// the UV tables below are compile-time constants.
+const fn pixel_uv(x: f32, y: f32, w: f32, h: f32, tex_w: f32, tex_h: f32) -> Uv {
+    Uv {
+        u0: x / tex_w,
+        v0: y / tex_h,
+        u1: (x + w) / tex_w,
+        v1: (y + h) / tex_h,
+    }
+}
+
 const fn button_uv(x: f32, y: f32) -> Uv {
-    gui::pixel_uv(x, y, BUTTON_PX, BUTTON_PX, TEXTURE_SIZE, TEXTURE_SIZE)
+    pixel_uv(x, y, BUTTON_PX, BUTTON_PX, TEXTURE_SIZE, TEXTURE_SIZE)
 }
 
 const fn small_uv(x: f32, y: f32) -> Uv {
-    gui::pixel_uv(x, y, SMALL_PX, SMALL_PX, TEXTURE_SIZE, TEXTURE_SIZE)
+    pixel_uv(x, y, SMALL_PX, SMALL_PX, TEXTURE_SIZE, TEXTURE_SIZE)
 }
 
-const PAD_UV: Uv = gui::pixel_uv(0.0, 0.0, PAD_PX, PAD_PX, TEXTURE_SIZE, TEXTURE_SIZE);
-const KNOB_UV: Uv = gui::pixel_uv(PAD_PX, 0.0, KNOB_PX, KNOB_PX, TEXTURE_SIZE, TEXTURE_SIZE);
+const PAD_UV: Uv = pixel_uv(0.0, 0.0, PAD_PX, PAD_PX, TEXTURE_SIZE, TEXTURE_SIZE);
+const KNOB_UV: Uv = pixel_uv(PAD_PX, 0.0, KNOB_PX, KNOB_PX, TEXTURE_SIZE, TEXTURE_SIZE);
 
 const DPAD_UV: [[Option<Uv>; 3]; 3] = [
     [
@@ -705,7 +475,7 @@ fn append_dpad(sprites: &mut MeshBuilder, ui: Ui, state: State) {
     }
 }
 
-pub fn draw(gl: &mut dyn Gl, ui: Ui, state: State, atlas: &dyn Atlas) {
+pub fn draw(gl: &mut dyn Gl, ui: Ui, state: State, atlas: &Atlas) {
     gui::begin_overlay(gl);
 
     let mut sprites = MeshBuilder::new();

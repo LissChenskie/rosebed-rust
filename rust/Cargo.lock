@@ -676,7 +676,6 @@ dependencies = [
  "rosebed-chunk",
  "rosebed-core",
  "rosebed-terrain",
- "rosebed-world",
 ]
 
 [[package]]
@@ -1060,7 +1059,14 @@ dependencies = [
 name = "rosebed-touch"
 version = "0.1.0"
 dependencies = [
+ "rosebed-atlas",
+ "rosebed-chat-hud",
  "rosebed-core",
+ "rosebed-gl",
+ "rosebed-gui",
+ "rosebed-render-core",
+ "rosebed-render-gl",
+ "rosebed-settings",
 ]
 
 [[package]]
